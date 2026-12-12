@@ -1,10 +1,10 @@
 name: Deploy to Netafraz (FTP)
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
+# NOTE: automatic push trigger disabled because this server's FTP whitelist
+# blocks non-Iran IPs (GitHub Actions runners). Use the server-side cron pull
+# deploy (deploy/deploy.sh) or re-enable push trigger after whitelisting.
 
 concurrency:
   group: deploy-ftp-${{ github.ref }}
