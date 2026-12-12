@@ -1,0 +1,39 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * بوت‌استرپ اپلیکیشن — گیسو بیوتی
+ * از public/index.php صدا زده می‌شود.
+ */
+
+$basePath = dirname(__DIR__);
+
+require $basePath . '/src/config.php';
+AppConfig::load($basePath);
+
+// نمایش خطاها فقط در توسعه؛ production خطاها را در لاگ نگه می‌دارد.
+if ((PHP_SAPI === 'cli-server' || PHP_SAPI === 'cli') && (bool) config('app.debug', true)) {
+    ini_set('display_errors', '1');
+    error_reporting(E_ALL);
+} else {
+    ini_set('display_errors', '0');
+}
+
+require $basePath . '/src/db.php';
+require $basePath . '/src/sample_data.php';
+require $basePath . '/src/models/Setting.php';
+require $basePath . '/src/models/Category.php';
+require $basePath . '/src/models/Product.php';
+require $basePath . '/src/models/Banner.php';
+require $basePath . '/src/helpers.php';
+require $basePath . '/src/router.php';
+require $basePath . '/src/controllers/Controller.php';
+require $basePath . '/src/controllers/HomeController.php';
+require $basePath . '/src/controllers/CategoryController.php';
+require $basePath . '/src/controllers/ProductController.php';
+require $basePath . '/src/controllers/PageController.php';
+
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
+}

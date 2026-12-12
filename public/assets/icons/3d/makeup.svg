@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="آرایش صورت">
+  <defs>
+    <linearGradient id="mCase" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FBD3E4"/>
+      <stop offset="1" stop-color="#E88FB8"/>
+    </linearGradient>
+    <linearGradient id="mGold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F6D9A8"/>
+      <stop offset="1" stop-color="#C98F4E"/>
+    </linearGradient>
+    <linearGradient id="mBullet" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F06292"/>
+      <stop offset="1" stop-color="#C2185B"/>
+    </linearGradient>
+    <radialGradient id="mShadow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#E84C88" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#E84C88" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="32" cy="57" rx="20" ry="5" fill="url(#mShadow)"/>
+  <path d="M27 8h10l3 12H24L27 8z" fill="url(#mBullet)"/>
+  <path d="M27 8h10l1.2 4.5H25.8L27 8z" fill="#fff" opacity=".4"/>
+  <rect x="24" y="20" width="16" height="6" fill="url(#mGold)"/>
+  <rect x="20" y="26" width="24" height="30" rx="4" fill="url(#mCase)"/>
+  <rect x="20" y="26" width="24" height="5" rx="2.5" fill="#fff" opacity=".45"/>
+  <rect x="20" y="38" width="24" height="3" fill="#B93A74" opacity=".3"/>
+  <path d="M32 42l1.2 2.9 2.9 1.2-2.9 1.2L32 50.2l-1.2-2.9-2.9-1.2 2.9-1.2L32 42z" fill="#fff"/>
+</svg>

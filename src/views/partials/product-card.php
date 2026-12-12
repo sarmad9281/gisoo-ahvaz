@@ -1,0 +1,56 @@
+<?php
+/**
+ * کارت محصول — گیسو بیوتی
+ * متغیر ورودی: $product (آرایه محصول)
+ */
+$discount = discount_percent($product);
+$price = final_price($product);
+$stock = (int) ($product['stock'] ?? 0);
+$isNew = isset($product['created_at']) && strtotime((string) $product['created_at']) > time() - 30 * 86400;
+$image = (string) ($product['image'] ?? 'icons/3d/perfume.svg');
+?>
+<article class="product-card reveal">
+    <a class="product-card__media" href="<?= e(url('/product/' . $product['slug'])) ?>" aria-label="<?= e($product['name']) ?>">
+        <img src="<?= e(asset($image)) ?>" alt="<?= e($product['name']) ?>" loading="lazy">
+        <span class="product-card__badges">
+            <?php if ($discount > 0): ?>
+                <span class="badge badge--discount"><?= fa_num($discount) ?>٪ تخفیف</span>
+            <?php endif; ?>
+            <?php if ((int) ($product['is_featured'] ?? 0) === 1): ?>
+                <span class="badge badge--hot">پرفروش</span>
+            <?php elseif ($isNew): ?>
+                <span class="badge badge--new">جدید</span>
+            <?php endif; ?>
+        </span>
+        <?php if ($stock === 0): ?>
+            <span class="product-card__out">ناموجود</span>
+        <?php endif; ?>
+    </a>
+
+    <div class="product-card__body">
+        <span class="product-card__brand"><?= e($product['brand'] ?? '') ?></span>
+        <h3 class="product-card__name">
+            <a href="<?= e(url('/product/' . $product['slug'])) ?>"><?= e($product['name']) ?></a>
+        </h3>
+
+        <div class="product-card__price">
+            <?php if ($discount > 0): ?>
+                <del class="price-old"><?= toman((int) $product['price_toman']) ?></del>
+            <?php endif; ?>
+            <span class="price-now"><?= toman($price) ?></span>
+        </div>
+
+        <?php if ($stock > 0): ?>
+            <form class="add-to-cart" method="post" action="<?= e(url('/cart/add')) ?>">
+                <?= csrf_field() ?>
+                <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
+                <button type="submit" class="btn btn--primary btn--block">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+                    افزودن به سبد
+                </button>
+            </form>
+        <?php else: ?>
+            <button type="button" class="btn btn--ghost btn--block" disabled>ناموجود</button>
+        <?php endif; ?>
+    </div>
+</article>

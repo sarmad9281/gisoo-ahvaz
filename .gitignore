@@ -1,0 +1,19 @@
+# Local credentials / environment
+/config/config.local.php
+/.env
+/.env.*
+!.env.example
+
+# User uploads and runtime data
+/public/uploads/*
+!/public/uploads/.gitkeep
+!/public/uploads/.htaccess
+/storage/*
+/logs/*
+
+# Local tooling and OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log

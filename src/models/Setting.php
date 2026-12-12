@@ -1,0 +1,61 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * مدل تنظیمات فروشگاه — جدول settings (key / value_json)
+ * مقادیر JSON decode می‌شوند؛ در نبود دیتابیس از SampleData استفاده می‌شود.
+ */
+
+final class Setting
+{
+    /** @var array<string, mixed>|null */
+    private static ?array $cache = null;
+
+    public static function get(string $key, mixed $default = null): mixed
+    {
+        $all = self::all();
+        return array_key_exists($key, $all) ? $all[$key] : $default;
+    }
+
+    /** @return array<string, mixed> */
+    public static function all(): array
+    {
+        if (self::$cache !== null) {
+            return self::$cache;
+        }
+
+        $pdo = Database::connection();
+        if ($pdo === null) {
+            self::$cache = SampleData::settings();
+            return self::$cache;
+        }
+
+        $rows = $pdo->query('SELECT `key`, `value_json` FROM `settings`')->fetchAll();
+        $data = [];
+        foreach ($rows as $row) {
+            $decoded = json_decode((string) $row['value_json'], true);
+            $data[(string) $row['key']] = $decoded ?? $row['value_json'];
+        }
+
+        // پیش‌فرض‌های کانفیگ برای پرچم‌ها/هزینه‌ها اگر در دیتابیس نبود
+        if (!array_key_exists('payment_zarinpal', $data)) {
+            $data['payment_zarinpal'] = (bool) config('features.zarinpal', false);
+        }
+        if (!array_key_exists('payment_card_transfer', $data)) {
+            $data['payment_card_transfer'] = (bool) config('features.card_transfer', true);
+        }
+        if (!array_key_exists('sms_enabled', $data)) {
+            $data['sms_enabled'] = (bool) config('features.sms', false);
+        }
+        if (!array_key_exists('shipping_ahvaz_cost', $data)) {
+            $data['shipping_ahvaz_cost'] = (int) config('shipping.ahvaz_cost', 50000);
+        }
+        if (!array_key_exists('shipping_post_cost', $data)) {
+            $data['shipping_post_cost'] = (int) config('shipping.post_cost', 80000);
+        }
+
+        self::$cache = $data;
+        return self::$cache;
+    }
+}

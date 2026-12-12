@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="پشتیبانی">
+  <defs>
+    <linearGradient id="spBand" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FBD3E4"/>
+      <stop offset="1" stop-color="#E88FB8"/>
+    </linearGradient>
+    <linearGradient id="spEar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFF3E2"/>
+      <stop offset="1" stop-color="#F2C6A0"/>
+    </linearGradient>
+    <radialGradient id="spShadow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#E84C88" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#E84C88" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="32" cy="57" rx="19" ry="5" fill="url(#spShadow)"/>
+  <path d="M14 34v-4a18 18 0 0 1 36 0v4h-5v-4a13 13 0 0 0-26 0v4h-5z" fill="url(#spBand)"/>
+  <rect x="10" y="32" width="10" height="16" rx="5" fill="url(#spEar)"/>
+  <rect x="44" y="32" width="10" height="16" rx="5" fill="url(#spEar)"/>
+  <path d="M49 48c0 5-4 8-9 8h-4" fill="none" stroke="#E88FB8" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="34" cy="56" r="3.5" fill="#E84C88"/>
+  <path d="M32 18l1.2 2.9 2.9 1.2-2.9 1.2L32 26.2l-1.2-2.9-2.9-1.2 2.9-1.2L32 18z" fill="#fff"/>
+</svg>
