@@ -40,7 +40,17 @@ final class Router
 
     public function dispatch(string $method, string $uri): void
     {
-        $path = '/' . trim($uri, '/');
+        $path = parse_url($uri, PHP_URL_PATH);
+        $path = is_string($path) && $path !== '' ? $path : '/';
+
+        $basePath = (string) (parse_url((string) config('app.base_url', ''), PHP_URL_PATH) ?? '');
+        $basePath = rtrim('/' . trim($basePath, '/'), '/');
+        if ($basePath !== '' && ($path === $basePath || str_starts_with($path, $basePath . '/'))) {
+            $path = substr($path, strlen($basePath));
+            $path = $path === '' ? '/' : $path;
+        }
+
+        $path = '/' . trim($path, '/');
         if ($path === '/') {
             $path = '/';
         }

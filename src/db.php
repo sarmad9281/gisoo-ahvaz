@@ -6,11 +6,17 @@ declare(strict_types=1);
  * اتصال دیتابیس با PDO — گیسو بیوتی
  *
  * - همه کوئری‌ها باید با Prepared Statement اجرا شوند.
- * - اگر اتصال برقرار نشود (مثلاً MySQL لوکال هنوز ساخته نشده)،
- *   به‌جای خطای fatal مقدار null برمی‌گردانیم تا مدل‌ها از
- *   داده نمونه (SampleData) استفاده کنند و سایت همچنان رندر شود.
- *   این رفتار فقط برای راحتی توسعه در فاز ۰ است.
+ * - اگر اتصال برقرار نشود، در حالت توسعه مقدار null برمی‌گردد تا مدل‌ها
+ *   از داده نمونه استفاده کنند؛ در production خطای کنترل‌شده ۵۰۳ رخ می‌دهد.
  */
+
+final class DatabaseUnavailableException extends RuntimeException
+{
+    public function __construct()
+    {
+        parent::__construct('Database service unavailable.');
+    }
+}
 
 final class Database
 {
@@ -42,6 +48,11 @@ final class Database
         } catch (PDOException $e) {
             error_log('Gisoo DB connection failed: ' . $e->getMessage());
             self::$pdo = null;
+
+            // Never disguise a production connection failure as an empty sample store.
+            if (!(bool) config('app.debug', true)) {
+                throw new DatabaseUnavailableException();
+            }
         }
 
         return self::$pdo;

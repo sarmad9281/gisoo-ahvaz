@@ -36,4 +36,12 @@ $router->get('/policy/privacy', [PageController::class, 'privacyPolicy']);
 $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 $uri = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
 
-$router->dispatch($method, $uri);
+ob_start();
+try {
+    $router->dispatch($method, $uri);
+    ob_end_flush();
+} catch (DatabaseUnavailableException) {
+    ob_end_clean();
+    http_response_code(503);
+    require dirname(__DIR__) . '/src/views/pages/service-unavailable.php';
+}

@@ -1,7 +1,7 @@
 <?php
 /**
  * صفحه خانه — گیسو بیوتی
- * متغیرها: $categories, $featured, $newest, $heroBanner, $promoBanner
+ * متغیرها: $categories, $featured, $newest, $heroBanner, $promoBanner, $searchQuery, $searchResults
  */
 $heroImage = $heroBanner ? asset((string) $heroBanner['image']) : asset('img/hero.jpg');
 $heroTitle = $heroBanner ? (string) $heroBanner['title'] : 'زیبایی تو، امضای تو';
@@ -26,7 +26,7 @@ $heroLink = $heroBanner ? (string) $heroBanner['link'] : '/category/perfume';
                             خرید کنید
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
                         </a>
-                        <a class="btn btn--glass btn--lg" href="#categories">مشاهده دسته‌ها</a>
+                        <a class="btn btn--glass btn--lg" href="<?= $searchQuery !== '' ? '#searchResultsTitle' : '#categories' ?>"><?= $searchQuery !== '' ? 'مشاهده نتایج' : 'مشاهده دسته‌ها' ?></a>
                     </div>
                     <ul class="hero__points">
                         <li>
@@ -58,6 +58,36 @@ $heroLink = $heroBanner ? (string) $heroBanner['link'] : '/category/perfume';
         </div>
     </section>
 
+    <?php if ($searchQuery !== ''): ?>
+        <section class="section" aria-labelledby="searchResultsTitle">
+            <div class="container">
+                <div class="section__head">
+                    <div>
+                        <span class="section__eyebrow">نتایج جستجو</span>
+                        <h2 class="section__title" id="searchResultsTitle">نتایج برای «<?= e($searchQuery) ?>»</h2>
+                    </div>
+                    <span class="toolbar__count"><?= fa_num(count($searchResults)) ?> محصول</span>
+                </div>
+                <?php if ($searchResults !== []): ?>
+                    <div class="product-grid">
+                        <?php foreach ($searchResults as $searchProduct): ?>
+                            <?php (static function (array $product): void {
+                                require __DIR__ . '/../partials/product-card.php';
+                            })($searchProduct); ?>
+                        <?php endforeach; ?>
+                    </div>
+                <?php else: ?>
+                    <div class="empty-state">
+                        <img src="<?= e(asset('icons/3d/sparkle.svg')) ?>" alt="" aria-hidden="true">
+                        <h2>محصولی پیدا نشد</h2>
+                        <p>عبارت دیگری را امتحان کنید یا همه‌ی محصولات را ببینید.</p>
+                        <a class="btn btn--outline" href="<?= e(url('/')) ?>">پاک‌کردن جستجو</a>
+                    </div>
+                <?php endif; ?>
+            </div>
+        </section>
+    <?php else: ?>
+
     <!-- ===== دسته‌بندی‌ها ===== -->
     <section class="section" id="categories">
         <div class="container">
@@ -87,8 +117,10 @@ $heroLink = $heroBanner ? (string) $heroBanner['link'] : '/category/perfume';
                 <a class="btn btn--outline" href="<?= e(url('/category/perfume')) ?>">مشاهده همه</a>
             </div>
             <div class="product-grid">
-                <?php foreach ($featured as $product): ?>
-                    <?php require __DIR__ . '/../partials/product-card.php'; ?>
+                <?php foreach ($featured as $featuredProduct): ?>
+                    <?php (static function (array $product): void {
+                        require __DIR__ . '/../partials/product-card.php';
+                    })($featuredProduct); ?>
                 <?php endforeach; ?>
             </div>
         </div>
@@ -124,12 +156,16 @@ $heroLink = $heroBanner ? (string) $heroBanner['link'] : '/category/perfume';
                 <a class="btn btn--outline" href="<?= e(url('/category/skincare')) ?>">مشاهده همه</a>
             </div>
             <div class="product-grid">
-                <?php foreach ($newest as $product): ?>
-                    <?php require __DIR__ . '/../partials/product-card.php'; ?>
+                <?php foreach ($newest as $newestProduct): ?>
+                    <?php (static function (array $product): void {
+                        require __DIR__ . '/../partials/product-card.php';
+                    })($newestProduct); ?>
                 <?php endforeach; ?>
             </div>
         </div>
     </section>
+
+    <?php endif; ?>
 
     <!-- ===== مزایا ===== -->
     <section class="section section--tint">

@@ -61,6 +61,52 @@ final class Product
         return $stmt->fetchAll();
     }
 
+    /** @return array<int, array<string, mixed>> نتایج جستجو در عنوان، برند و توضیح کوتاه */
+    public static function search(string $query, int $limit = 30): array
+    {
+        $query = trim($query);
+        if ($query === '') {
+            return [];
+        }
+
+        $pdo = Database::connection();
+        if ($pdo === null) {
+            $needle = function_exists('mb_strtolower') ? mb_strtolower($query, 'UTF-8') : strtolower($query);
+            $rows = array_values(array_filter(SampleData::products(), static function (array $product) use ($needle): bool {
+                if ((int) ($product['is_active'] ?? 0) !== 1) {
+                    return false;
+                }
+
+                foreach (['name', 'brand', 'short_description'] as $field) {
+                    $value = (string) ($product[$field] ?? '');
+                    $value = function_exists('mb_strtolower') ? mb_strtolower($value, 'UTF-8') : strtolower($value);
+                    if (function_exists('mb_stripos') ? mb_stripos($value, $needle, 0, 'UTF-8') !== false : stripos($value, $needle) !== false) {
+                        return true;
+                    }
+                }
+                return false;
+            }));
+            usort($rows, static fn (array $a, array $b): int => strcmp((string) $b['created_at'], (string) $a['created_at']));
+            return array_slice($rows, 0, max(1, $limit));
+        }
+
+        $stmt = $pdo->prepare(
+            "SELECT " . self::COLUMNS . " FROM `products` p
+             JOIN `categories` c ON c.id = p.category_id
+             WHERE p.is_active = 1
+               AND (p.name LIKE :name_term OR COALESCE(p.brand, '') LIKE :brand_term
+                    OR COALESCE(p.short_description, '') LIKE :description_term)
+             ORDER BY p.created_at DESC LIMIT :limit"
+        );
+        $pattern = '%' . $query . '%';
+        $stmt->bindValue(':name_term', $pattern, PDO::PARAM_STR);
+        $stmt->bindValue(':brand_term', $pattern, PDO::PARAM_STR);
+        $stmt->bindValue(':description_term', $pattern, PDO::PARAM_STR);
+        $stmt->bindValue(':limit', max(1, $limit), PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->fetchAll();
+    }
+
     /**
      * محصولات یک دسته با مرتب‌سازی.
      * $sort: newest | cheapest | expensive | popular (پیش‌فرض: newest)

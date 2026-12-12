@@ -124,8 +124,10 @@ $mainImage = $images[0] ?? ['path' => 'icons/3d/perfume.svg', 'alt' => (string) 
                     </div>
                 </div>
                 <div class="product-grid">
-                    <?php foreach ($related as $product): ?>
-                        <?php require __DIR__ . '/../partials/product-card.php'; ?>
+                    <?php foreach ($related as $relatedProduct): ?>
+                        <?php (static function (array $product): void {
+                            require __DIR__ . '/../partials/product-card.php';
+                        })($relatedProduct); ?>
                     <?php endforeach; ?>
                 </div>
             </section>

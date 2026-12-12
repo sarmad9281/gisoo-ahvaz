@@ -9,14 +9,16 @@ declare(strict_types=1);
 
 $basePath = dirname(__DIR__);
 
-// نمایش خطاها در محیط توسعه
-if (PHP_SAPI === 'cli-server' || PHP_SAPI === 'cli') {
-    ini_set('display_errors', '1');
-    error_reporting(E_ALL);
-}
-
 require $basePath . '/src/config.php';
 AppConfig::load($basePath);
+
+// نمایش خطاها فقط در توسعه؛ production خطاها را در لاگ نگه می‌دارد.
+if ((PHP_SAPI === 'cli-server' || PHP_SAPI === 'cli') && (bool) config('app.debug', true)) {
+    ini_set('display_errors', '1');
+    error_reporting(E_ALL);
+} else {
+    ini_set('display_errors', '0');
+}
 
 require $basePath . '/src/db.php';
 require $basePath . '/src/sample_data.php';

@@ -45,13 +45,15 @@ $catImage = (string) ($category['image'] ?? 'icons/3d/perfume.svg');
         <!-- گرید محصولات -->
         <?php if ($products !== []): ?>
             <div class="product-grid">
-                <?php foreach ($products as $product): ?>
-                    <?php require __DIR__ . '/../partials/product-card.php'; ?>
+                <?php foreach ($products as $categoryProduct): ?>
+                    <?php (static function (array $product): void {
+                        require __DIR__ . '/../partials/product-card.php';
+                    })($categoryProduct); ?>
                 <?php endforeach; ?>
             </div>
         <?php else: ?>
             <div class="empty-state reveal">
-                <img src="<?= e(asset('icons/3d/perfume.svg')) ?>" alt="" aria-hidden="true">
+                <img src="<?= e(asset($catImage)) ?>" alt="" aria-hidden="true">
                 <h2>هنوز محصولی در این دسته نیست</h2>
                 <p>به‌زودی محصولات این دسته اضافه می‌شوند. در این فاصله دسته‌های دیگر را ببینید:</p>
                 <a class="btn btn--primary" href="<?= e(url('/')) ?>">بازگشت به خانه</a>
