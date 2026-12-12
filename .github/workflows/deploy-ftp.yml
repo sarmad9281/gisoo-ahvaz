@@ -1,0 +1,85 @@
+name: Deploy to Netafraz (FTP)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-ftp-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare DirectAdmin deployment layout
+        run: |
+          set -euo pipefail
+          mkdir -p deploy/public_html deploy/app/src deploy/app/config deploy/app/database deploy/app/docs
+
+          # public/ -> public_html/
+          rsync -a --delete public/ deploy/public_html/
+
+          # Adjust entrypoint for DirectAdmin layout:
+          # public_html/index.php should load ../app/src/bootstrap.php
+          php -r '
+            $f = "deploy/public_html/index.php";
+            $s = file_get_contents($f);
+            $s = str_replace(
+              "dirname(__DIR__) . \"/src/bootstrap.php\"",
+              "dirname(__DIR__) . \"/app/src/bootstrap.php\"",
+              $s
+            );
+            if ($s === file_get_contents($f)) { fwrite(STDERR, "index.php pattern not found\n"); exit(1); }
+            file_put_contents($f, $s);
+          '
+
+          # Keep public router.php as-is (__DIR__ . "/index.php" is layout-independent)
+
+          # App code outside public_html
+          rsync -a --delete src/ deploy/app/src/
+          rsync -a --delete config/ deploy/app/config/
+          rsync -a --delete database/ deploy/app/database/
+          rsync -a --delete docs/ deploy/app/docs/
+
+          # Never deploy a real local config or runtime uploads
+          rm -f deploy/app/config/config.local.php
+          rm -rf deploy/public_html/uploads
+          mkdir -p deploy/public_html/uploads
+          # keep only protective files in payload; actual uploaded files stay on server
+          cp public/uploads/.htaccess deploy/public_html/uploads/.htaccess 2>/dev/null || true
+          cp public/uploads/.gitkeep deploy/public_html/uploads/.gitkeep 2>/dev/null || true
+
+      - name: Deploy public_html
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          local-dir: ./deploy/public_html/
+          server-dir: ${{ secrets.FTP_SERVER_DIR_PUBLIC }}
+          exclude: |
+            **/.git*
+            **/.git*/**
+            uploads/**
+            !uploads/.htaccess
+            !uploads/.gitkeep
+
+      - name: Deploy app (src/config/database/docs)
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          local-dir: ./deploy/app/
+          server-dir: ${{ secrets.FTP_SERVER_DIR_APP }}
+          exclude: |
+            **/.git*
+            **/.git*/**
+            config.local.php
