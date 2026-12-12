@@ -1,0 +1,146 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * هلپرهای عمومی — گیسو بیوتی (فاز ۰)
+ */
+
+/** Escape خروجی برای جلوگیری از XSS */
+function e(mixed $value): string
+{
+    return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+/** تبدیل ارقام لاتین به فارسی */
+function fa_num(mixed $value): string
+{
+    $map = [
+        '0' => '۰', '1' => '۱', '2' => '۲', '3' => '۳', '4' => '۴',
+        '5' => '۵', '6' => '۶', '7' => '۷', '8' => '۸', '9' => '۹',
+        ',' => '٬', '.' => '٫',
+    ];
+    return strtr((string) $value, $map);
+}
+
+/** فرمت قیمت به تومان با ارقام فارسی، مثلاً: ۱٬۲۵۰٬۰۰۰ تومان */
+function toman(int|float $amount): string
+{
+    return fa_num(number_format((float) $amount, 0, '.', ',')) . ' تومان';
+}
+
+/** ساخت URL داخلی با base_url */
+function url(string $path = '/'): string
+{
+    $base = rtrim((string) config('app.base_url', ''), '/');
+    $path = '/' . ltrim($path, '/');
+    return $base . $path;
+}
+
+/** ساخت URL برای asset (CSS/JS/تصویر/فونت) */
+function asset(string $path): string
+{
+    return url('/assets/' . ltrim($path, '/'));
+}
+
+/** درصد تخفیف محصول (اگر sale_price معتبر باشد) */
+function discount_percent(array $product): int
+{
+    $price = (int) ($product['price_toman'] ?? 0);
+    $sale  = (int) ($product['sale_price_toman'] ?? 0);
+    if ($price <= 0 || $sale <= 0 || $sale >= $price) {
+        return 0;
+    }
+    return (int) round(($price - $sale) / $price * 100);
+}
+
+/** قیمت نهایی قابل نمایش محصول */
+function final_price(array $product): int
+{
+    $sale  = (int) ($product['sale_price_toman'] ?? 0);
+    $price = (int) ($product['price_toman'] ?? 0);
+    return ($sale > 0 && $sale < $price) ? $sale : $price;
+}
+
+/* ---------- CSRF ---------- */
+
+function csrf_token(): string
+{
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        session_start();
+    }
+    if (empty($_SESSION['_csrf_token'])) {
+        $_SESSION['_csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return (string) $_SESSION['_csrf_token'];
+}
+
+function csrf_field(): string
+{
+    return '<input type="hidden" name="_token" value="' . e(csrf_token()) . '">';
+}
+
+function csrf_verify(): bool
+{
+    $token = (string) ($_POST['_token'] ?? '');
+    return $token !== '' && hash_equals(csrf_token(), $token);
+}
+
+/* ---------- Flash messages ---------- */
+
+function flash_set(string $type, string $message): void
+{
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        session_start();
+    }
+    $_SESSION['_flash'] = ['type' => $type, 'message' => $message];
+}
+
+/** @return array{type: string, message: string}|null */
+function flash_get(): ?array
+{
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        session_start();
+    }
+    $flash = $_SESSION['_flash'] ?? null;
+    unset($_SESSION['_flash']);
+    return is_array($flash) ? $flash : null;
+}
+
+/* ---------- View rendering ---------- */
+
+/**
+ * رندر یک ویو داخل لی‌اوت اصلی.
+ * $view مثلاً: 'pages/home' — فایل src/views/pages/home.php
+ */
+function view(string $view, array $data = [], int $status = 200): void
+{
+    http_response_code($status);
+
+    $file = __DIR__ . '/views/' . $view . '.php';
+    if (!is_file($file)) {
+        error_log('View not found: ' . $view);
+        http_response_code(500);
+        echo 'خطای داخلی سرور';
+        return;
+    }
+
+    // متغیرهای $data را در scope ویو در دسترس قرار می‌دهیم
+    extract($data, EXTR_SKIP);
+
+    $layout = __DIR__ . '/views/layouts/main.php';
+    require $layout;
+}
+
+/** ریدایرکت HTTP */
+function redirect(string $path): void
+{
+    header('Location: ' . url($path));
+    exit;
+}
+
+/** مقدار تنظیمات فروشگاه (از جدول settings یا پیش‌فرض) */
+function setting(string $key, mixed $default = null): mixed
+{
+    return Setting::get($key, $default);
+}

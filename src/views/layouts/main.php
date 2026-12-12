@@ -1,0 +1,37 @@
+<?php
+/** @var string $file فایل ویوی صفحه (از view() می‌آید) */
+/** @var string $title عنوان صفحه */
+$flash = flash_get();
+?>
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title><?= e($title ?? 'گیسو بیوتی') ?></title>
+    <meta name="description" content="گیسو بیوتی — فروشگاه آرایشی، بهداشتی، عطر و اکسسوری در اهواز. محصولات اورجینال با ضمانت اصالت کالا و ارسال سریع.">
+    <link rel="icon" type="image/svg+xml" href="<?= e(asset('img/favicon.svg')) ?>">
+    <link rel="preload" href="<?= e(asset('fonts/Vazirmatn[wght].woff2')) ?>" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="<?= e(asset('css/style.css')) ?>">
+</head>
+<body>
+    <?php require __DIR__ . '/../partials/header.php'; ?>
+
+    <main class="main">
+        <div class="container">
+            <?php if ($flash !== null): ?>
+                <div class="flash flash--<?= e($flash['type']) ?>" role="status">
+                    <svg class="flash__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                    <span><?= e($flash['message']) ?></span>
+                </div>
+            <?php endif; ?>
+        </div>
+
+        <?php require $file; ?>
+    </main>
+
+    <?php require __DIR__ . '/../partials/footer.php'; ?>
+
+    <script src="<?= e(asset('js/app.js')) ?>" defer></script>
+</body>
+</html>

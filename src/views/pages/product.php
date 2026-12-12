@@ -1,0 +1,134 @@
+<?php
+/**
+ * صفحه محصول — گیسو بیوتی
+ * متغیرها: $product, $images, $related
+ */
+$discount = discount_percent($product);
+$price = final_price($product);
+$stock = (int) ($product['stock'] ?? 0);
+$isNew = isset($product['created_at']) && strtotime((string) $product['created_at']) > time() - 30 * 86400;
+$mainImage = $images[0] ?? ['path' => 'icons/3d/perfume.svg', 'alt' => (string) $product['name']];
+?>
+<div class="product-page">
+    <div class="container">
+        <nav class="breadcrumb" aria-label="مسیر صفحه">
+            <a href="<?= e(url('/')) ?>">خانه</a>
+            <span aria-hidden="true">‹</span>
+            <a href="<?= e(url('/category/' . ($product['category_slug'] ?? ''))) ?>"><?= e($product['category_name'] ?? 'دسته‌بندی') ?></a>
+            <span aria-hidden="true">‹</span>
+            <span aria-current="page"><?= e($product['name']) ?></span>
+        </nav>
+
+        <div class="product-detail">
+            <!-- گالری -->
+            <div class="product-gallery reveal">
+                <div class="product-gallery__main">
+                    <img src="<?= e(asset((string) $mainImage['path'])) ?>" alt="<?= e($mainImage['alt'] ?? $product['name']) ?>">
+                    <span class="product-card__badges">
+                        <?php if ($discount > 0): ?>
+                            <span class="badge badge--discount"><?= fa_num($discount) ?>٪ تخفیف</span>
+                        <?php endif; ?>
+                        <?php if ((int) ($product['is_featured'] ?? 0) === 1): ?>
+                            <span class="badge badge--hot">پرفروش</span>
+                        <?php elseif ($isNew): ?>
+                            <span class="badge badge--new">جدید</span>
+                        <?php endif; ?>
+                    </span>
+                </div>
+                <?php if (count($images) > 1): ?>
+                    <div class="product-gallery__thumbs">
+                        <?php foreach ($images as $i => $img): ?>
+                            <button type="button" class="product-gallery__thumb <?= $i === 0 ? 'is-active' : '' ?>" data-full="<?= e(asset((string) $img['path'])) ?>" aria-label="تصویر <?= fa_num($i + 1) ?>">
+                                <img src="<?= e(asset((string) $img['path'])) ?>" alt="<?= e($img['alt'] ?? $product['name']) ?>" loading="lazy">
+                            </button>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+            </div>
+
+            <!-- اطلاعات محصول -->
+            <div class="product-info reveal">
+                <span class="product-info__brand"><?= e($product['brand'] ?? '') ?></span>
+                <h1 class="product-info__title"><?= e($product['name']) ?></h1>
+
+                <div class="product-info__meta">
+                    <span class="sku">کد کالا: <b dir="ltr"><?= e($product['sku'] ?? '—') ?></b></span>
+                    <?php if ($stock > 0): ?>
+                        <span class="stock stock--in">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                            موجود در انبار
+                        </span>
+                    <?php else: ?>
+                        <span class="stock stock--out">ناموجود</span>
+                    <?php endif; ?>
+                </div>
+
+                <p class="product-info__short"><?= e($product['short_description'] ?? '') ?></p>
+
+                <div class="product-info__price">
+                    <?php if ($discount > 0): ?>
+                        <del class="price-old"><?= toman((int) $product['price_toman']) ?></del>
+                        <span class="badge badge--discount"><?= fa_num($discount) ?>٪</span>
+                    <?php endif; ?>
+                    <span class="price-now price-now--lg"><?= toman($price) ?></span>
+                </div>
+
+                <?php if ($stock > 0): ?>
+                    <form class="add-to-cart add-to-cart--lg" method="post" action="<?= e(url('/cart/add')) ?>">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
+                        <div class="qty">
+                            <button type="button" class="qty__btn" data-qty="-1" aria-label="کاهش تعداد">−</button>
+                            <input type="number" name="quantity" value="1" min="1" max="<?= $stock ?>" inputmode="numeric" aria-label="تعداد">
+                            <button type="button" class="qty__btn" data-qty="1" aria-label="افزایش تعداد">+</button>
+                        </div>
+                        <button type="submit" class="btn btn--primary btn--lg btn--grow">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+                            افزودن به سبد خرید
+                        </button>
+                    </form>
+                <?php else: ?>
+                    <button type="button" class="btn btn--ghost btn--lg btn--block" disabled>این محصول ناموجود است</button>
+                <?php endif; ?>
+
+                <ul class="product-info__perks">
+                    <li>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                        ضمانت اصالت کالا
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1" y="3" width="15" height="13" rx="1"/><path d="M16 8h4l3 3v5h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
+                        ارسال سریع داخل اهواز
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+                        امکان مرجوعی
+                    </li>
+                </ul>
+            </div>
+        </div>
+
+        <!-- توضیحات -->
+        <section class="product-desc reveal">
+            <h2>توضیحات محصول</h2>
+            <p><?= e($product['description'] ?? '') ?></p>
+        </section>
+
+        <!-- محصولات مرتبط -->
+        <?php if ($related !== []): ?>
+            <section class="section">
+                <div class="section__head reveal">
+                    <div>
+                        <span class="section__eyebrow">پیشنهاد گیسو</span>
+                        <h2 class="section__title">محصولات مرتبط</h2>
+                    </div>
+                </div>
+                <div class="product-grid">
+                    <?php foreach ($related as $product): ?>
+                        <?php require __DIR__ . '/../partials/product-card.php'; ?>
+                    <?php endforeach; ?>
+                </div>
+            </section>
+        <?php endif; ?>
+    </div>
+</div>

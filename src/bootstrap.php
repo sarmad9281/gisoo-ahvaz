@@ -1,0 +1,37 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * بوت‌استرپ اپلیکیشن — گیسو بیوتی
+ * از public/index.php صدا زده می‌شود.
+ */
+
+$basePath = dirname(__DIR__);
+
+// نمایش خطاها در محیط توسعه
+if (PHP_SAPI === 'cli-server' || PHP_SAPI === 'cli') {
+    ini_set('display_errors', '1');
+    error_reporting(E_ALL);
+}
+
+require $basePath . '/src/config.php';
+AppConfig::load($basePath);
+
+require $basePath . '/src/db.php';
+require $basePath . '/src/sample_data.php';
+require $basePath . '/src/models/Setting.php';
+require $basePath . '/src/models/Category.php';
+require $basePath . '/src/models/Product.php';
+require $basePath . '/src/models/Banner.php';
+require $basePath . '/src/helpers.php';
+require $basePath . '/src/router.php';
+require $basePath . '/src/controllers/Controller.php';
+require $basePath . '/src/controllers/HomeController.php';
+require $basePath . '/src/controllers/CategoryController.php';
+require $basePath . '/src/controllers/ProductController.php';
+require $basePath . '/src/controllers/PageController.php';
+
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
+}
