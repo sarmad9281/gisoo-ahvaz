@@ -1,0 +1,259 @@
+<?php
+/**
+ * Gisoo Beauty - server-side deploy pull script (DirectAdmin shared hosting)
+ *
+ * Usage (cron):
+ *   /usr/local/bin/php /home/gisooahv/domains/gisooahvaz.ir/app/deploy_pull.php
+ *
+ * What it does:
+ * - Downloads latest main.zip from GitHub
+ * - Deploys public/ -> public_html/
+ * - Deploys src/config/database/docs -> app/
+ * - Adjusts public_html/index.php for DirectAdmin layout
+ * - NEVER overwrites app/config/config.local.php or public_html/uploads/*
+ */
+
+declare(strict_types=1);
+
+$repoZipUrl = getenv('GISOO_REPO_ZIP_URL') ?: 'https://github.com/sarmad9281/gisoo-ahvaz/archive/refs/heads/main.zip';
+$domainDir  = getenv('GISOO_DOMAIN_DIR') ?: '/home/gisooahv/domains/gisooahvaz.ir';
+$publicHtml = getenv('GISOO_PUBLIC_HTML') ?: ($domainDir . '/public_html');
+$appDir     = getenv('GISOO_APP_DIR') ?: ($domainDir . '/app');
+$tmpBase    = getenv('GISOO_TMP_DIR') ?: sys_get_temp_dir();
+$logFile    = getenv('GISOO_DEPLOY_LOG') ?: ($tmpBase . '/gisoo-deploy.log');
+
+function log_line(string $msg): void {
+    global $logFile;
+    $line = '[' . date('Y-m-d H:i:s') . '] ' . $msg . PHP_EOL;
+    echo $line;
+    @file_put_contents($logFile, $line, FILE_APPEND);
+}
+
+function rrmdir_contents(string $dir, array $keep = []): void {
+    if (!is_dir($dir)) return;
+    $items = scandir($dir);
+    if ($items === false) return;
+    foreach ($items as $item) {
+        if ($item === '.' || $item === '..') continue;
+        if (in_array($item, $keep, true)) continue;
+        $path = $dir . DIRECTORY_SEPARATOR . $item;
+        if (is_dir($path)) {
+            $it = new RecursiveIteratorIterator(
+                new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS),
+                RecursiveIteratorIterator::CHILD_FIRST
+            );
+            foreach ($it as $f) {
+                $f->isDir() ? @rmdir($f->getPathname()) : @unlink($f->getPathname());
+            }
+            @rmdir($path);
+        } else {
+            @unlink($path);
+        }
+    }
+}
+
+function rcopy(string $src, string $dst): void {
+    if (!is_dir($dst)) {
+        if (!mkdir($dst, 0755, true) && !is_dir($dst)) {
+            throw new RuntimeException("Cannot create dir: $dst");
+        }
+    }
+    $it = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($src, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::SELF_FIRST
+    );
+    foreach ($it as $f) {
+        $rel = substr($f->getPathname(), strlen($src) + 1);
+        $target = $dst . DIRECTORY_SEPARATOR . $rel;
+        if ($f->isDir()) {
+            if (!is_dir($target) && !mkdir($target, 0755, true) && !is_dir($target)) {
+                throw new RuntimeException("Cannot create dir: $target");
+            }
+        } else {
+            $parent = dirname($target);
+            if (!is_dir($parent) && !mkdir($parent, 0755, true) && !is_dir($parent)) {
+                throw new RuntimeException("Cannot create dir: $parent");
+            }
+            if (!copy($f->getPathname(), $target)) {
+                throw new RuntimeException("Cannot copy: " . $f->getPathname());
+            }
+        }
+    }
+}
+
+function download_file(string $url, string $dest): void {
+    // Prefer curl
+    $curl = trim((string)@shell_exec('command -v curl 2>/dev/null'));
+    if ($curl !== '') {
+        $cmd = escapeshellcmd($curl) . ' -fsSL -L --connect-timeout 20 --max-time 120 -o ' . escapeshellarg($dest) . ' ' . escapeshellarg($url);
+        exec($cmd, $out, $code);
+        if ($code === 0 && is_file($dest) && filesize($dest) > 0) return;
+        @unlink($dest);
+    }
+    // Fallback: wget
+    $wget = trim((string)@shell_exec('command -v wget 2>/dev/null'));
+    if ($wget !== '') {
+        $cmd = escapeshellcmd($wget) . ' -q -O ' . escapeshellarg($dest) . ' ' . escapeshellarg($url);
+        exec($cmd, $out, $code);
+        if ($code === 0 && is_file($dest) && filesize($dest) > 0) return;
+        @unlink($dest);
+    }
+    // Fallback: PHP stream
+    $data = @file_get_contents($url);
+    if ($data === false || $data === '') {
+        throw new RuntimeException('Download failed: ' . $url);
+    }
+    if (file_put_contents($dest, $data) === false) {
+        throw new RuntimeException('Cannot write: ' . $dest);
+    }
+}
+
+function extract_zip(string $zipFile, string $destDir): string {
+    if (!class_exists('ZipArchive')) {
+        throw new RuntimeException('ZipArchive not available on this server.');
+    }
+    $zip = new ZipArchive();
+    $res = $zip->open($zipFile);
+    if ($res !== true) {
+        throw new RuntimeException('Cannot open zip (code ' . $res . ')');
+    }
+    if (!$zip->extractTo($destDir)) {
+        $zip->close();
+        throw new RuntimeException('Cannot extract zip');
+    }
+    $zip->close();
+
+    $items = scandir($destDir);
+    if ($items === false) throw new RuntimeException('Cannot read extract dir');
+    foreach ($items as $item) {
+        if ($item === '.' || $item === '..') continue;
+        $path = $destDir . DIRECTORY_SEPARATOR . $item;
+        if (is_dir($path)) return $path;
+    }
+    throw new RuntimeException('Extracted repo root not found');
+}
+
+try {
+    log_line('=== Gisoo deploy start ===');
+
+    foreach ([$publicHtml, $appDir, $appDir . '/src', $appDir . '/config', $appDir . '/database', $appDir . '/docs', $publicHtml . '/uploads'] as $dir) {
+        if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
+            throw new RuntimeException('Cannot create dir: ' . $dir);
+        }
+    }
+
+    $workDir = rtrim($tmpBase, '/') . '/gisoo-deploy-' . getmypid();
+    @mkdir($workDir, 0755, true);
+    $zipFile = $workDir . '/main.zip';
+
+    log_line('Downloading repo zip...');
+    download_file($repoZipUrl, $zipFile);
+    log_line('Downloaded: ' . filesize($zipFile) . ' bytes');
+
+    log_line('Extracting...');
+    $repoRoot = extract_zip($zipFile, $workDir);
+    log_line('Repo root: ' . $repoRoot);
+
+    foreach (['public', 'src', 'config', 'database', 'docs'] as $needed) {
+        if (!is_dir($repoRoot . '/' . $needed)) {
+            throw new RuntimeException('Missing folder in repo: ' . $needed);
+        }
+    }
+
+    // Deploy app (outside web root)
+    log_line('Deploying app/src ...');
+    rrmdir_contents($appDir . '/src');
+    rcopy($repoRoot . '/src', $appDir . '/src');
+
+    log_line('Deploying app/database ...');
+    rrmdir_contents($appDir . '/database');
+    rcopy($repoRoot . '/database', $appDir . '/database');
+
+    log_line('Deploying app/docs ...');
+    rrmdir_contents($appDir . '/docs');
+    rcopy($repoRoot . '/docs', $appDir . '/docs');
+
+    log_line('Deploying app/config (keeping config.local.php) ...');
+    // Copy config files but never overwrite config.local.php
+    $configIt = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($repoRoot . '/config', FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::SELF_FIRST
+    );
+    foreach ($configIt as $f) {
+        $rel = substr($f->getPathname(), strlen($repoRoot . '/config') + 1);
+        if ($rel === 'config.local.php') continue;
+        $target = $appDir . '/config/' . $rel;
+        if ($f->isDir()) {
+            if (!is_dir($target)) mkdir($target, 0755, true);
+        } else {
+            $parent = dirname($target);
+            if (!is_dir($parent)) mkdir($parent, 0755, true);
+            copy($f->getPathname(), $target);
+        }
+    }
+    if (!is_file($appDir . '/config/config.local.php')) {
+        log_line('WARNING: app/config/config.local.php missing. Create it from config.example.php');
+    }
+
+    // Deploy public_html (keep uploads)
+    log_line('Deploying public_html (keeping uploads/) ...');
+    rrmdir_contents($publicHtml, ['uploads']);
+    $publicIt = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($repoRoot . '/public', FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::SELF_FIRST
+    );
+    foreach ($publicIt as $f) {
+        $rel = substr($f->getPathname(), strlen($repoRoot . '/public') + 1);
+        // don't touch real uploads content; protective files handled below
+        if ($rel === 'uploads' || str_starts_with($rel, 'uploads' . DIRECTORY_SEPARATOR)) {
+            continue;
+        }
+        $target = $publicHtml . '/' . $rel;
+        if ($f->isDir()) {
+            if (!is_dir($target)) mkdir($target, 0755, true);
+        } else {
+            $parent = dirname($target);
+            if (!is_dir($parent)) mkdir($parent, 0755, true);
+            copy($f->getPathname(), $target);
+        }
+    }
+
+    // Ensure uploads protective files
+    if (is_file($repoRoot . '/public/uploads/.htaccess')) {
+        @copy($repoRoot . '/public/uploads/.htaccess', $publicHtml . '/uploads/.htaccess');
+    }
+    if (is_file($repoRoot . '/public/uploads/.gitkeep') && !is_file($publicHtml . '/uploads/.gitkeep')) {
+        @copy($repoRoot . '/public/uploads/.gitkeep', $publicHtml . '/uploads/.gitkeep');
+    }
+
+    // Adjust entrypoint for DirectAdmin layout
+    log_line('Patching public_html/index.php for DirectAdmin layout ...');
+    $indexFile = $publicHtml . '/index.php';
+    $index = file_get_contents($indexFile);
+    if ($index === false) throw new RuntimeException('Cannot read index.php');
+    $index2 = str_replace(
+        "dirname(__DIR__) . '/src/bootstrap.php'",
+        "dirname(__DIR__) . '/app/src/bootstrap.php'",
+        $index
+    );
+    if ($index2 === $index && strpos($index, "/app/src/bootstrap.php") === false) {
+        throw new RuntimeException('index.php pattern not found');
+    }
+    file_put_contents($indexFile, $index2);
+
+    // Cleanup
+    $it = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($workDir, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::CHILD_FIRST
+    );
+    foreach ($it as $f) {
+        $f->isDir() ? @rmdir($f->getPathname()) : @unlink($f->getPathname());
+    }
+    @rmdir($workDir);
+
+    log_line('=== Deploy complete ===');
+    exit(0);
+} catch (Throwable $e) {
+    log_line('ERROR: ' . $e->getMessage());
+    exit(1);
+}
