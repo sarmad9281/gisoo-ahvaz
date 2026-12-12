@@ -28,17 +28,8 @@ jobs:
 
           # Adjust entrypoint for DirectAdmin layout:
           # public_html/index.php should load ../app/src/bootstrap.php
-          php -r '
-            $f = "deploy/public_html/index.php";
-            $s = file_get_contents($f);
-            $s = str_replace(
-              "dirname(__DIR__) . \"/src/bootstrap.php\"",
-              "dirname(__DIR__) . \"/app/src/bootstrap.php\"",
-              $s
-            );
-            if ($s === file_get_contents($f)) { fwrite(STDERR, "index.php pattern not found\n"); exit(1); }
-            file_put_contents($f, $s);
-          '
+          sed -i "s|dirname(__DIR__) . '/src/bootstrap.php'|dirname(__DIR__) . '/app/src/bootstrap.php'|g" deploy/public_html/index.php
+          grep -Fq "app/src/bootstrap.php" deploy/public_html/index.php || { echo "index.php pattern not found" >&2; exit 1; }
 
           # Keep public router.php as-is (__DIR__ . "/index.php" is layout-independent)
 
