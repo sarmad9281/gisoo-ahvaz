@@ -13,6 +13,7 @@ $flash = flash_get();
     <link rel="icon" type="image/svg+xml" href="<?= e(asset('img/favicon.svg')) ?>">
     <link rel="preload" href="<?= e(asset('fonts/Vazirmatn[wght].woff2')) ?>" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="<?= e(asset('css/style.css')) ?>">
+    <link rel="stylesheet" href="<?= e(asset('css/homepage.css')) ?>">
 </head>
 <body>
     <?php require __DIR__ . '/../partials/header.php'; ?>
@@ -31,6 +32,7 @@ $flash = flash_get();
     </main>
 
     <?php require __DIR__ . '/../partials/footer.php'; ?>
+    <?php require __DIR__ . '/../partials/login-required-modal.php'; ?>
 
     <script src="<?= e(asset('js/app.js')) ?>" defer></script>
 </body>
