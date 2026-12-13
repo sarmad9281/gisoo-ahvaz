@@ -40,7 +40,20 @@ function url(string $path = '/'): string
 /** ساخت URL برای asset (CSS/JS/تصویر/فونت) */
 function asset(string $path): string
 {
-    return url('/assets/' . ltrim($path, '/'));
+    static $versions = [];
+
+    $relativePath = ltrim($path, '/');
+    $assetUrl = url('/assets/' . $relativePath);
+    if (!array_key_exists($relativePath, $versions)) {
+        $filePath = dirname(__DIR__) . '/public/assets/' . $relativePath;
+        $modifiedAt = is_file($filePath) ? @filemtime($filePath) : false;
+        $versions[$relativePath] = $modifiedAt === false ? null : (string) $modifiedAt;
+    }
+
+    if ($versions[$relativePath] !== null) {
+        $assetUrl .= (str_contains($assetUrl, '?') ? '&' : '?') . 'v=' . rawurlencode($versions[$relativePath]);
+    }
+    return $assetUrl;
 }
 
 /** درصد تخفیف محصول (اگر sale_price معتبر باشد) */

@@ -15,7 +15,6 @@
     // Category drawer
     const menu = $('#mobileMenu');
     const menuBtn = $('#menuBtn');
-    const categoryTab = $('[data-open-category-menu]');
     const closeBtn = $('#menuCloseBtn');
     const overlay = $('#menuOverlay');
     const closeMenu = () => {
@@ -24,7 +23,6 @@
         overlay.hidden = true;
         document.body.classList.remove('menu-open');
         menuBtn?.setAttribute('aria-expanded', 'false');
-        categoryTab?.setAttribute('aria-expanded', 'false');
     };
     const openMenu = () => {
         if (!menu || !overlay) return;
@@ -32,11 +30,9 @@
         overlay.hidden = false;
         document.body.classList.add('menu-open');
         menuBtn?.setAttribute('aria-expanded', 'true');
-        categoryTab?.setAttribute('aria-expanded', 'true');
         closeBtn?.focus();
     };
     menuBtn?.addEventListener('click', openMenu);
-    categoryTab?.addEventListener('click', openMenu);
     closeBtn?.addEventListener('click', closeMenu);
     overlay?.addEventListener('click', closeMenu);
     $$('.mobile-menu__nav a').forEach((link) => link.addEventListener('click', closeMenu));

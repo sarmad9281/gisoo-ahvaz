@@ -24,6 +24,7 @@ $router->post('/wishlist/toggle', [WishlistController::class, 'toggle']);
 
 // فروشگاه
 $router->get('/', [HomeController::class, 'index']);
+$router->get('/categories', [CategoriesController::class, 'index']);
 $router->get('/category/{slug}', [CategoryController::class, 'show']);
 $router->get('/product/{slug}', [ProductController::class, 'show']);
 
