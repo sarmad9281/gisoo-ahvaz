@@ -258,6 +258,23 @@ try {
     }
     file_put_contents($indexFile, $index2);
 
+    // Write deploy status (versioned) for quick verification
+    $versionFile = $appDir . '/deploy-version.txt';
+    $version = 0;
+    if (is_file($versionFile)) {
+        $version = (int) trim((string) @file_get_contents($versionFile));
+    }
+    $version++;
+    @file_put_contents($versionFile, (string) $version);
+    $status = [
+        'status' => 'ok',
+        'version' => $version,
+        'deployed_at' => date('Y-m-d H:i:s P'),
+        'zip_bytes' => @filesize($zipFile) ?: 0,
+    ];
+    @file_put_contents($publicHtml . '/deploy-status.json', json_encode($status, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n");
+    @file_put_contents($publicHtml . '/deploy-status.txt', "status=ok\nversion={$version}\ndeployed_at={$status['deployed_at']}\nzip_bytes={$status['zip_bytes']}\n");
+
     // Cleanup
     $it = new RecursiveIteratorIterator(
         new RecursiveDirectoryIterator($workDir, FilesystemIterator::SKIP_DOTS),
@@ -268,7 +285,7 @@ try {
     }
     @rmdir($workDir);
 
-    log_line('=== Deploy complete ===');
+    log_line('=== Deploy complete === (v' . $version . ')');
     exit(0);
 } catch (Throwable $e) {
     log_line('ERROR: ' . $e->getMessage());
