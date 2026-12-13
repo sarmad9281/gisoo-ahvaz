@@ -1,0 +1,137 @@
+<?php
+
+declare(strict_types=1);
+
+/** Owner-only site lock and dashboard. */
+final class OwnerController
+{
+    public function login(): void
+    {
+        $flash = flash_get();
+        $configured = $this->ownerConfig();
+        $this->renderOwnerPage('login', [
+            'title' => 'ورود مالک | گیسو بیوتی',
+            'configured' => $configured !== null,
+            'notice' => $flash['message'] ?? null,
+        ]);
+    }
+
+    public function authenticate(): void
+    {
+        if (!csrf_verify()) {
+            http_response_code(419);
+            $this->renderOwnerPage('login', ['title' => 'ورود مالک | گیسو بیوتی', 'configured' => $this->ownerConfig() !== null, 'notice' => 'درخواست معتبر نیست؛ صفحه را تازه‌سازی کنید.']);
+            return;
+        }
+
+        $owner = $this->ownerConfig();
+        if ($owner === null) {
+            $this->renderOwnerPage('login', ['title' => 'ورود مالک | گیسو بیوتی', 'configured' => false, 'notice' => null], 503);
+            return;
+        }
+
+        $username = (string) ($_POST['username'] ?? '');
+        $password = (string) ($_POST['password'] ?? '');
+        $validUser = hash_equals($owner['username'], $username);
+        $validPassword = $owner['password_hash'] !== ''
+            ? password_verify($password, $owner['password_hash'])
+            : ($owner['password'] !== '' && hash_equals($owner['password'], $password));
+
+        if (!$validUser || !$validPassword) {
+            $this->renderOwnerPage('login', ['title' => 'ورود مالک | گیسو بیوتی', 'configured' => true, 'notice' => 'نام کاربری یا گذرواژه نادرست است.'], 401);
+            return;
+        }
+
+        session_regenerate_id(true);
+        $_SESSION['owner_authenticated'] = true;
+        $_SESSION['owner_username'] = $owner['username'];
+        redirect('/malek');
+    }
+
+    public function logout(): void
+    {
+        if (!csrf_verify()) {
+            http_response_code(419);
+            echo 'درخواست معتبر نیست؛ صفحه را تازه‌سازی کنید.';
+            return;
+        }
+        unset($_SESSION['owner_authenticated'], $_SESSION['owner_username']);
+        session_regenerate_id(true);
+        flash_set('success', 'با موفقیت خارج شدید.');
+        redirect('/malek/login');
+    }
+
+    public function dashboard(): void
+    {
+        $flash = flash_get();
+        $this->renderOwnerPage('dashboard', [
+            'title' => 'پنل مالک | گیسو بیوتی',
+            'locked' => (bool) setting('site_lock_enabled', false),
+            'message' => (string) setting('site_lock_message', 'فروشگاه گیسو بیوتی در حال به‌روزرسانی است. به‌زودی بازمی‌گردیم.'),
+            'notice' => $flash['message'] ?? null,
+        ]);
+    }
+
+    public function updateLock(): void
+    {
+        if (!csrf_verify()) {
+            http_response_code(419);
+            echo 'درخواست معتبر نیست؛ صفحه را تازه‌سازی کنید.';
+            return;
+        }
+        $locked = isset($_POST['site_lock_enabled']) && $_POST['site_lock_enabled'] === '1';
+        $message = trim((string) ($_POST['site_lock_message'] ?? ''));
+        if ($message === '') {
+            $message = 'فروشگاه گیسو بیوتی در حال به‌روزرسانی است. به‌زودی بازمی‌گردیم.';
+        }
+        if (strlen($message) > 4000) {
+            http_response_code(422);
+            echo 'پیام طولانی‌تر از حد مجاز است.';
+            return;
+        }
+        try {
+            $pdo = Database::connection();
+            if ($pdo === null) {
+                throw new RuntimeException('Database connection is required to save site-lock settings.');
+            }
+            $pdo->beginTransaction();
+            try {
+                Setting::set('site_lock_enabled', $locked);
+                Setting::set('site_lock_message', $message);
+                $pdo->commit();
+            } catch (Throwable $exception) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $exception;
+            }
+        } catch (RuntimeException $exception) {
+            error_log('Owner site-lock settings could not be saved: ' . $exception->getMessage());
+            http_response_code(503);
+            echo 'برای ذخیره تنظیمات، اتصال پایدار به دیتابیس لازم است.';
+            return;
+        }
+        flash_set('success', $locked ? 'قفل سایت فعال شد.' : 'قفل سایت غیرفعال شد.');
+        redirect('/malek');
+    }
+
+    /** Render standalone owner HTML without the storefront layout. */
+    private function renderOwnerPage(string $page, array $data, int $status = 200): void
+    {
+        http_response_code($status);
+        extract($data, EXTR_SKIP);
+        require __DIR__ . '/../views/owner/' . $page . '.php';
+    }
+
+    /** @return array{username:string,password:string,password_hash:string}|null */
+    private function ownerConfig(): ?array
+    {
+        $username = trim((string) config('owner.username', ''));
+        $password = (string) config('owner.password', '');
+        $hash = (string) config('owner.password_hash', '');
+        if ($username === '' || ($password === '' && $hash === '')) {
+            return null;
+        }
+        return ['username' => $username, 'password' => $password, 'password_hash' => $hash];
+    }
+}

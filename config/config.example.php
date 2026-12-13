@@ -30,6 +30,14 @@ return [
         'charset' => 'utf8mb4',
     ],
 
+    // دسترسی مالک پنل /malek — فقط در config.local.php با مقادیر واقعی تنظیم شود.
+    // در صورت تنظیم password_hash، آن مقدار بر password ساده اولویت دارد.
+    'owner' => [
+        'username'     => '',
+        'password'     => '',
+        'password_hash'=> '', // خروجی password_hash()؛ اختیاری، ولی ترجیحاً استفاده شود.
+    ],
+
     // پرچم‌های قابلیت (Feature Flags) — طبق PROJECT_SPEC بخش ۸
     'features' => [
         'zarinpal'      => false, // تا Merchant ID آماده نشود خاموش

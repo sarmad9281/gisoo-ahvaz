@@ -18,6 +18,28 @@ final class Setting
         return array_key_exists($key, $all) ? $all[$key] : $default;
     }
 
+    /** Store a JSON-serializable setting and invalidate the per-request cache. */
+    public static function set(string $key, mixed $value): void
+    {
+        $key = trim($key);
+        if ($key === '' || strlen($key) > 120) {
+            throw new InvalidArgumentException('Invalid setting key.');
+        }
+
+        $pdo = Database::connection();
+        if ($pdo === null) {
+            throw new RuntimeException('Settings cannot be persisted without a database connection.');
+        }
+
+        $json = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $stmt = $pdo->prepare(
+            'INSERT INTO `settings` (`key`, `value_json`) VALUES (:setting_key, :value_json)
+             ON DUPLICATE KEY UPDATE `value_json` = VALUES(`value_json`)'
+        );
+        $stmt->execute([':setting_key' => $key, ':value_json' => $json]);
+        self::$cache = null;
+    }
+
     /** @return array<string, mixed> */
     public static function all(): array
     {

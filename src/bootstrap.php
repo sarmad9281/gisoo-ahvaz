@@ -34,7 +34,16 @@ require $basePath . '/src/controllers/HomeController.php';
 require $basePath . '/src/controllers/CategoryController.php';
 require $basePath . '/src/controllers/ProductController.php';
 require $basePath . '/src/controllers/PageController.php';
+require $basePath . '/src/controllers/OwnerController.php';
 
 if (session_status() !== PHP_SESSION_ACTIVE) {
+    $https = (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
+        || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+    session_set_cookie_params([
+        'httponly' => true,
+        'secure' => $https,
+        'samesite' => 'Lax',
+        'path' => '/',
+    ]);
     session_start();
 }

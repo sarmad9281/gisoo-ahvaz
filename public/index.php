@@ -11,6 +11,13 @@ require dirname(__DIR__) . '/src/bootstrap.php';
 
 $router = new Router();
 
+// Owner panel — deliberately separate from customer authentication.
+$router->get('/malek/login', [OwnerController::class, 'login']);
+$router->post('/malek/login', [OwnerController::class, 'authenticate']);
+$router->post('/malek/logout', [OwnerController::class, 'logout']);
+$router->get('/malek', [OwnerController::class, 'dashboard']);
+$router->post('/malek/site-lock', [OwnerController::class, 'updateLock']);
+
 // فروشگاه
 $router->get('/', [HomeController::class, 'index']);
 $router->get('/category/{slug}', [CategoryController::class, 'show']);
@@ -38,7 +45,33 @@ $uri = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PAT
 
 ob_start();
 try {
-    $router->dispatch($method, $uri);
+    $path = parse_url($uri, PHP_URL_PATH);
+    $path = is_string($path) && $path !== '' ? $path : '/';
+    $basePath = rtrim('/' . trim((string) (parse_url((string) config('app.base_url', ''), PHP_URL_PATH) ?? ''), '/'), '/');
+    if ($basePath !== '' && ($path === $basePath || str_starts_with($path, $basePath . '/'))) {
+        $path = substr($path, strlen($basePath)) ?: '/';
+    }
+
+    $isOwnerPath = $path === '/malek' || str_starts_with($path, '/malek/');
+    $isOwnerLogin = $path === '/malek/login';
+    $ownerAuthenticated = !empty($_SESSION['owner_authenticated']);
+
+    if ($isOwnerPath && !$isOwnerLogin && !$ownerAuthenticated) {
+        redirect('/malek/login');
+    }
+    if ($isOwnerLogin && $ownerAuthenticated && $method === 'GET') {
+        redirect('/malek');
+    }
+
+    // /admin remains reserved; while locked it is part of the non-owner public surface.
+    if (!$isOwnerPath && !$ownerAuthenticated && (bool) setting('site_lock_enabled', false)) {
+        http_response_code(503);
+        header('Retry-After: 3600');
+        $maintenanceMessage = (string) setting('site_lock_message', 'فروشگاه گیسو بیوتی در حال به‌روزرسانی است. به‌زودی بازمی‌گردیم.');
+        require dirname(__DIR__) . '/src/views/pages/maintenance.php';
+    } else {
+        $router->dispatch($method, $uri);
+    }
     ob_end_flush();
 } catch (DatabaseUnavailableException) {
     ob_end_clean();
