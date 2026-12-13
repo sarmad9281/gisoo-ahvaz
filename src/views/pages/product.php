@@ -74,19 +74,23 @@ $mainImage = $images[0] ?? ['path' => 'icons/3d/perfume.svg', 'alt' => (string) 
                 </div>
 
                 <?php if ($stock > 0): ?>
-                    <form class="add-to-cart add-to-cart--lg" method="post" action="<?= e(url('/cart/add')) ?>">
-                        <?= csrf_field() ?>
-                        <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
-                        <div class="qty">
-                            <button type="button" class="qty__btn" data-qty="-1" aria-label="کاهش تعداد">−</button>
-                            <input type="number" name="quantity" value="1" min="1" max="<?= $stock ?>" inputmode="numeric" aria-label="تعداد">
-                            <button type="button" class="qty__btn" data-qty="1" aria-label="افزایش تعداد">+</button>
-                        </div>
-                        <button type="submit" class="btn btn--primary btn--lg btn--grow">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
-                            افزودن به سبد خرید
-                        </button>
-                    </form>
+                    <?php if (empty($_SESSION['user_id'])): ?>
+                        <button type="button" class="btn btn--primary btn--lg btn--block" data-login-required data-product-name="<?= e($product['name']) ?>">افزودن به سبد خرید</button>
+                    <?php else: ?>
+                        <form class="add-to-cart add-to-cart--lg" method="post" action="<?= e(url('/cart/add')) ?>">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
+                            <div class="qty">
+                                <button type="button" class="qty__btn" data-qty="-1" aria-label="کاهش تعداد">−</button>
+                                <input type="number" name="quantity" value="1" min="1" max="<?= $stock ?>" inputmode="numeric" aria-label="تعداد">
+                                <button type="button" class="qty__btn" data-qty="1" aria-label="افزایش تعداد">+</button>
+                            </div>
+                            <button type="submit" class="btn btn--primary btn--lg btn--grow">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+                                افزودن به سبد خرید
+                            </button>
+                        </form>
+                    <?php endif; ?>
                 <?php else: ?>
                     <button type="button" class="btn btn--ghost btn--lg btn--block" disabled>این محصول ناموجود است</button>
                 <?php endif; ?>

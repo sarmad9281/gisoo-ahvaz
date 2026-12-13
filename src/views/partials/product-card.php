@@ -41,14 +41,21 @@ $image = (string) ($product['image'] ?? 'icons/3d/perfume.svg');
         </div>
 
         <?php if ($stock > 0): ?>
-            <form class="add-to-cart" method="post" action="<?= e(url('/cart/add')) ?>">
-                <?= csrf_field() ?>
-                <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
-                <button type="submit" class="btn btn--primary btn--block">
+            <?php if (empty($_SESSION['user_id'])): ?>
+                <button type="button" class="btn btn--primary btn--block" data-login-required data-product-name="<?= e($product['name']) ?>">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
                     افزودن به سبد
                 </button>
-            </form>
+            <?php else: ?>
+                <form class="add-to-cart" method="post" action="<?= e(url('/cart/add')) ?>">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
+                    <button type="submit" class="btn btn--primary btn--block">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+                        افزودن به سبد
+                    </button>
+                </form>
+            <?php endif; ?>
         <?php else: ?>
             <button type="button" class="btn btn--ghost btn--block" disabled>ناموجود</button>
         <?php endif; ?>

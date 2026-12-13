@@ -11,7 +11,9 @@ declare(strict_types=1);
 
 final class Product
 {
-    private const COLUMNS = 'p.*, c.slug AS category_slug, c.name AS category_name';
+    private const COLUMNS = 'p.*, c.slug AS category_slug, c.name AS category_name,
+        (SELECT pi.path FROM `product_images` pi WHERE pi.product_id = p.id
+         ORDER BY pi.sort_order ASC, pi.id ASC LIMIT 1) AS image';
 
     /** @return array<int, array<string, mixed>> محصولات ویژه (پرفروش/نمایشی) */
     public static function featured(int $limit = 8): array

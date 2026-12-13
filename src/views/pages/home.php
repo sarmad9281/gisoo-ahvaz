@@ -1,203 +1,155 @@
 <?php
-/**
- * صفحه خانه — گیسو بیوتی
- * متغیرها: $categories, $featured, $newest, $heroBanner, $promoBanner, $searchQuery, $searchResults
- */
-$heroImage = $heroBanner ? asset((string) $heroBanner['image']) : asset('img/hero.jpg');
-$heroTitle = $heroBanner ? (string) $heroBanner['title'] : 'زیبایی تو، امضای تو';
-$heroSubtitle = $heroBanner ? (string) $heroBanner['subtitle'] : 'جدیدترین عطرها و لوازم آرایشی اورجینال با ضمانت اصالت کالا';
-$heroLink = $heroBanner ? (string) $heroBanner['link'] : '/category/perfume';
+/** @var array $categories @var array $highlights @var array $deals @var array $newest */
+$storyDataForClient = [];
+foreach ($highlights as $highlight) {
+    $slides = [];
+    foreach (($highlight['stories'] ?? []) as $story) {
+        $slides[] = [
+            'image' => asset((string) ($story['image'] ?? $highlight['cover_image'] ?? 'img/stories/skincare.jpg')),
+            'alt' => (string) ($story['alt'] ?? $highlight['title'] ?? 'گیسو بیوتی'),
+        ];
+    }
+    if ($slides !== []) {
+        $storyDataForClient[] = ['title' => (string) ($highlight['title'] ?? ''), 'stories' => $slides];
+    }
+}
 ?>
-<div class="home">
-
-    <!-- ===== هیرو ===== -->
-    <section class="hero">
-        <div class="container">
-            <div class="hero__card reveal">
-                <div class="hero__content">
-                    <span class="hero__eyebrow">
-                        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8L12 2z"/></svg>
-                        فروشگاه تخصصی زیبایی در اهواز
-                    </span>
-                    <h1 class="hero__title"><?= e($heroTitle) ?></h1>
-                    <p class="hero__subtitle"><?= e($heroSubtitle) ?></p>
-                    <div class="hero__actions">
-                        <a class="btn btn--primary btn--lg" href="<?= e(url($heroLink)) ?>">
-                            خرید کنید
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
-                        </a>
-                        <a class="btn btn--glass btn--lg" href="<?= $searchQuery !== '' ? '#searchResultsTitle' : '#categories' ?>"><?= $searchQuery !== '' ? 'مشاهده نتایج' : 'مشاهده دسته‌ها' ?></a>
-                    </div>
-                    <ul class="hero__points">
-                        <li>
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                            ضمانت اصالت کالا
-                        </li>
-                        <li>
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1" y="3" width="15" height="13" rx="1"/><path d="M16 8h4l3 3v5h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
-                            ارسال سریع اهواز
-                        </li>
-                        <li>
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
-                            پرداخت امن
-                        </li>
-                    </ul>
-                </div>
-                <div class="hero__media">
-                    <img src="<?= e($heroImage) ?>" alt="<?= e($heroTitle) ?>">
-                    <span class="hero__float hero__float--1">
-                        <img src="<?= e(asset('icons/3d/perfume.svg')) ?>" alt="" aria-hidden="true">
-                        عطر اورجینال
-                    </span>
-                    <span class="hero__float hero__float--2">
-                        <img src="<?= e(asset('icons/3d/makeup.svg')) ?>" alt="" aria-hidden="true">
-                        تا ۳۰٪ تخفیف
-                    </span>
-                </div>
+<div class="homepage">
+    <?php if ($highlights !== []): ?>
+        <section class="story-highlights container" aria-label="هایلایت‌های گیسو بیوتی">
+            <div class="story-highlights__scroller" id="storyHighlights">
+                <?php foreach ($highlights as $index => $highlight): ?>
+                    <?php $cover = (string) ($highlight['cover_image'] ?? ($highlight['stories'][0]['image'] ?? 'img/stories/skincare.jpg')); ?>
+                    <button class="story-highlight" type="button" data-story-index="<?= (int) $index ?>" aria-label="مشاهده استوری‌های <?= e($highlight['title']) ?>">
+                        <span class="story-highlight__ring"><img src="<?= e(asset($cover)) ?>" alt="" loading="lazy"></span>
+                        <span class="story-highlight__title"><?= e($highlight['title']) ?></span>
+                    </button>
+                <?php endforeach; ?>
             </div>
-        </div>
-    </section>
+        </section>
+    <?php endif; ?>
 
     <?php if ($searchQuery !== ''): ?>
-        <section class="section" aria-labelledby="searchResultsTitle">
-            <div class="container">
-                <div class="section__head">
-                    <div>
-                        <span class="section__eyebrow">نتایج جستجو</span>
-                        <h2 class="section__title" id="searchResultsTitle">نتایج برای «<?= e($searchQuery) ?>»</h2>
-                    </div>
-                    <span class="toolbar__count"><?= fa_num(count($searchResults)) ?> محصول</span>
+        <section class="home-search-results container" aria-labelledby="homeSearchTitle">
+            <div class="home-section-heading">
+                <div>
+                    <span class="eyebrow">جستجو در گیسو</span>
+                    <h1 id="homeSearchTitle">نتایج برای «<?= e($searchQuery) ?>»</h1>
                 </div>
-                <?php if ($searchResults !== []): ?>
-                    <div class="product-grid">
-                        <?php foreach ($searchResults as $searchProduct): ?>
-                            <?php (static function (array $product): void {
-                                require __DIR__ . '/../partials/product-card.php';
-                            })($searchProduct); ?>
+                <span class="result-count"><?= fa_num(count($searchResults)) ?> محصول</span>
+            </div>
+            <?php if ($searchResults !== []): ?>
+                <div class="home-search-results__grid">
+                    <?php foreach ($searchResults as $searchProduct): ?>
+                        <?php (static function (array $product, bool $isAuthenticated, bool $isDeal = false): void {
+                            require __DIR__ . '/../partials/home-product-card.php';
+                        })($searchProduct, $isAuthenticated); ?>
+                    <?php endforeach; ?>
+                </div>
+            <?php else: ?>
+                <div class="home-empty-state">
+                    <img src="<?= e(asset('icons/3d/sparkle.svg')) ?>" alt="" aria-hidden="true">
+                    <h2>محصولی با این عبارت پیدا نشد</h2>
+                    <p>نام محصول یا برند دیگری را جستجو کنید.</p>
+                    <a class="home-cta home-cta--soft" href="<?= e(url('/')) ?>">بازگشت به فروشگاه</a>
+                </div>
+            <?php endif; ?>
+        </section>
+    <?php else: ?>
+        <?php if ($categories !== []): ?>
+            <section class="home-section container" aria-labelledby="homeCategoriesTitle">
+                <div class="home-section-heading">
+                    <div>
+                        <span class="eyebrow">انتخاب کن، بدرخش</span>
+                        <h1 id="homeCategoriesTitle">دسته‌بندی‌های گیسو</h1>
+                    </div>
+                    <span class="section-hint">برای دیدن همه، افقی بکشید</span>
+                </div>
+                <div class="horizontal-rail category-rail" id="categoryRail" tabindex="0" aria-label="دسته‌بندی‌های محصولات">
+                    <?php foreach ($categories as $category): ?>
+                        <a class="home-category-card" href="<?= e(url('/category/' . $category['slug'])) ?>" data-depth-card>
+                            <span class="home-category-card__art"><img src="<?= e(asset((string) ($category['image'] ?? 'icons/3d/perfume.svg'))) ?>" alt="" loading="lazy"></span>
+                            <span class="home-category-card__name"><?= e($category['name']) ?></span>
+                            <span class="home-category-card__arrow" aria-hidden="true">←</span>
+                        </a>
+                    <?php endforeach; ?>
+                </div>
+            </section>
+        <?php endif; ?>
+
+        <section class="deals-section" aria-labelledby="dealsTitle">
+            <div class="container">
+                <div class="home-section-heading home-section-heading--deals">
+                    <div>
+                        <span class="eyebrow eyebrow--light">فقط برای مدت محدود</span>
+                        <h2 id="dealsTitle">تخفیف‌های ویژه</h2>
+                    </div>
+                    <span class="deals-mark" aria-hidden="true">٪</span>
+                </div>
+                <?php if ($deals !== []): ?>
+                    <div class="horizontal-rail deal-rail" aria-label="محصولات دارای تخفیف ویژه">
+                        <?php foreach ($deals as $dealProduct): ?>
+                            <?php (static function (array $product, bool $isAuthenticated, bool $isDeal = true): void {
+                                require __DIR__ . '/../partials/home-product-card.php';
+                            })($dealProduct, $isAuthenticated); ?>
                         <?php endforeach; ?>
                     </div>
                 <?php else: ?>
-                    <div class="empty-state">
-                        <img src="<?= e(asset('icons/3d/sparkle.svg')) ?>" alt="" aria-hidden="true">
-                        <h2>محصولی پیدا نشد</h2>
-                        <p>عبارت دیگری را امتحان کنید یا همه‌ی محصولات را ببینید.</p>
-                        <a class="btn btn--outline" href="<?= e(url('/')) ?>">پاک‌کردن جستجو</a>
-                    </div>
+                    <div class="deals-empty">به‌زودی پیشنهادهای ویژه‌ی گیسو را اینجا ببینید.</div>
                 <?php endif; ?>
             </div>
         </section>
-    <?php else: ?>
 
-    <!-- ===== دسته‌بندی‌ها ===== -->
-    <section class="section" id="categories">
-        <div class="container">
-            <div class="section__head reveal">
-                <div>
-                    <span class="section__eyebrow">خرید بر اساس دسته</span>
-                    <h2 class="section__title">دسته‌بندی‌های گیسو</h2>
+        <?php if ($newest !== []): ?>
+            <section class="home-section container" aria-labelledby="newestTitle">
+                <div class="home-section-heading">
+                    <div>
+                        <span class="eyebrow">تازه از راه رسیده</span>
+                        <h2 id="newestTitle">جدیدترین‌های گیسو</h2>
+                    </div>
+                    <a class="text-link" href="<?= e(url('/category/perfume')) ?>">دیدن محصولات <span aria-hidden="true">←</span></a>
                 </div>
-                <p class="section__desc">از عطر و مراقبت پوست تا آرایش و اکسسوری — همه‌چیز برای زیبایی تو</p>
-            </div>
-            <div class="category-grid">
-                <?php foreach ($categories as $category): ?>
-                    <?php require __DIR__ . '/../partials/category-card.php'; ?>
-                <?php endforeach; ?>
-            </div>
-        </div>
-    </section>
-
-    <!-- ===== پرفروش‌ها ===== -->
-    <section class="section section--tint">
-        <div class="container">
-            <div class="section__head reveal">
-                <div>
-                    <span class="section__eyebrow">محبوب‌ترین‌ها</span>
-                    <h2 class="section__title">پرفروش‌های گیسو بیوتی</h2>
+                <div class="horizontal-rail newest-rail" aria-label="جدیدترین محصولات">
+                    <?php foreach ($newest as $newProduct): ?>
+                        <?php (static function (array $product, bool $isAuthenticated, bool $isDeal = false): void {
+                            require __DIR__ . '/../partials/home-product-card.php';
+                        })($newProduct, $isAuthenticated); ?>
+                    <?php endforeach; ?>
                 </div>
-                <a class="btn btn--outline" href="<?= e(url('/category/perfume')) ?>">مشاهده همه</a>
-            </div>
-            <div class="product-grid">
-                <?php foreach ($featured as $featuredProduct): ?>
-                    <?php (static function (array $product): void {
-                        require __DIR__ . '/../partials/product-card.php';
-                    })($featuredProduct); ?>
-                <?php endforeach; ?>
-            </div>
-        </div>
-    </section>
-
-    <!-- ===== بنر تبلیغاتی ===== -->
-    <?php if ($promoBanner): ?>
-        <section class="section">
-            <div class="container">
-                <a class="promo reveal" href="<?= e(url((string) $promoBanner['link'])) ?>">
-                    <span class="promo__content">
-                        <span class="promo__eyebrow">پیشنهاد ویژه</span>
-                        <span class="promo__title"><?= e($promoBanner['title']) ?></span>
-                        <span class="promo__subtitle"><?= e($promoBanner['subtitle']) ?></span>
-                        <span class="btn btn--light">خرید با تخفیف</span>
-                    </span>
-                    <span class="promo__media">
-                        <img src="<?= e(asset((string) $promoBanner['image'])) ?>" alt="<?= e($promoBanner['title']) ?>" loading="lazy">
-                    </span>
-                </a>
-            </div>
-        </section>
+            </section>
+        <?php endif; ?>
     <?php endif; ?>
 
-    <!-- ===== جدیدترین‌ها ===== -->
-    <section class="section">
-        <div class="container">
-            <div class="section__head reveal">
-                <div>
-                    <span class="section__eyebrow">تازه رسیده</span>
-                    <h2 class="section__title">جدیدترین محصولات</h2>
-                </div>
-                <a class="btn btn--outline" href="<?= e(url('/category/skincare')) ?>">مشاهده همه</a>
-            </div>
-            <div class="product-grid">
-                <?php foreach ($newest as $newestProduct): ?>
-                    <?php (static function (array $product): void {
-                        require __DIR__ . '/../partials/product-card.php';
-                    })($newestProduct); ?>
-                <?php endforeach; ?>
-            </div>
+    <section class="assurance-section container" aria-label="مزایای خرید از گیسو">
+        <div class="assurance-card">
+            <span class="assurance-card__icon"><img src="<?= e(asset('icons/3d/shield.svg')) ?>" alt="" loading="lazy"></span>
+            <span><strong>ضمانت اصالت کالا</strong><small>با خیال راحت انتخاب کن</small></span>
+        </div>
+        <div class="assurance-card">
+            <span class="assurance-card__icon"><img src="<?= e(asset('icons/3d/truck.svg')) ?>" alt="" loading="lazy"></span>
+            <span><strong>ارسال به سراسر کشور</strong><small>اهواز و همه‌ی شهرها</small></span>
+        </div>
+        <div class="assurance-card">
+            <span class="assurance-card__icon"><img src="<?= e(asset('icons/3d/sparkle.svg')) ?>" alt="" loading="lazy"></span>
+            <span><strong>امکان بازگشت کالا</strong><small>طبق شرایط فروشگاه</small></span>
+        </div>
+        <div class="assurance-card">
+            <span class="assurance-card__icon"><img src="<?= e(asset('icons/3d/support.svg')) ?>" alt="" loading="lazy"></span>
+            <span><strong>مشاوره‌ی صمیمی</strong><small>برای انتخاب بهتر</small></span>
         </div>
     </section>
 
+    <?php if ($highlights !== []): ?>
+        <script type="application/json" id="storyData"><?= json_encode($storyDataForClient, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
+        <div class="story-viewer" id="storyViewer" hidden aria-hidden="true">
+            <div class="story-viewer__scrim" data-close-story></div>
+            <section class="story-viewer__dialog" role="dialog" aria-modal="true" aria-label="نمایش استوری">
+                <div class="story-viewer__progress" id="storyProgress" aria-hidden="true"></div>
+                <button class="story-viewer__close" type="button" data-close-story aria-label="بستن استوری">×</button>
+                <button class="story-viewer__nav story-viewer__nav--prev" type="button" data-story-prev aria-label="استوری قبلی"><span aria-hidden="true">‹</span></button>
+                <img class="story-viewer__image" id="storyViewerImage" src="" alt="">
+                <button class="story-viewer__nav story-viewer__nav--next" type="button" data-story-next aria-label="استوری بعدی"><span aria-hidden="true">›</span></button>
+            </section>
+        </div>
     <?php endif; ?>
-
-    <!-- ===== مزایا ===== -->
-    <section class="section section--tint">
-        <div class="container">
-            <div class="section__head reveal">
-                <div>
-                    <span class="section__eyebrow">چرا گیسو؟</span>
-                    <h2 class="section__title">خرید مطمئن و لذت‌بخش</h2>
-                </div>
-            </div>
-            <div class="benefits-grid">
-                <div class="benefit reveal">
-                    <span class="benefit__icon"><img src="<?= e(asset('icons/3d/shield.svg')) ?>" alt="" aria-hidden="true"></span>
-                    <h3>کالای اورجینال</h3>
-                    <p>همه محصولات با ضمانت اصالت کالا و امکان بازگشت در صورت عدم تطابق.</p>
-                </div>
-                <div class="benefit reveal">
-                    <span class="benefit__icon"><img src="<?= e(asset('icons/3d/truck.svg')) ?>" alt="" aria-hidden="true"></span>
-                    <h3>ارسال سریع اهواز</h3>
-                    <p>داخل اهواز با اسنپ/پیک همان روز یا تا ۲۴ ساعت؛ سایر شهرها با پست.</p>
-                </div>
-                <div class="benefit reveal">
-                    <span class="benefit__icon"><img src="<?= e(asset('icons/3d/lock.svg')) ?>" alt="" aria-hidden="true"></span>
-                    <h3>پرداخت امن</h3>
-                    <p>درگاه پرداخت آنلاین و کارت‌به‌کارت با تایید رسید توسط پشتیبانی.</p>
-                </div>
-                <div class="benefit reveal">
-                    <span class="benefit__icon"><img src="<?= e(asset('icons/3d/support.svg')) ?>" alt="" aria-hidden="true"></span>
-                    <h3>پشتیبانی صمیمی</h3>
-                    <p>مشاوره انتخاب محصول و پاسخگویی سریع در ساعات کاری فروشگاه.</p>
-                </div>
-            </div>
-        </div>
-    </section>
 </div>

@@ -1,4 +1,4 @@
--- Gisoo Beauty Phase 0 sample catalog and storefront settings.
+-- Gisoo Beauty sample catalog, storefront settings, story highlights, and timed homepage deals.
 SET NAMES utf8mb4;
 
 INSERT INTO `categories` (`id`,`parent_id`,`name`,`slug`,`description`,`image`,`sort_order`,`is_active`) VALUES
@@ -40,6 +40,31 @@ INSERT INTO `banners` (`id`,`title`,`subtitle`,`image`,`link`,`position`,`sort_o
 (2,'تا ۳۰٪ تخفیف اکسسوری زیبایی','براش، آینه و کیف آرایشی — فقط تا پایان هفته','img/promo.jpg','/category/accessories','promo',1,1)
 ON DUPLICATE KEY UPDATE `title`=VALUES(`title`),`subtitle`=VALUES(`subtitle`),`image`=VALUES(`image`),`link`=VALUES(`link`),`position`=VALUES(`position`),`sort_order`=VALUES(`sort_order`),`is_active`=VALUES(`is_active`);
 
+INSERT INTO `homepage_highlights` (`id`,`title`,`cover_image`,`sort_order`,`is_active`) VALUES
+(1,'روتین پوست','img/stories/skincare.jpg',1,1),
+(2,'دنیای عطر','img/stories/perfume.jpg',2,1),
+(3,'آرایش گیسو','img/stories/makeup.jpg',3,1),
+(4,'پیشنهاد هفته','img/promo.jpg',4,1)
+ON DUPLICATE KEY UPDATE `title`=VALUES(`title`),`cover_image`=VALUES(`cover_image`),`sort_order`=VALUES(`sort_order`),`is_active`=VALUES(`is_active`);
+
+INSERT INTO `homepage_stories` (`highlight_id`,`image_path`,`alt_text`,`sort_order`,`is_active`) VALUES
+(1,'img/stories/skincare.jpg','محصولات مراقبت پوست گیسو',1,1),
+(1,'img/hero.jpg','پیشنهادهای مراقبت و زیبایی',2,1),
+(2,'img/stories/perfume.jpg','عطر و گل‌های رز',1,1),
+(2,'img/promo.jpg','پیشنهادهای ویژه عطر',2,1),
+(3,'img/stories/makeup.jpg','لوازم آرایش گیسو',1,1),
+(3,'img/stories/skincare.jpg','درخشش و مراقبت روزانه',2,1),
+(4,'img/promo.jpg','پیشنهادهای ویژه گیسو بیوتی',1,1),
+(4,'img/stories/perfume.jpg','پیشنهادهای عطر گیسو',2,1)
+ON DUPLICATE KEY UPDATE `alt_text`=VALUES(`alt_text`),`sort_order`=VALUES(`sort_order`),`is_active`=VALUES(`is_active`);
+
+INSERT INTO `homepage_deals` (`product_id`,`discount_percent`,`starts_at`,`ends_at`,`sort_order`,`is_active`) VALUES
+(1,18,DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 2 HOUR),DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 48 HOUR),1,1),
+(8,20,DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 2 HOUR),DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 48 HOUR),2,1),
+(11,15,DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 2 HOUR),DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 48 HOUR),3,1),
+(13,12,DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 2 HOUR),DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 48 HOUR),4,1)
+ON DUPLICATE KEY UPDATE `discount_percent`=VALUES(`discount_percent`),`starts_at`=VALUES(`starts_at`),`ends_at`=VALUES(`ends_at`),`sort_order`=VALUES(`sort_order`),`is_active`=VALUES(`is_active`);
+
 INSERT INTO `settings` (`key`,`value_json`) VALUES
 ('shop_name','"گیسو بیوتی"'),
 ('shop_tagline','"فروشگاه آرایشی، بهداشتی، عطر و اکسسوری"'),
@@ -55,5 +80,8 @@ INSERT INTO `settings` (`key`,`value_json`) VALUES
 ('payment_card_transfer','true'),
 ('sms_enabled','false'),
 ('card_number','"۶۰۳۷-۹۹**-****-****"'),
-('card_owner','"گیسو بیوتی"')
+('card_owner','"گیسو بیوتی"'),
+('shop_instagram_url','"https://instagram.com/"'),
+('shop_map_url','"https://maps.google.com/?q=Ahvaz"'),
+('shop_about','"گیسو بیوتی، همراه تو برای انتخاب محصولات زیبایی باکیفیت و خریدی مطمئن."')
 ON DUPLICATE KEY UPDATE `value_json`=VALUES(`value_json`);

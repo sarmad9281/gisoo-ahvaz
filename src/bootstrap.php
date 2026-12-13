@@ -26,6 +26,7 @@ require $basePath . '/src/models/Setting.php';
 require $basePath . '/src/models/Category.php';
 require $basePath . '/src/models/Product.php';
 require $basePath . '/src/models/Banner.php';
+require $basePath . '/src/models/HomepageContent.php';
 require $basePath . '/src/helpers.php';
 require $basePath . '/src/router.php';
 require $basePath . '/src/controllers/Controller.php';

@@ -186,6 +186,73 @@ final class SampleData
         ];
     }
 
+    /** @return array<int, array<string, mixed>> حلقه‌های استوری نمونه؛ ساختار آماده‌ی مدیریت ادمین */
+    public static function highlights(): array
+    {
+        return [
+            [
+                'id' => 1, 'title' => 'روتین پوست', 'cover_image' => 'img/stories/skincare.jpg',
+                'stories' => [
+                    ['image' => 'img/stories/skincare.jpg', 'alt' => 'محصولات مراقبت پوست گیسو'],
+                    ['image' => 'img/hero.jpg', 'alt' => 'پیشنهادهای مراقبت و زیبایی'],
+                ],
+            ],
+            [
+                'id' => 2, 'title' => 'دنیای عطر', 'cover_image' => 'img/stories/perfume.jpg',
+                'stories' => [
+                    ['image' => 'img/stories/perfume.jpg', 'alt' => 'عطر و گل‌های رز'],
+                    ['image' => 'img/stories/skincare.jpg', 'alt' => 'جزئیات محصولات گیسو'],
+                ],
+            ],
+            [
+                'id' => 3, 'title' => 'آرایش گیسو', 'cover_image' => 'img/stories/makeup.jpg',
+                'stories' => [
+                    ['image' => 'img/stories/makeup.jpg', 'alt' => 'لوازم آرایش گیسو'],
+                    ['image' => 'img/promo.jpg', 'alt' => 'پیشنهاد ویژه محصولات زیبایی'],
+                ],
+            ],
+            [
+                'id' => 4, 'title' => 'پیشنهاد هفته', 'cover_image' => 'img/promo.jpg',
+                'stories' => [
+                    ['image' => 'img/promo.jpg', 'alt' => 'پیشنهادهای ویژه گیسو بیوتی'],
+                    ['image' => 'img/stories/perfume.jpg', 'alt' => 'پیشنهادهای عطر گیسو'],
+                ],
+            ],
+        ];
+    }
+
+    /** @return array<int, array<string, mixed>> تخفیف‌های نمونه‌ی فعال با پنجره زمانی ۴۸ ساعته */
+    public static function deals(): array
+    {
+        $products = [];
+        foreach (self::products() as $product) {
+            $products[(int) $product['id']] = $product;
+        }
+
+        $startsAt = time() - 3600;
+        $endsAt = time() + (48 * 3600);
+        $definitions = [
+            ['product_id' => 1, 'discount_percent' => 18, 'sort_order' => 1],
+            ['product_id' => 8, 'discount_percent' => 20, 'sort_order' => 2],
+            ['product_id' => 11, 'discount_percent' => 15, 'sort_order' => 3],
+            ['product_id' => 13, 'discount_percent' => 12, 'sort_order' => 4],
+        ];
+        $deals = [];
+        foreach ($definitions as $definition) {
+            $product = $products[$definition['product_id']] ?? null;
+            if ($product === null || (int) $product['stock'] < 1) {
+                continue;
+            }
+            $deals[] = array_merge($product, [
+                'deal_discount_percent' => $definition['discount_percent'],
+                'deal_starts_at_ts' => $startsAt,
+                'deal_ends_at_ts' => $endsAt,
+                'deal_sort_order' => $definition['sort_order'],
+            ]);
+        }
+        return $deals;
+    }
+
     /** @return array<int, array<string, mixed>> */
     public static function banners(): array
     {
@@ -222,6 +289,9 @@ final class SampleData
             'sms_enabled'            => false,
             'card_number'            => '۶۰۳۷-۹۹**-****-****',
             'card_owner'             => 'گیسو بیوتی',
+            'shop_instagram_url'      => 'https://instagram.com/',
+            'shop_map_url'            => 'https://maps.google.com/?q=Ahvaz',
+            'shop_about'              => 'گیسو بیوتی، همراه تو برای انتخاب محصولات زیبایی باکیفیت و خریدی مطمئن.',
         ];
     }
 }
