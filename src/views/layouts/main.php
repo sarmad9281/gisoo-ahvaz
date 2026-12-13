@@ -9,12 +9,14 @@ $flash = flash_get();
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= e($title ?? 'گیسو بیوتی') ?></title>
-    <meta name="description" content="گیسو بیوتی — فروشگاه آرایشی، بهداشتی، عطر و اکسسوری در اهواز. محصولات اورجینال با ضمانت اصالت کالا و ارسال سریع.">
+    <meta name="description" content="<?= e($metaDescription ?? 'گیسو بیوتی — فروشگاه آرایشی، بهداشتی، عطر و اکسسوری در اهواز. محصولات اورجینال با ضمانت اصالت کالا و ارسال سریع.') ?>">
+    <?php if (!empty($canonicalUrl)): ?><link rel="canonical" href="<?= e($canonicalUrl) ?>"><?php endif; ?>
     <link rel="icon" type="image/svg+xml" href="<?= e(asset('img/favicon.svg')) ?>">
     <link rel="preload" href="<?= e(asset('fonts/Vazirmatn[wght].woff2')) ?>" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="<?= e(asset('css/style.css')) ?>">
     <link rel="stylesheet" href="<?= e(asset('css/homepage.css')) ?>">
     <link rel="stylesheet" href="<?= e(asset('css/wishlist-tabs.css')) ?>">
+    <link rel="stylesheet" href="<?= e(asset('css/categories.css')) ?>">
 </head>
 <body>
     <?php require __DIR__ . '/../partials/header.php'; ?>

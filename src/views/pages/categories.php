@@ -1,0 +1,37 @@
+<?php
+/** @var array<int, array<string, mixed>> $categories */
+?>
+<section class="categories-directory container" aria-labelledby="categoriesTitle">
+    <header class="categories-directory__heading">
+        <span class="eyebrow">کشف دنیای گیسو</span>
+        <h1 id="categoriesTitle">دسته‌بندی محصولات</h1>
+        <p>دسته‌ی دلخواهت را انتخاب کن و محصولات را ببین.</p>
+    </header>
+
+    <?php if ($categories === []): ?>
+        <div class="categories-directory__empty" role="status">
+            <span class="categories-directory__empty-mark" aria-hidden="true">✦</span>
+            <h2>هنوز دسته‌بندی فعالی نداریم</h2>
+            <p>به‌زودی دسته‌بندی‌های محصولات به این صفحه اضافه می‌شوند.</p>
+            <a class="home-cta home-cta--soft" href="<?= e(url('/')) ?>">بازگشت به فروشگاه</a>
+        </div>
+    <?php else: ?>
+        <div class="categories-directory__grid">
+            <?php foreach ($categories as $category): ?>
+                <?php
+                $categoryImage = trim((string) ($category['image'] ?? ''));
+                if ($categoryImage === '' || str_contains($categoryImage, '..') || str_contains($categoryImage, '\\') || public_asset_path($categoryImage) === null) {
+                    $categoryImage = 'icons/3d/sparkle.svg';
+                }
+                ?>
+                <a class="categories-directory__card" href="<?= e(url('/category/' . rawurlencode((string) $category['slug']))) ?>">
+                    <span class="categories-directory__art">
+                        <img src="<?= e(asset($categoryImage)) ?>" alt="" aria-hidden="true" loading="lazy">
+                    </span>
+                    <span class="categories-directory__name"><?= e($category['name']) ?></span>
+                    <span class="categories-directory__arrow" aria-hidden="true">←</span>
+                </a>
+            <?php endforeach; ?>
+        </div>
+    <?php endif; ?>
+</section>

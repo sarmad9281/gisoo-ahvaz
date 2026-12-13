@@ -33,6 +33,7 @@ require $basePath . '/src/router.php';
 require $basePath . '/src/controllers/Controller.php';
 require $basePath . '/src/controllers/HomeController.php';
 require $basePath . '/src/controllers/CategoryController.php';
+require $basePath . '/src/controllers/CategoriesController.php';
 require $basePath . '/src/controllers/ProductController.php';
 require $basePath . '/src/controllers/PageController.php';
 require $basePath . '/src/controllers/OwnerController.php';
