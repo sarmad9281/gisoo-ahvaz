@@ -82,24 +82,41 @@ function rcopy(string $src, string $dst): void {
 }
 
 function download_file(string $url, string $dest): void {
-    // Prefer curl
-    $curl = trim((string)@shell_exec('command -v curl 2>/dev/null'));
-    if ($curl !== '') {
-        $cmd = escapeshellcmd($curl) . ' -fsSL -L --connect-timeout 20 --max-time 120 -o ' . escapeshellarg($dest) . ' ' . escapeshellarg($url);
-        exec($cmd, $out, $code);
-        if ($code === 0 && is_file($dest) && filesize($dest) > 0) return;
-        @unlink($dest);
+    // Prefer PHP cURL extension
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        if ($ch !== false) {
+            $fp = @fopen($dest, 'wb');
+            if ($fp !== false) {
+                curl_setopt($ch, CURLOPT_FILE, $fp);
+                curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+                curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 20);
+                curl_setopt($ch, CURLOPT_TIMEOUT, 120);
+                curl_setopt($ch, CURLOPT_FAILONERROR, true);
+                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+                curl_setopt($ch, CURLOPT_USERAGENT, 'gisoo-deploy/1.0');
+                $ok = curl_exec($ch);
+                $err = curl_error($ch);
+                $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                curl_close($ch);
+                fclose($fp);
+                if ($ok === true && is_file($dest) && filesize($dest) > 0) {
+                    return;
+                }
+                @unlink($dest);
+                log_line('cURL download failed (HTTP ' . $status . '): ' . $err);
+            } else {
+                curl_close($ch);
+            }
+        }
     }
-    // Fallback: wget
-    $wget = trim((string)@shell_exec('command -v wget 2>/dev/null'));
-    if ($wget !== '') {
-        $cmd = escapeshellcmd($wget) . ' -q -O ' . escapeshellarg($dest) . ' ' . escapeshellarg($url);
-        exec($cmd, $out, $code);
-        if ($code === 0 && is_file($dest) && filesize($dest) > 0) return;
-        @unlink($dest);
-    }
+
     // Fallback: PHP stream
-    $data = @file_get_contents($url);
+    $ctx = stream_context_create([
+        'http' => ['timeout' => 120, 'follow_location' => 1, 'header' => "User-Agent: gisoo-deploy/1.0\r\n"],
+        'https' => ['timeout' => 120, 'follow_location' => 1, 'header' => "User-Agent: gisoo-deploy/1.0\r\n"],
+    ]);
+    $data = @file_get_contents($url, false, $ctx);
     if ($data === false || $data === '') {
         throw new RuntimeException('Download failed: ' . $url);
     }
