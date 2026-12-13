@@ -8,6 +8,10 @@ $price = final_price($product);
 $stock = (int) ($product['stock'] ?? 0);
 $isNew = isset($product['created_at']) && strtotime((string) $product['created_at']) > time() - 30 * 86400;
 $image = (string) ($product['image'] ?? 'icons/3d/perfume.svg');
+$wishlistUserId = (int) ($_SESSION['user_id'] ?? 0);
+$wishlistAuthenticated = $wishlistUserId > 0;
+$wishlistSaved = $wishlistAuthenticated && Wishlist::contains($wishlistUserId, (int) $product['id']);
+$wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/wishlist');
 ?>
 <article class="product-card reveal">
     <a class="product-card__media" href="<?= e(url('/product/' . $product['slug'])) ?>" aria-label="<?= e($product['name']) ?>">
@@ -26,6 +30,12 @@ $image = (string) ($product['image'] ?? 'icons/3d/perfume.svg');
             <span class="product-card__out">ناموجود</span>
         <?php endif; ?>
     </a>
+
+    <?php
+    $wishlistProductId = (int) $product['id'];
+    $wishlistProductName = (string) $product['name'];
+    require __DIR__ . '/wishlist-button.php';
+    ?>
 
     <div class="product-card__body">
         <span class="product-card__brand"><?= e($product['brand'] ?? '') ?></span>

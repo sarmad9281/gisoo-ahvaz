@@ -27,6 +27,7 @@ require $basePath . '/src/models/Category.php';
 require $basePath . '/src/models/Product.php';
 require $basePath . '/src/models/Banner.php';
 require $basePath . '/src/models/HomepageContent.php';
+require $basePath . '/src/models/Wishlist.php';
 require $basePath . '/src/helpers.php';
 require $basePath . '/src/router.php';
 require $basePath . '/src/controllers/Controller.php';
@@ -35,6 +36,7 @@ require $basePath . '/src/controllers/CategoryController.php';
 require $basePath . '/src/controllers/ProductController.php';
 require $basePath . '/src/controllers/PageController.php';
 require $basePath . '/src/controllers/OwnerController.php';
+require $basePath . '/src/controllers/WishlistController.php';
 
 if (session_status() !== PHP_SESSION_ACTIVE) {
     $https = (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
