@@ -20,8 +20,7 @@
             <?php foreach ($categories as $category): ?>
                 <?php
                 $categoryImage = trim((string) ($category['image'] ?? ''));
-                $categoryImageFile = dirname(__DIR__, 3) . '/public/assets/' . $categoryImage;
-                if ($categoryImage === '' || str_contains($categoryImage, '..') || str_contains($categoryImage, '\\') || !is_file($categoryImageFile)) {
+                if ($categoryImage === '' || str_contains($categoryImage, '..') || str_contains($categoryImage, '\\') || public_asset_path($categoryImage) === null) {
                     $categoryImage = 'icons/3d/sparkle.svg';
                 }
                 ?>
