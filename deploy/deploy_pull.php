@@ -249,11 +249,11 @@ try {
     $index = file_get_contents($indexFile);
     if ($index === false) throw new RuntimeException('Cannot read index.php');
     $index2 = str_replace(
-        "dirname(__DIR__) . '/src/bootstrap.php'",
-        "dirname(__DIR__) . '/app/src/bootstrap.php'",
+        "dirname(__DIR__) . '/src/",
+        "dirname(__DIR__) . '/app/src/",
         $index
     );
-    if ($index2 === $index && strpos($index, "/app/src/bootstrap.php") === false) {
+    if ($index2 === $index && strpos($index, "dirname(__DIR__) . '/app/src/") === false) {
         throw new RuntimeException('index.php pattern not found');
     }
     file_put_contents($indexFile, $index2);
