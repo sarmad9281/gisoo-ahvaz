@@ -12,20 +12,23 @@ declare(strict_types=1);
 
 final class Router
 {
-    /** @var array<int, array{method: string, pattern: string, regex: string, handler: callable}> */
+    /** @var array<int, array{method: string, pattern: string, regex: string, handler: callable|array}> */
     private array $routes = [];
 
-    public function get(string $path, callable $handler): void
+    /** @param callable|array{0: class-string, 1: string} $handler */
+    public function get(string $path, callable|array $handler): void
     {
         $this->add('GET', $path, $handler);
     }
 
-    public function post(string $path, callable $handler): void
+    /** @param callable|array{0: class-string, 1: string} $handler */
+    public function post(string $path, callable|array $handler): void
     {
         $this->add('POST', $path, $handler);
     }
 
-    private function add(string $method, string $path, callable $handler): void
+    /** @param callable|array{0: class-string, 1: string} $handler */
+    private function add(string $method, string $path, callable|array $handler): void
     {
         $pattern = '/' . trim($path, '/');
         // تبدیل {param} به گروه regex
@@ -66,7 +69,11 @@ final class Router
                         $params[$key] = urldecode($value);
                     }
                 }
-                ($route['handler'])(...array_values($params));
+                $handler = $route['handler'];
+                if (is_array($handler) && count($handler) === 2 && is_string($handler[0]) && is_string($handler[1]) && class_exists($handler[0])) {
+                    $handler = [new $handler[0](), $handler[1]];
+                }
+                $handler(...array_values($params));
                 return;
             }
         }
