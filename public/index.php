@@ -64,9 +64,10 @@ try {
     }
 
     // /admin remains reserved; while locked it is part of the non-owner public surface.
+    // Use 200 (not 503) so browsers always render the branded maintenance page.
     if (!$isOwnerPath && !$ownerAuthenticated && (bool) setting('site_lock_enabled', false)) {
-        http_response_code(503);
-        header('Retry-After: 3600');
+        http_response_code(200);
+        header('X-Robots-Tag: noindex, nofollow');
         $maintenanceMessage = (string) setting('site_lock_message', 'فروشگاه گیسو بیوتی در حال به‌روزرسانی است. به‌زودی بازمی‌گردیم.');
         require dirname(__DIR__) . '/src/views/pages/maintenance.php';
     } else {
