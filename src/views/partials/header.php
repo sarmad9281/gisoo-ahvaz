@@ -2,7 +2,6 @@
 /** Shared sticky header for the Gisoo Beauty homepage redesign. */
 $navCategories = Category::allActive();
 $isAuthenticated = !empty($_SESSION['user_id']);
-$cartCount = max(0, (int) ($_SESSION['cart_count'] ?? 0));
 ?>
 <header class="site-header" id="siteHeader">
     <div class="header-main container">
@@ -28,9 +27,8 @@ $cartCount = max(0, (int) ($_SESSION['cart_count'] ?? 0));
             </form>
 
             <?php if ($isAuthenticated): ?>
-                <a class="header-action header-action--cart" href="<?= e(url('/cart')) ?>" aria-label="سبد خرید">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.2 10.2a2 2 0 0 0 2 1.6h8.2a2 2 0 0 0 1.9-1.4L21 8H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>
-                    <span class="cart-badge" <?= $cartCount === 0 ? 'hidden' : '' ?>><?= fa_num($cartCount) ?></span>
+                <a class="header-action header-action--wishlist" href="<?= e(url('/wishlist')) ?>" aria-label="علاقه‌مندی‌های من" title="علاقه‌مندی‌ها">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 8.8c0 5.2-8.8 10.2-8.8 10.2S3.2 14 3.2 8.8A4.6 4.6 0 0 1 12 6.3a4.6 4.6 0 0 1 8.8 2.5Z"/></svg>
                 </a>
                 <details class="account-menu">
                     <summary class="header-action" aria-label="منوی حساب کاربری">

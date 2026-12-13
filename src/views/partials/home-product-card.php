@@ -8,6 +8,10 @@ $salePrice = $isDeal && $dealPercent > 0
     ? (int) round($basePrice * (100 - $dealPercent) / 100)
     : $basePrice;
 $image = (string) ($product['image'] ?? 'icons/3d/perfume.svg');
+$wishlistUserId = (int) ($_SESSION['user_id'] ?? 0);
+$wishlistAuthenticated = $wishlistUserId > 0;
+$wishlistSaved = $wishlistAuthenticated && Wishlist::contains($wishlistUserId, (int) $product['id']);
+$wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/');
 ?>
 <article class="home-product-card <?= $isDeal ? 'home-product-card--deal' : '' ?>">
     <a class="home-product-card__image" href="<?= e(url('/product/' . $product['slug'])) ?>" aria-label="<?= e($product['name']) ?>">
@@ -16,6 +20,11 @@ $image = (string) ($product['image'] ?? 'icons/3d/perfume.svg');
             <span class="home-product-card__discount">٪<?= fa_num($dealPercent) ?> تخفیف</span>
         <?php endif; ?>
     </a>
+    <?php
+    $wishlistProductId = (int) $product['id'];
+    $wishlistProductName = (string) $product['name'];
+    require __DIR__ . '/wishlist-button.php';
+    ?>
     <div class="home-product-card__body">
         <span class="home-product-card__brand"><?= e($product['brand'] ?? '') ?></span>
         <a class="home-product-card__name" href="<?= e(url('/product/' . $product['slug'])) ?>"><?= e($product['name']) ?></a>

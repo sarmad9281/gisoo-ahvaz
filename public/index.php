@@ -18,6 +18,10 @@ $router->post('/malek/logout', [OwnerController::class, 'logout']);
 $router->get('/malek', [OwnerController::class, 'dashboard']);
 $router->post('/malek/site-lock', [OwnerController::class, 'updateLock']);
 
+// Wishlist
+$router->get('/wishlist', [WishlistController::class, 'index']);
+$router->post('/wishlist/toggle', [WishlistController::class, 'toggle']);
+
 // فروشگاه
 $router->get('/', [HomeController::class, 'index']);
 $router->get('/category/{slug}', [CategoryController::class, 'show']);

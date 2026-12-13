@@ -8,6 +8,12 @@ $price = final_price($product);
 $stock = (int) ($product['stock'] ?? 0);
 $isNew = isset($product['created_at']) && strtotime((string) $product['created_at']) > time() - 30 * 86400;
 $mainImage = $images[0] ?? ['path' => 'icons/3d/perfume.svg', 'alt' => (string) $product['name']];
+$wishlistUserId = (int) ($_SESSION['user_id'] ?? 0);
+$wishlistAuthenticated = $wishlistUserId > 0;
+$wishlistSaved = $wishlistAuthenticated && Wishlist::contains($wishlistUserId, (int) $product['id']);
+$wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? url('/product/' . $product['slug']));
+$wishlistProductId = (int) $product['id'];
+$wishlistProductName = (string) $product['name'];
 ?>
 <div class="product-page">
     <div class="container">
@@ -24,6 +30,7 @@ $mainImage = $images[0] ?? ['path' => 'icons/3d/perfume.svg', 'alt' => (string) 
             <div class="product-gallery reveal">
                 <div class="product-gallery__main">
                     <img src="<?= e(asset((string) $mainImage['path'])) ?>" alt="<?= e($mainImage['alt'] ?? $product['name']) ?>">
+                    <?php require __DIR__ . '/../partials/wishlist-button.php'; ?>
                     <span class="product-card__badges">
                         <?php if ($discount > 0): ?>
                             <span class="badge badge--discount"><?= fa_num($discount) ?>٪ تخفیف</span>
