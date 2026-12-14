@@ -98,9 +98,26 @@ function assertWorkerBlocked($parentSocket, PDO $observer): void
             );
             $process->execute([':thread_id' => $threadId]);
             $processRow = $process->fetch();
-            $lastObserved = is_array($processRow)
-                ? 'not in INNODB_TRX; process=' . json_encode($processRow, JSON_UNESCAPED_SLASHES)
-                : 'thread absent from INNODB_TRX and PROCESSLIST';
+            $allTransactions = $observer->query(
+                'SELECT `trx_mysql_thread_id`, `trx_state`, `trx_query` FROM `information_schema`.`INNODB_TRX`'
+            )->fetchAll();
+            $lockWaits = $observer->query(
+                'SELECT `requesting`.`trx_mysql_thread_id` AS `requesting_thread`,
+                        `blocking`.`trx_mysql_thread_id` AS `blocking_thread`,
+                        `requested`.`lock_table`, `requested`.`lock_index`
+                 FROM `information_schema`.`INNODB_LOCK_WAITS` AS `waits`
+                 JOIN `information_schema`.`INNODB_TRX` AS `requesting`
+                   ON `requesting`.`trx_id` = `waits`.`requesting_trx_id`
+                 JOIN `information_schema`.`INNODB_TRX` AS `blocking`
+                   ON `blocking`.`trx_id` = `waits`.`blocking_trx_id`
+                 JOIN `information_schema`.`INNODB_LOCKS` AS `requested`
+                   ON `requested`.`lock_id` = `waits`.`requested_lock_id`'
+            )->fetchAll();
+            $lastObserved = (is_array($processRow)
+                ? 'process=' . json_encode($processRow, JSON_UNESCAPED_SLASHES)
+                : 'thread absent from PROCESSLIST')
+                . '; all_trx=' . json_encode($allTransactions, JSON_UNESCAPED_SLASHES)
+                . '; waits=' . json_encode($lockWaits, JSON_UNESCAPED_SLASHES);
         }
         if ($state === 'LOCK WAIT') {
             return;
