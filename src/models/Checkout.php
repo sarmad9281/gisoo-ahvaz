@@ -153,8 +153,10 @@ final class Checkout
             }
             $productId = filter_var($item['product_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
             $quantity = filter_var($item['quantity'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            // Cart::items() carries both its stale saved cart price and the current catalog price.
+            // For preview rows, current_price is authoritative; persisted snapshots and locked order rows use unit_price_toman.
             $unitPrice = filter_var(
-                $item['unit_price_toman'] ?? $item['current_price'] ?? $item['price'] ?? null,
+                $item['current_price'] ?? $item['unit_price_toman'] ?? $item['price'] ?? null,
                 FILTER_VALIDATE_INT,
                 ['options' => ['min_range' => 0]]
             );
