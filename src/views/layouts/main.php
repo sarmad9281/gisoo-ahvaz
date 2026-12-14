@@ -17,6 +17,9 @@ $flash = flash_get();
     <link rel="stylesheet" href="<?= e(asset('css/homepage.css')) ?>">
     <link rel="stylesheet" href="<?= e(asset('css/wishlist-tabs.css')) ?>">
     <link rel="stylesheet" href="<?= e(asset('css/categories.css')) ?>">
+    <?php if (str_ends_with((string) $file, '/pages/auth.php') || str_ends_with((string) $file, '/pages/auth-forgot.php')): ?>
+        <link rel="stylesheet" href="<?= e(asset('css/auth.css')) ?>">
+    <?php endif; ?>
 </head>
 <body>
     <?php require __DIR__ . '/../partials/header.php'; ?>

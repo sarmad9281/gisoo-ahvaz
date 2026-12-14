@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   `mobile` VARCHAR(20) NOT NULL,
   `email` VARCHAR(190) NULL,
   `password_hash` VARCHAR(255) NULL,
+  `recovery_pin_hash` VARCHAR(255) NULL,
   `role` ENUM('customer','admin','staff') NOT NULL DEFAULT 'customer',
   `is_active` TINYINT(1) NOT NULL DEFAULT 1,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -17,6 +18,17 @@ CREATE TABLE IF NOT EXISTS `users` (
   UNIQUE KEY `uq_users_mobile` (`mobile`),
   UNIQUE KEY `uq_users_email` (`email`),
   KEY `idx_users_role_active` (`role`,`is_active`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `auth_rate_limits` (
+  `action` VARCHAR(20) NOT NULL,
+  `identifier_hash` CHAR(64) NOT NULL,
+  `attempts` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  `window_started_at` DATETIME NOT NULL,
+  `locked_until` DATETIME NULL,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`action`,`identifier_hash`),
+  KEY `idx_auth_rate_limits_locked_until` (`locked_until`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `otp_codes` (

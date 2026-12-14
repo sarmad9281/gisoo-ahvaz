@@ -39,6 +39,8 @@
 .account-menu__panel { position: absolute; top: calc(100% + 8px); inset-inline-end: 0; min-width: 170px; padding: 8px; border: 1px solid #F2D5E1; border-radius: 16px; background: #fff; box-shadow: 0 15px 35px rgba(66,34,49,.15); }
 .account-menu__panel a { display: block; padding: 9px 11px; border-radius: 10px; font-size: 13px; }
 .account-menu__panel a:hover { background: #FFF1F6; color: #A93A7E; }
+.account-menu__logout { width: 100%; padding: 9px 11px; border: 0; border-radius: 10px; background: transparent; color: #A63A72; text-align: start; font: inherit; font-size: 13px; cursor: pointer; }
+.account-menu__logout:hover { background: #FFF1F6; color: #8F285F; }
 
 .menu-overlay { position: fixed; inset: 0; z-index: 390; background: rgba(36,20,29,.42); backdrop-filter: blur(4px); }
 .mobile-menu { position: fixed; z-index: 400; inset-block: 0; inset-inline-start: 0; width: min(340px, 88vw); padding: 20px; overflow-y: auto; background: #FFFCFD; box-shadow: 0 20px 70px rgba(30,12,22,.24); border-radius: 0 0 0 24px; animation: drawer-in .22s ease-out; }

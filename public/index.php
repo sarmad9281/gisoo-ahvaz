@@ -33,8 +33,13 @@ $router->get('/cart', [PageController::class, 'cart']);
 $router->get('/checkout', [PageController::class, 'checkout']);
 $router->post('/cart/add', [PageController::class, 'cartAdd']);
 
-// حساب کاربری (فاز ۳)
-$router->get('/auth', [PageController::class, 'auth']);
+// Customer authentication (mobile + password)
+$router->get('/auth', [AuthController::class, 'show']);
+$router->post('/auth/register', [AuthController::class, 'register']);
+$router->post('/auth/login', [AuthController::class, 'login']);
+$router->post('/auth/logout', [AuthController::class, 'logout']);
+$router->get('/auth/forgot', [AuthController::class, 'forgot']);
+$router->post('/auth/forgot', [AuthController::class, 'resetPassword']);
 $router->get('/order/track', [PageController::class, 'orderTrack']);
 
 // صفحات ثابت (فاز ۵)

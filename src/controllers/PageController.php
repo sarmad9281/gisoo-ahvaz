@@ -5,7 +5,7 @@ declare(strict_types=1);
 /**
  * کنترلر صفحات ثابت/placeholder — گیسو بیوتی
  *
- * صفحات کامل این مسیرها در فازهای بعدی ساخته می‌شوند؛
+ * صفحات ثابتِ باقی‌مانده در فازهای بعدی کامل می‌شوند؛
  * فعلاً با همان لی‌اوت اصلی و پیام «فاز بعد» نمایش داده می‌شوند.
  */
 
@@ -29,11 +29,6 @@ final class PageController extends Controller
     public function checkout(): void
     {
         $this->placeholder('تسویه‌حساب', 'چک‌اوت چندمرحله‌ای با پرداخت زرین‌پال و کارت‌به‌کارت در فاز ۲ ساخته می‌شود.', 'فاز ۲');
-    }
-
-    public function auth(): void
-    {
-        $this->placeholder('ورود / ثبت‌نام', 'ورود با شماره موبایل و کد یک‌بارمصرف (OTP) در فاز ۳ ساخته می‌شود.', 'فاز ۳');
     }
 
     public function orderTrack(): void

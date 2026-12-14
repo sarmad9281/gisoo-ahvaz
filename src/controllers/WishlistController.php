@@ -26,7 +26,7 @@ final class WishlistController extends Controller
         $userId = $this->currentUserId();
         if ($userId === null) {
             flash_set('error', 'برای استفاده از علاقه‌مندی‌ها ابتدا وارد حساب کاربری شوید.');
-            redirect('/auth');
+            redirect('/auth?return_to=' . rawurlencode($returnTo));
         }
 
         $rawProductId = $_POST['product_id'] ?? null;
