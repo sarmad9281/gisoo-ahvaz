@@ -154,8 +154,8 @@ final class CheckoutController extends Controller
             $errors = $this->validateAddress($address);
             if ($errors !== []) {
                 Checkout::clearShippingPreview($userId);
-                flash_set('error', 'اطلاعات نشانی تغییر کرده است؛ دوباره آن را وارد کنید.');
-                redirect('/checkout');
+                $this->renderCheckout($summary, Checkout::cardTransferReady(), $address, $errors, 422);
+                return;
             }
 
             $created = Order::createFromCart($userId, $address, $quote);
@@ -271,8 +271,8 @@ final class CheckoutController extends Controller
         }
         $postal = Checkout::normalizeDigits($address['postal_code'] ?? '');
         $postal = preg_replace('/[\s\-]+/u', '', $postal) ?? '';
-        if ($postal !== '' && preg_match('/^[0-9]{10}$/D', $postal) !== 1) {
-            $errors['postal_code'] = 'کد پستی باید دقیقاً ۱۰ رقم باشد.';
+        if ($postal === '' || preg_match('/^[0-9]{10}$/D', $postal) !== 1) {
+            $errors['postal_code'] = 'کد پستی الزامی است و باید دقیقاً ۱۰ رقم باشد.';
         }
         $address['postal_code'] = $postal;
         return $errors;
