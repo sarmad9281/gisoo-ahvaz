@@ -71,10 +71,16 @@ final class Setting
             $data['sms_enabled'] = (bool) config('features.sms', false);
         }
         if (!array_key_exists('shipping_ahvaz_cost', $data)) {
-            $data['shipping_ahvaz_cost'] = (int) config('shipping.ahvaz_cost', 50000);
+            $data['shipping_ahvaz_cost'] = (int) config('shipping.ahvaz_cost', 100000);
         }
         if (!array_key_exists('shipping_post_cost', $data)) {
-            $data['shipping_post_cost'] = (int) config('shipping.post_cost', 80000);
+            $data['shipping_post_cost'] = (int) config('shipping.post_cost', 195000);
+        }
+        if (!array_key_exists('card_number', $data)) {
+            $data['card_number'] = '';
+        }
+        if (!array_key_exists('card_owner', $data)) {
+            $data['card_owner'] = '';
         }
 
         self::$cache = $data;

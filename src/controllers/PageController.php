@@ -21,11 +21,6 @@ final class PageController extends Controller
         ]);
     }
 
-    public function checkout(): void
-    {
-        $this->placeholder('تسویه‌حساب', 'چک‌اوت چندمرحله‌ای با پرداخت زرین‌پال و کارت‌به‌کارت در فاز ۲ ساخته می‌شود.', 'فاز ۲');
-    }
-
     public function orderTrack(): void
     {
         $this->placeholder('پیگیری سفارش', 'پیگیری سفارش با کد سفارش و شماره موبایل در فاز ۳ ساخته می‌شود.', 'فاز ۳');
