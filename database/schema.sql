@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   `email` VARCHAR(190) NULL,
   `password_hash` VARCHAR(255) NULL,
   `recovery_pin_hash` VARCHAR(255) NULL,
+  `session_version` INT UNSIGNED NOT NULL DEFAULT 1,
   `role` ENUM('customer','admin','staff') NOT NULL DEFAULT 'customer',
   `is_active` TINYINT(1) NOT NULL DEFAULT 1,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

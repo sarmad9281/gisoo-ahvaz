@@ -50,7 +50,7 @@ $returnTo = is_string($returnTo ?? null) ? $returnTo : '/';
                         <input type="hidden" name="return_to" value="<?= e($returnTo) ?>">
                         <label class="auth-field">
                             <span>شماره موبایل</span>
-                            <input type="tel" name="mobile" value="<?= e($oldMobile ?? '') ?>" inputmode="numeric" autocomplete="tel" dir="ltr" pattern="[0-9۰-۹٠-٩+()\s-]{10,20}" maxlength="20" placeholder="۰۹۱۲۳۴۵۶۷۸۹" required>
+                            <input type="tel" name="mobile" value="<?= e($oldMobile ?? '') ?>" inputmode="numeric" autocomplete="tel" dir="ltr" pattern="[0-9۰-۹٠-٩+\(\)\s\-]{10,20}" maxlength="20" placeholder="۰۹۱۲۳۴۵۶۷۸۹" required>
                         </label>
                         <label class="auth-field">
                             <span>رمز عبور</span>
@@ -71,7 +71,7 @@ $returnTo = is_string($returnTo ?? null) ? $returnTo : '/';
                         </label>
                         <label class="auth-field">
                             <span>شماره موبایل</span>
-                            <input type="tel" name="mobile" value="<?= e($oldMobile ?? '') ?>" inputmode="numeric" autocomplete="tel" dir="ltr" pattern="[0-9۰-۹٠-٩+()\s-]{10,20}" maxlength="20" placeholder="۰۹۱۲۳۴۵۶۷۸۹" required>
+                            <input type="tel" name="mobile" value="<?= e($oldMobile ?? '') ?>" inputmode="numeric" autocomplete="tel" dir="ltr" pattern="[0-9۰-۹٠-٩+\(\)\s\-]{10,20}" maxlength="20" placeholder="۰۹۱۲۳۴۵۶۷۸۹" required>
                         </label>
                         <label class="auth-field">
                             <span>رمز عبور <small>(حداقل ۴ نویسه)</small></span>

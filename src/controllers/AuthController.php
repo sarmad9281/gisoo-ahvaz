@@ -13,7 +13,7 @@ final class AuthController extends Controller
     {
         $userId = $this->sessionUserId();
         if ($userId === null && array_key_exists('user_id', $_SESSION)) {
-            unset($_SESSION['user_id']);
+            unset($_SESSION['user_id'], $_SESSION['user_session_version'], $_SESSION['customer_name'], $_SESSION['customer_mobile'], $_SESSION['customer_authenticated']);
         }
         if ($userId !== null) {
             try {
@@ -23,7 +23,8 @@ final class AuthController extends Controller
                 $this->renderAuth('login', 'حساب کاربری موقتاً در دسترس نیست. کمی بعد دوباره تلاش کنید.', [], 503, '/');
                 return;
             }
-            if ($user !== null) {
+            $sessionVersion = filter_var($_SESSION['user_session_version'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($user !== null && $sessionVersion !== false && (int) $user['session_version'] === (int) $sessionVersion) {
                 $this->render('pages/auth', [
                     'title' => 'حساب کاربری | گیسو بیوتی',
                     'accountUser' => $user,
@@ -32,7 +33,7 @@ final class AuthController extends Controller
                 ]);
                 return;
             }
-            unset($_SESSION['user_id']);
+            unset($_SESSION['user_id'], $_SESSION['user_session_version'], $_SESSION['customer_name'], $_SESSION['customer_mobile'], $_SESSION['customer_authenticated']);
         }
 
         $mode = (($_GET['mode'] ?? '') === 'register') ? 'register' : 'login';
@@ -95,6 +96,7 @@ final class AuthController extends Controller
             session_regenerate_id(true);
             unset($_SESSION['_csrf_token']);
             $_SESSION['user_id'] = $userId;
+            $_SESSION['user_session_version'] = 1;
             flash_set('success', 'حساب کاربری شما ساخته شد. خوش آمدید!');
             redirect($returnTo);
         } catch (UserMobileAlreadyExistsException) {
@@ -161,6 +163,7 @@ final class AuthController extends Controller
             session_regenerate_id(true);
             unset($_SESSION['_csrf_token']);
             $_SESSION['user_id'] = (int) $user['id'];
+            $_SESSION['user_session_version'] = (int) $user['session_version'];
             flash_set('success', 'با موفقیت وارد حساب کاربری شدید.');
             redirect($returnTo);
         } catch (Throwable $exception) {
@@ -179,7 +182,7 @@ final class AuthController extends Controller
             redirect('/auth');
         }
 
-        unset($_SESSION['user_id'], $_SESSION['customer_name'], $_SESSION['customer_mobile'], $_SESSION['customer_authenticated']);
+        unset($_SESSION['user_id'], $_SESSION['user_session_version'], $_SESSION['customer_name'], $_SESSION['customer_mobile'], $_SESSION['customer_authenticated']);
         session_regenerate_id(true);
         unset($_SESSION['_csrf_token']);
         flash_set('success', 'از حساب کاربری خارج شدید.');
@@ -276,7 +279,7 @@ final class AuthController extends Controller
                 return;
             }
 
-            User::updatePassword((int) $user['id'], password_hash($newPassword, PASSWORD_DEFAULT));
+            User::updatePasswordAndInvalidateSessions((int) $user['id'], password_hash($newPassword, PASSWORD_DEFAULT));
             try {
                 AuthRateLimit::clear('reset', $keys);
             } catch (Throwable $maintenanceException) {
