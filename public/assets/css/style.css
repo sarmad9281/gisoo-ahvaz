@@ -48,6 +48,9 @@
 
 /* ---------- ریست ---------- */
 *, *::before, *::after { box-sizing: border-box; }
+a, button, input, select, textarea, label, summary, [role="button"], [role="link"], [onclick] {
+    -webkit-tap-highlight-color: transparent;
+}
 html { scroll-behavior: smooth; }
 body {
     margin: 0;
