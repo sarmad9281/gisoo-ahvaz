@@ -17,6 +17,7 @@ $router->post('/malek/login', [OwnerController::class, 'authenticate']);
 $router->post('/malek/logout', [OwnerController::class, 'logout']);
 $router->get('/malek', [OwnerController::class, 'dashboard']);
 $router->post('/malek/site-lock', [OwnerController::class, 'updateLock']);
+$router->post('/malek/support', [OwnerController::class, 'updateSupport']);
 
 // Wishlist
 $router->get('/wishlist', [WishlistController::class, 'index']);

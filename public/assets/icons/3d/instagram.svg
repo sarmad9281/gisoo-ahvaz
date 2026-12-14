@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="اینستاگرام">
+  <defs>
+    <linearGradient id="igBody" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#FCAF45"/>
+      <stop offset=".48" stop-color="#E1306C"/>
+      <stop offset="1" stop-color="#833AB4"/>
+    </linearGradient>
+    <linearGradient id="igShine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="igShadow">
+      <stop offset="0" stop-color="#833AB4" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#833AB4" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="32" cy="56" rx="21" ry="5" fill="url(#igShadow)"/>
+  <rect x="9" y="9" width="46" height="46" rx="15" fill="#72299F" opacity=".22" transform="translate(1 2)"/>
+  <rect x="8" y="7" width="46" height="46" rx="15" fill="url(#igBody)" stroke="#fff" stroke-opacity=".7" stroke-width="1.4"/>
+  <path d="M23 9h16c8 0 13 5 13 13v5c-8-9-18-14-31-15z" fill="url(#igShine)" opacity=".72"/>
+  <rect x="17" y="16" width="28" height="28" rx="9" fill="none" stroke="#fff" stroke-width="3.4"/>
+  <circle cx="31" cy="30" r="7" fill="none" stroke="#fff" stroke-width="3.4"/>
+  <circle cx="40.5" cy="20.5" r="2.4" fill="#fff"/>
+  <path d="M15 39c6 7 17 11 28 8" fill="none" stroke="#fff" stroke-opacity=".3" stroke-width="1.5" stroke-linecap="round"/>
+</svg>

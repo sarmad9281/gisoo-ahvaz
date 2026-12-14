@@ -23,6 +23,7 @@ if ((PHP_SAPI === 'cli-server' || PHP_SAPI === 'cli') && (bool) config('app.debu
 require $basePath . '/src/db.php';
 require $basePath . '/src/sample_data.php';
 require $basePath . '/src/models/Setting.php';
+require $basePath . '/src/models/Support.php';
 require $basePath . '/src/models/Category.php';
 require $basePath . '/src/models/Product.php';
 require $basePath . '/src/models/Banner.php';
