@@ -25,7 +25,8 @@ $returnTo = is_string($returnTo ?? null) ? $returnTo : '/';
                     <span>شماره موبایل</span>
                     <strong dir="ltr"><?= e($accountUser['mobile'] ?? '') ?></strong>
                 </div>
-                <p class="auth-note">بخش سفارش‌ها و ویرایش پروفایل به‌زودی به حساب کاربری اضافه می‌شود.</p>
+                <p class="auth-note">مدیریت نشانی‌ها و پیگیری سفارش‌ها از داشبورد حساب در دسترس است.</p>
+                <a class="auth-secondary-link" href="<?= e(url('/account')) ?>">رفتن به داشبورد حساب</a>
                 <a class="auth-secondary-link" href="<?= e(url('/wishlist')) ?>">رفتن به علاقه‌مندی‌ها</a>
                 <form action="<?= e(url('/auth/logout')) ?>" method="post" class="auth-form">
                     <?= csrf_field() ?>

@@ -33,6 +33,7 @@ require $basePath . '/src/models/Cart.php';
 require $basePath . '/src/models/Checkout.php';
 require $basePath . '/src/models/Order.php';
 require $basePath . '/src/models/User.php';
+require $basePath . '/src/models/Address.php';
 require $basePath . '/src/models/AuthRateLimit.php';
 require $basePath . '/src/helpers.php';
 require $basePath . '/src/router.php';
@@ -47,6 +48,7 @@ require $basePath . '/src/controllers/WishlistController.php';
 require $basePath . '/src/controllers/CartController.php';
 require $basePath . '/src/controllers/CheckoutController.php';
 require $basePath . '/src/controllers/AuthController.php';
+require $basePath . '/src/controllers/AccountController.php';
 
 if (session_status() !== PHP_SESSION_ACTIVE) {
     $https = (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')

@@ -37,8 +37,9 @@ $isAuthenticated = !empty($_SESSION['user_id']);
                         <span class="header-action__label">حساب</span>
                     </summary>
                     <div class="account-menu__panel">
-                        <a href="<?= e(url('/auth')) ?>">پروفایل من</a>
-                        <a href="<?= e(url('/order/track')) ?>">پیگیری سفارش</a>
+                        <a href="<?= e(url('/account')) ?>">حساب کاربری</a>
+                        <a href="<?= e(url('/account/orders')) ?>">سفارش‌های من</a>
+                        <a href="<?= e(url('/account/addresses')) ?>">نشانی‌های من</a>
                         <form action="<?= e(url('/auth/logout')) ?>" method="post">
                             <?= csrf_field() ?>
                             <button class="account-menu__logout" type="submit">خروج از حساب</button>

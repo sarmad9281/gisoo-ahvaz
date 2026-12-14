@@ -49,6 +49,9 @@ if ($requestedOgUrl === false) {
     <link rel="stylesheet" href="<?= e(asset('css/wishlist-tabs.css')) ?>">
     <link rel="stylesheet" href="<?= e(asset('css/categories.css')) ?>">
     <link rel="stylesheet" href="<?= e(asset('css/pages.css')) ?>">
+    <?php if (str_contains((string) $file, '/pages/account-')): ?>
+        <link rel="stylesheet" href="<?= e(asset('css/account.css')) ?>">
+    <?php endif; ?>
     <?php if (str_ends_with((string) $file, '/pages/auth.php') || str_ends_with((string) $file, '/pages/auth-forgot.php')): ?>
         <link rel="stylesheet" href="<?= e(asset('css/auth.css')) ?>">
     <?php endif; ?>

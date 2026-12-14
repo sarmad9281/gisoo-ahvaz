@@ -176,6 +176,62 @@ final class Order
         return $order;
     }
 
+    /** @return array{items:array<int,array<string,mixed>>,page:int,pages:int,total:int} */
+    public static function pageForUser(int $userId, int $page): array
+    {
+        if ($userId < 1) {
+            throw new InvalidArgumentException('Invalid customer.');
+        }
+        $pdo = Database::connection();
+        if ($pdo === null) {
+            throw new RuntimeException('Order storage is unavailable.');
+        }
+        $count = $pdo->prepare('SELECT COUNT(*) FROM `orders` WHERE `user_id`=:user_id');
+        $count->execute([':user_id' => $userId]);
+        $total = max(0, (int) $count->fetchColumn());
+        $pages = max(1, (int) ceil($total / 20));
+        $page = min(max(1, $page), $pages);
+        $offset = ($page - 1) * 20;
+        $stmt = $pdo->prepare(
+            'SELECT `id`,`order_no`,`status`,`payment_status`,`subtotal_toman`,`discount_toman`,
+                    `shipping_toman`,`total_toman`,`shipping_method`,`created_at`
+             FROM `orders` WHERE `user_id`=:user_id
+             ORDER BY `created_at` DESC, `id` DESC LIMIT 20 OFFSET ' . $offset
+        );
+        $stmt->execute([':user_id' => $userId]);
+        return ['items' => $stmt->fetchAll(), 'page' => $page, 'pages' => $pages, 'total' => $total];
+    }
+
+    /** @return array<string,mixed>|null */
+    public static function findByIdForUser(int $orderId, int $userId): ?array
+    {
+        if ($orderId < 1 || $userId < 1) {
+            return null;
+        }
+        $pdo = Database::connection();
+        if ($pdo === null) {
+            throw new RuntimeException('Order storage is unavailable.');
+        }
+        $stmt = $pdo->prepare(
+            'SELECT `id`,`order_no`,`status`,`payment_status`,`subtotal_toman`,`discount_toman`,
+                    `shipping_toman`,`total_toman`,`shipping_method`,`recipient_name`,`recipient_mobile`,
+                    `province`,`city`,`address_line`,`postal_code`,`created_at`
+             FROM `orders` WHERE `id`=:id AND `user_id`=:user_id LIMIT 1'
+        );
+        $stmt->execute([':id' => $orderId, ':user_id' => $userId]);
+        $order = $stmt->fetch();
+        if (!is_array($order)) {
+            return null;
+        }
+        $items = $pdo->prepare(
+            'SELECT `product_name`,`quantity`,`unit_price_toman`,`line_total_toman`
+             FROM `order_items` WHERE `order_id`=:order_id ORDER BY `id`'
+        );
+        $items->execute([':order_id' => (int) $order['id']]);
+        $order['items'] = $items->fetchAll();
+        return $order;
+    }
+
     /** Retry only a MySQL duplicate-key violation of uq_orders_order_no. */
     private static function insertOrderWithRetry(callable $generateOrderNo, callable $insertOrder): string
     {
