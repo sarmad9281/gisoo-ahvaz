@@ -69,6 +69,11 @@ final class OwnerController
             'locked' => (bool) setting('site_lock_enabled', false),
             'message' => (string) setting('site_lock_message', 'فروشگاه گیسو بیوتی در حال به‌روزرسانی است. به‌زودی بازمی‌گردیم.'),
             'notice' => $flash['message'] ?? null,
+            'supportPhone' => $this->settingText('support_phone'),
+            'supportWhatsApp' => $this->settingText('support_whatsapp'),
+            'supportInstagram' => $this->settingText('support_instagram_url'),
+            'supportEnabled' => $this->supportEnabledSetting(),
+            'supportError' => null,
         ]);
     }
 
@@ -115,12 +120,134 @@ final class OwnerController
         redirect('/malek');
     }
 
+    public function updateSupport(): void
+    {
+        if (!csrf_verify()) {
+            http_response_code(419);
+            echo 'درخواست معتبر نیست؛ صفحه را تازه‌سازی کنید.';
+            return;
+        }
+
+        $phone = $this->postedText('support_phone');
+        $whatsapp = $this->postedText('support_whatsapp');
+        $instagram = $this->postedText('support_instagram_url');
+        $enabledValue = $_POST['support_fab_enabled'] ?? null;
+        $enabled = is_scalar($enabledValue) && (string) $enabledValue === '1';
+        $errors = [];
+
+        if ($phone === null) {
+            $phone = '';
+            $errors[] = 'شماره تلفن معتبر نیست.';
+        } elseif ($this->characterLength($phone) > 20) {
+            $errors[] = 'شماره تلفن حداکثر می‌تواند ۲۰ نویسه باشد.';
+        } elseif ($phone !== '' && Support::normalizePhone($phone) === null) {
+            $errors[] = 'شماره تلفن معتبر نیست.';
+        }
+
+        if ($whatsapp === null) {
+            $whatsapp = '';
+            $errors[] = 'شماره واتساپ معتبر نیست.';
+        } elseif ($this->characterLength($whatsapp) > 200) {
+            $errors[] = 'شماره واتساپ حداکثر می‌تواند ۲۰۰ نویسه باشد.';
+        } elseif ($whatsapp !== '' && Support::normalizeWhatsApp($whatsapp) === null) {
+            $errors[] = 'شماره واتساپ معتبر نیست.';
+        }
+
+        if ($instagram === null) {
+            $instagram = '';
+            $errors[] = 'آدرس اینستاگرام معتبر نیست.';
+        } elseif ($this->characterLength($instagram) > 200) {
+            $errors[] = 'آدرس اینستاگرام حداکثر می‌تواند ۲۰۰ نویسه باشد.';
+        } elseif ($instagram !== '' && Support::normalizeInstagram($instagram) === null) {
+            $errors[] = 'آدرس اینستاگرام معتبر نیست.';
+        }
+
+        if ($errors !== []) {
+            $this->renderOwnerPage('dashboard', [
+                'title' => 'پنل مالک | گیسو بیوتی',
+                'locked' => (bool) setting('site_lock_enabled', false),
+                'message' => $this->settingText('site_lock_message', 'فروشگاه گیسو بیوتی در حال به‌روزرسانی است. به‌زودی بازمی‌گردیم.'),
+                'notice' => null,
+                'supportPhone' => $phone,
+                'supportWhatsApp' => $whatsapp,
+                'supportInstagram' => $instagram,
+                'supportEnabled' => $enabled,
+                'supportError' => implode(' ', $errors),
+            ], 422);
+            return;
+        }
+
+        try {
+            $pdo = Database::connection();
+            if ($pdo === null) {
+                throw new RuntimeException('A database connection is required to save support settings.');
+            }
+            $pdo->beginTransaction();
+            try {
+                Setting::set('support_phone', $phone);
+                Setting::set('support_whatsapp', $whatsapp);
+                Setting::set('support_instagram_url', $instagram);
+                Setting::set('support_fab_enabled', $enabled);
+                $pdo->commit();
+            } catch (Throwable $exception) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $exception;
+            }
+        } catch (Throwable $exception) {
+            error_log('Owner support settings could not be saved: ' . get_class($exception));
+            http_response_code(503);
+            echo 'برای ذخیره تنظیمات پشتیبانی، اتصال پایدار به دیتابیس لازم است.';
+            return;
+        }
+
+        flash_set('success', 'تنظیمات پشتیبانی ذخیره شد.');
+        redirect('/malek');
+    }
+
     /** Render standalone owner HTML without the storefront layout. */
     private function renderOwnerPage(string $page, array $data, int $status = 200): void
     {
         http_response_code($status);
         extract($data, EXTR_SKIP);
         require __DIR__ . '/../views/owner/' . $page . '.php';
+    }
+
+    private function postedText(string $key): ?string
+    {
+        $value = $_POST[$key] ?? '';
+        if (!is_string($value) && !is_numeric($value)) {
+            return null;
+        }
+        return trim((string) $value);
+    }
+
+    private function settingText(string $key, string $default = ''): string
+    {
+        $value = setting($key, $default);
+        return is_scalar($value) ? (string) $value : $default;
+    }
+
+    private function supportEnabledSetting(): bool
+    {
+        $value = setting('support_fab_enabled', true);
+        if (is_bool($value)) {
+            return $value;
+        }
+        if (is_int($value) || is_float($value)) {
+            return $value !== 0;
+        }
+        return is_string($value) && in_array(strtolower(trim($value)), ['1', 'true', 'yes', 'on'], true);
+    }
+
+    private function characterLength(string $value): int
+    {
+        if (function_exists('mb_strlen')) {
+            return mb_strlen($value, 'UTF-8');
+        }
+        $count = preg_match_all('/./us', $value, $matches);
+        return $count === false ? strlen($value) : $count;
     }
 
     /** @return array{username:string,password:string,password_hash:string}|null */

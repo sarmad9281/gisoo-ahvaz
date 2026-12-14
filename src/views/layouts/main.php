@@ -2,6 +2,7 @@
 /** @var string $file فایل ویوی صفحه (از view() می‌آید) */
 /** @var string $title عنوان صفحه */
 $flash = flash_get();
+$supportFabVisible = Support::visible();
 ?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl">
@@ -23,8 +24,11 @@ $flash = flash_get();
     <?php if (str_ends_with((string) $file, '/pages/cart.php') || str_ends_with((string) $file, '/pages/placeholder.php') && ($title ?? '') === 'تسویه‌حساب | گیسو بیوتی'): ?>
         <link rel="stylesheet" href="<?= e(asset('css/cart.css')) ?>">
     <?php endif; ?>
+    <?php if ($supportFabVisible): ?>
+        <link rel="stylesheet" href="<?= e(asset('css/support-fab.css')) ?>">
+    <?php endif; ?>
 </head>
-<body>
+<body<?= $supportFabVisible ? ' class="has-support-fab"' : '' ?>>
     <?php require __DIR__ . '/../partials/header.php'; ?>
 
     <main class="main">
@@ -42,6 +46,9 @@ $flash = flash_get();
 
     <?php require __DIR__ . '/../partials/footer.php'; ?>
     <?php require __DIR__ . '/../partials/bottom-tabs.php'; ?>
+    <?php if ($supportFabVisible): ?>
+        <?php require __DIR__ . '/../partials/support-fab.php'; ?>
+    <?php endif; ?>
     <?php require __DIR__ . '/../partials/login-required-modal.php'; ?>
 
     <script src="<?= e(asset('js/app.js')) ?>" defer></script>

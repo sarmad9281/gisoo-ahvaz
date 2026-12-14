@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="تماس تلفنی">
+  <defs>
+    <linearGradient id="phoneBody" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8FF2D0"/>
+      <stop offset=".55" stop-color="#35C7B7"/>
+      <stop offset="1" stop-color="#168EAA"/>
+    </linearGradient>
+    <linearGradient id="phoneShine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".12"/>
+    </linearGradient>
+    <radialGradient id="phoneShadow">
+      <stop offset="0" stop-color="#168EAA" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#168EAA" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="32" cy="55" rx="22" ry="6" fill="url(#phoneShadow)"/>
+  <path d="M17.7 11.1c1.1-1.1 2.9-1.4 4.3-.6l5.6 3.1c1.6.9 2.2 2.9 1.4 4.5l-2.1 4.1a2.5 2.5 0 0 0 .3 2.8 24.7 24.7 0 0 0 9.8 9.8 2.5 2.5 0 0 0 2.8.3l4.1-2.1c1.6-.8 3.6-.2 4.5 1.4l3.1 5.6c.8 1.4.5 3.2-.6 4.3l-2.5 2.5c-2.2 2.2-5.5 3-8.4 1.9C25.5 42.8 16.2 33.5 10.3 18.9c-1.1-2.9-.3-6.2 1.9-8.4z" fill="#087F8F" opacity=".2" transform="translate(1 2)"/>
+  <path d="M17.7 9.1c1.1-1.1 2.9-1.4 4.3-.6l5.6 3.1c1.6.9 2.2 2.9 1.4 4.5l-2.1 4.1a2.5 2.5 0 0 0 .3 2.8 24.7 24.7 0 0 0 9.8 9.8 2.5 2.5 0 0 0 2.8.3l4.1-2.1c1.6-.8 3.6-.2 4.5 1.4l3.1 5.6c.8 1.4.5 3.2-.6 4.3l-2.5 2.5c-2.2 2.2-5.5 3-8.4 1.9C25.5 40.8 16.2 31.5 10.3 16.9c-1.1-2.9-.3-6.2 1.9-8.4z" fill="url(#phoneBody)" stroke="#fff" stroke-opacity=".55" stroke-width="1.2"/>
+  <path d="M17.8 11.3c1-1 2.4-1.2 3.6-.5l5.1 2.8c1 .6 1.4 1.8.9 2.8l-1.2 2.4-9-5.2z" fill="url(#phoneShine)" opacity=".7"/>
+  <path d="M16 15.4a39 39 0 0 0 32.1 28" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5" stroke-linecap="round"/>
+</svg>
