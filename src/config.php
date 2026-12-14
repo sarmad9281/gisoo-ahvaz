@@ -18,8 +18,17 @@ final class AppConfig
     {
         $local   = $basePath . '/config/config.local.php';
         $example = $basePath . '/config/config.example.php';
+        // Release layout: the real config lives outside every release directory
+        // (shared/config.local.php) and is referenced by the release gate.
+        $shared  = defined('GISOO_SHARED_CONFIG') ? (string) GISOO_SHARED_CONFIG : '';
 
-        $file = is_file($local) ? $local : $example;
+        if ($shared !== '' && is_file($shared)) {
+            $file = $shared;
+        } elseif (is_file($local)) {
+            $file = $local;
+        } else {
+            $file = $example;
+        }
         $data = require $file;
 
         if (is_array($data)) {

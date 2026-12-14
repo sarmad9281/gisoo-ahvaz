@@ -150,6 +150,18 @@ function extract_zip(string $zipFile, string $destDir): string {
     throw new RuntimeException('Extracted repo root not found');
 }
 
+// Safety guard: the immutable release layout (deploy/release.php init) moves the
+// web root to a gate and keeps releases outside public_html. Running this legacy
+// in-place deploy after that would delete the gate and corrupt the layout, so
+// refuse instead of proceeding.
+$releaseState = $domainDir . '/state/state.json';
+if (is_file($releaseState) || is_file($publicHtml . '/index.php') && strpos((string) @file_get_contents($publicHtml . '/index.php'), 'GISOO_RELEASE_GATE') !== false) {
+    $msg = 'REFUSED: the immutable release layout is initialized at ' . $domainDir . '. Use `php deploy/release.php` instead; this legacy in-place deploy must not run.';
+    log_line($msg);
+    fwrite(STDERR, $msg . PHP_EOL);
+    exit(2);
+}
+
 try {
     log_line('=== Gisoo deploy start ===');
 

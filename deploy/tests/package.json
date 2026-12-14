@@ -1,0 +1,12 @@
+{
+  "name": "gisoo-release-tests",
+  "private": true,
+  "description": "Dev-only test tooling for the Gisoo immutable release deploy. Not part of release artifacts or production.",
+  "scripts": {
+    "test": "node run.cjs"
+  },
+  "devDependencies": {
+    "@php-wasm/node": "3.1.68",
+    "@php-wasm/universal": "3.1.68"
+  }
+}

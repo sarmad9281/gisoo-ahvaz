@@ -99,7 +99,11 @@ function asset(string $path): string
     static $versions = [];
 
     $relativePath = ltrim($path, '/');
-    $assetUrl = url('/assets/' . $relativePath);
+    // In the immutable release layout the gate serves assets from the release
+    // pinned in the URL, so a page rendered by one release never mixes assets
+    // from another release that becomes active while the page is loading.
+    $assetPrefix = defined('GISOO_RELEASE_SHA') ? '/assets/' . (string) GISOO_RELEASE_SHA . '/' : '/assets/';
+    $assetUrl = url($assetPrefix . $relativePath);
     if (!array_key_exists($relativePath, $versions)) {
         $filePath = public_asset_path($relativePath);
         $modifiedAt = $filePath !== null ? @filemtime($filePath) : false;

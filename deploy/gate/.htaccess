@@ -1,0 +1,33 @@
+# گیسو بیوتی — release gate rewrite rules (DirectAdmin / Apache)
+# The web root only contains index.php (the release gate) and this file.
+# Dynamic requests go to the gate; static assets and uploads are served by
+# the gate from immutable releases/<sha>/public/assets and shared/uploads.
+# Anything that looks like a hidden file, a PHP file, or a dot path is denied.
+
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Block direct access to dotfiles and dot-directories, except ACME
+    # well-known paths (used for automated TLS certificate renewal).
+    RewriteRule (^|/)\.(?!well-known(/|$)) - [F,L]
+
+    # Deny PHP execution for any file other than the gate itself.
+    RewriteCond %{REQUEST_URI} !^/index\.php$
+    RewriteRule \.(php[0-9]?|phtml|phar|cgi|pl|py|sh)$ - [F,NC,L]
+
+    RewriteRule ^index\.php$ - [L]
+    RewriteRule ^(.*)$ index.php [QSA,L]
+</IfModule>
+
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType text/css "access plus 30 days"
+    ExpiresByType application/javascript "access plus 30 days"
+    ExpiresByType image/jpeg "access plus 30 days"
+    ExpiresByType image/png "access plus 30 days"
+    ExpiresByType image/webp "access plus 30 days"
+    ExpiresByType image/svg+xml "access plus 30 days"
+    ExpiresByType font/woff2 "access plus 30 days"
+</IfModule>
