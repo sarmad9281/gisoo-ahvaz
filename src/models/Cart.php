@@ -398,9 +398,22 @@ final class Cart
     }
 
     /** Merge a previous guest cart into a customer's single persistent cart; never block authentication. */
-    public static function mergeGuestInto(int $userId, ?string $guestSessionId): void
-    {
-        if ($userId < 1 || $guestSessionId === null || $guestSessionId === '') {
+    public static function mergeGuestInto(
+        int $userId,
+        ?string $guestSessionId,
+        ?string $alternateGuestSessionId = null
+    ): void {
+        if ($userId < 1) {
+            return;
+        }
+        // A COMMIT can succeed while its client reports failure, leaving the session's
+        // fallback alias on the old ID although the cart row is already under the
+        // pre-login current ID. Try both keys so the successful side cannot be lost.
+        if (is_string($alternateGuestSessionId) && $alternateGuestSessionId !== ''
+            && $alternateGuestSessionId !== $guestSessionId) {
+            self::mergeGuestInto($userId, $alternateGuestSessionId);
+        }
+        if ($guestSessionId === null || $guestSessionId === '') {
             return;
         }
         if ($guestSessionId === session_id()) {

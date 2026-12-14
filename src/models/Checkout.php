@@ -106,13 +106,16 @@ final class Checkout
     }
 
     /** @return array{method:string,cost:int,label:string} */
-    public static function shippingFor(string $province, string $city): array
+    public static function shippingFor(string $province, string $city, ?PDO $currentReadPdo = null): array
     {
         $province = trim(preg_replace('/^استان\s*/u', '', $province) ?? $province);
         $city = trim($city);
         $ahvaz = $province === 'خوزستان' && $city === 'اهواز';
         $key = $ahvaz ? 'shipping_ahvaz_cost' : 'shipping_post_cost';
-        $raw = Setting::get($key, $ahvaz ? 100000 : 195000);
+        $default = $ahvaz ? 100000 : 195000;
+        $raw = $currentReadPdo === null
+            ? Setting::get($key, $default)
+            : Setting::getForUpdate($currentReadPdo, $key, $default);
         if (!is_int($raw) && !(is_string($raw) && preg_match('/^[0-9]+$/D', $raw) === 1)) {
             throw new RuntimeException('Invalid shipping configuration.');
         }

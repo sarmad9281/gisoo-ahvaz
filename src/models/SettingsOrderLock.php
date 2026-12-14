@@ -17,19 +17,14 @@ final class SettingsOrderLock
             throw new LogicException('The order/card mutex requires an active transaction.');
         }
 
-        // Avoid making every caller perform a conflicting INSERT against an already
-        // locked sentinel: MySQL 5.7 may wait in INSERT IGNORE's duplicate-key check
-        // before exposing the waiter in INNODB_TRX. A plain read is safe here; the
-        // following locking read serializes existing rows. If absent, INSERT IGNORE
-        // handles concurrent first-time creation, then the locking read gets the row.
-        $exists = $pdo->prepare('SELECT `key` FROM `settings` WHERE `key` = :key LIMIT 1');
-        $exists->execute([':key' => self::SENTINEL_KEY]);
-        if ($exists->fetchColumn() !== self::SENTINEL_KEY) {
-            $insert = $pdo->prepare(
-                'INSERT IGNORE INTO `settings` (`key`, `value_json`) VALUES (:key, \'true\')'
-            );
-            $insert->execute([':key' => self::SENTINEL_KEY]);
-        }
+        // INSERT IGNORE establishes the sentinel without creating an RR consistent-read
+        // snapshot. The locking read is a current read and serializes every caller.
+        // Concurrent first-time creators may wait on the duplicate key; test code must
+        // account for MySQL 5.7 INFORMATION_SCHEMA refresh latency when observing that.
+        $insert = $pdo->prepare(
+            'INSERT IGNORE INTO `settings` (`key`, `value_json`) VALUES (:key, \'true\')'
+        );
+        $insert->execute([':key' => self::SENTINEL_KEY]);
 
         $lock = $pdo->prepare('SELECT `key` FROM `settings` WHERE `key` = :key FOR UPDATE');
         $lock->execute([':key' => self::SENTINEL_KEY]);

@@ -22,8 +22,27 @@ $githubEnv = getenv('GITHUB_ENV');
 if (!is_string($githubEnv) || $githubEnv === '') {
     throw new RuntimeException('CI environment export path is unavailable.');
 }
+$customerMobile = '0912' . str_pad((string) random_int(0, 9999999), 7, '0', STR_PAD_LEFT);
+$customerPassword = bin2hex(random_bytes(20));
+$pdo = new PDO(
+    sprintf('mysql:host=%s;port=%d;dbname=%s;charset=%s', $config['db']['host'], $config['db']['port'], $config['db']['name'], $config['db']['charset']),
+    $config['db']['user'],
+    $config['db']['pass'],
+    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+);
+$insertCustomer = $pdo->prepare(
+    "INSERT INTO `users` (`name`,`mobile`,`password_hash`,`role`,`is_active`)
+     VALUES ('Phase 4A CI Customer',:mobile,:password_hash,'customer',1)"
+);
+$insertCustomer->execute([
+    ':mobile' => $customerMobile,
+    ':password_hash' => password_hash($customerPassword, PASSWORD_DEFAULT),
+]);
+
 $line = 'PHASE4A_ADMIN_USERNAME=' . $config['admin']['username'] . "\n"
-    . 'PHASE4A_ADMIN_PASSWORD=' . $adminPassword . "\n";
+    . 'PHASE4A_ADMIN_PASSWORD=' . $adminPassword . "\n"
+    . 'PHASE4A_CUSTOMER_MOBILE=' . $customerMobile . "\n"
+    . 'PHASE4A_CUSTOMER_PASSWORD=' . $customerPassword . "\n";
 if (file_put_contents($githubEnv, $line, FILE_APPEND | LOCK_EX) === false) {
     throw new RuntimeException('Could not export ephemeral CI credentials.');
 }

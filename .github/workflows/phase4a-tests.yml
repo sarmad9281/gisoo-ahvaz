@@ -99,7 +99,8 @@ jobs:
 
       - name: Start the real PHP application
         run: |
-          php -S 0.0.0.0:8000 -t public > /tmp/phase4a-php-server.log 2>&1 &
+          export PHASE4A_TEST_HTTP=YES
+          php -S 0.0.0.0:8000 -t public tests/support/ci-router.php > /tmp/phase4a-php-server.log 2>&1 &
           echo $! > /tmp/phase4a-php-server.pid
           for attempt in $(seq 1 40); do
             if curl --fail --silent http://127.0.0.1:8000/admin/login >/dev/null; then exit 0; fi

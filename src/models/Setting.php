@@ -18,6 +18,23 @@ final class Setting
         return array_key_exists($key, $all) ? $all[$key] : $default;
     }
 
+    /**
+     * Read one setting with a MySQL current read while the caller holds the shared
+     * transaction mutex. Unlike SELECT through all(), this bypasses an RR snapshot
+     * and request-local cache primed before the mutex was acquired.
+     */
+    public static function getForUpdate(PDO $pdo, string $key, mixed $default = null): mixed
+    {
+        $stmt = $pdo->prepare('SELECT `value_json` FROM `settings` WHERE `key` = :key LIMIT 1 FOR UPDATE');
+        $stmt->execute([':key' => $key]);
+        $json = $stmt->fetchColumn();
+        if ($json === false) {
+            return $default;
+        }
+        $decoded = json_decode((string) $json, true);
+        return $decoded ?? $json;
+    }
+
     /** Invalidate request-local values after entering a transaction that serializes on settings. */
     public static function invalidateCache(): void
     {

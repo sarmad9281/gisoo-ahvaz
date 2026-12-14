@@ -79,7 +79,8 @@ final class Order
 
             $province = trim((string) ($address['province'] ?? ''));
             $city = trim((string) ($address['city'] ?? ''));
-            $shipping = Checkout::shippingFor($province, $city);
+            // Use an InnoDB current read, not the transaction's possibly old RR snapshot.
+            $shipping = Checkout::shippingFor($province, $city, $pdo);
             if ((int) ($expectedQuote['subtotal'] ?? -1) !== $subtotal
                 || (string) ($expectedQuote['shipping_method'] ?? '') !== $shipping['method']
                 || (int) ($expectedQuote['shipping_toman'] ?? -1) !== $shipping['cost']

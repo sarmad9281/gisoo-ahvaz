@@ -31,6 +31,7 @@ if (!function_exists('pcntl_fork') || !function_exists('stream_socket_pair')) {
 }
 
 require dirname(__DIR__, 2) . '/src/models/SettingsOrderLock.php';
+require dirname(__DIR__, 2) . '/src/models/Setting.php';
 require dirname(__DIR__, 2) . '/src/models/Checkout.php';
 
 $readiness = Checkout::cardTransferReady();
@@ -92,6 +93,9 @@ function assertWorkerBlocked($parentSocket, PDO $observer): void
     $lastObserved = 'not registered';
     $deadline = microtime(true) + 30.0;
     do {
+        // MySQL 5.7 caches these INFORMATION_SCHEMA views for roughly 100 ms.
+        // Polling faster can repeatedly observe stale thread IDs from the prior race.
+        usleep(250000);
         $waitQuery->execute([':thread_id' => $threadId]);
         $wait = $waitQuery->fetch();
         if (is_array($wait)) {
@@ -120,7 +124,6 @@ function assertWorkerBlocked($parentSocket, PDO $observer): void
                 throw new RuntimeException('Worker completed before MySQL showed a lock wait: ' . $result);
             }
         }
-        usleep(20000);
     } while (microtime(true) < $deadline);
     $process = $observer->prepare(
         'SELECT `COMMAND`, `STATE`, `INFO` FROM `information_schema`.`PROCESSLIST` WHERE `ID` = :thread_id'
@@ -225,7 +228,7 @@ function testOrderFirstThenCardGuard(string $dsn, string $user, string $password
     ensure(fgets($parentSocket) === "ready\n", 'Card-change worker did not establish its transaction snapshot.');
     $order = testPdo($dsn, $user, $password, $isolation);
     $order->beginTransaction();
-    SettingsOrderLock::acquire($order); // absent sentinel is inserted but remains uncommitted
+    SettingsOrderLock::acquire($order); // hold the committed sentinel row's mutex
     fwrite($parentSocket, "go\n");
     fflush($parentSocket);
     // Observe from a third, non-blocking connection rather than the transaction
@@ -282,7 +285,7 @@ function testCardFirstThenOrderGate(string $dsn, string $user, string $password,
     ensure(fgets($parentSocket) === "ready\n", 'Order worker did not begin its independent transaction.');
     $cardChange = testPdo($dsn, $user, $password, $isolation);
     $cardChange->beginTransaction();
-    SettingsOrderLock::acquire($cardChange); // absent sentinel is inserted but remains uncommitted
+    SettingsOrderLock::acquire($cardChange); // hold the committed sentinel row's mutex
     fwrite($parentSocket, "go\n");
     fflush($parentSocket);
     // Use a third observer connection; do not query lock metadata through the
@@ -298,14 +301,81 @@ function testCardFirstThenOrderGate(string $dsn, string $user, string $password,
     echo $isolation . ": concurrent card transaction -> order gate serialized; no order inserted\n";
 }
 
+function testRepeatableReadCurrentShippingAfterMutex(string $dsn, string $user, string $password): void
+{
+    $setup = testPdo($dsn, $user, $password, 'REPEATABLE READ');
+    resetTables($setup);
+    $setting = $setup->prepare('INSERT INTO `settings` (`key`,`value_json`) VALUES (\'shipping_ahvaz_cost\', :value_json)');
+    $setting->execute([':value_json' => '111']);
+    $setup->beginTransaction();
+    SettingsOrderLock::acquire($setup);
+    $setup->commit();
+    unset($setup);
+
+    // A reader first creates an RR snapshot, then loses the mutex race to a settings
+    // writer. The ordinary SELECT must remain old; the locking read and actual checkout
+    // shipping calculation must use the serialized current value.
+    [$parentSocket, $childSocket] = socketPair();
+    $pid = pcntl_fork();
+    if ($pid === -1) {
+        throw new RuntimeException('Could not fork RR settings reader.');
+    }
+    if ($pid === 0) {
+        fclose($parentSocket);
+        try {
+            $reader = testPdo($dsn, $user, $password, 'REPEATABLE READ');
+            $reader->beginTransaction();
+            $snapshotRaw = $reader->query(
+                "SELECT `value_json` FROM `settings` WHERE `key` = 'shipping_ahvaz_cost'"
+            )->fetchColumn();
+            $snapshot = (int) json_decode((string) $snapshotRaw, true);
+            @fwrite($childSocket, "ready\n");
+            @fflush($childSocket);
+            if (fgets($childSocket) !== "go\n") {
+                throw new RuntimeException('Parent did not release the RR settings reader.');
+            }
+            SettingsOrderLock::acquire($reader);
+            $normalRaw = $reader->query(
+                "SELECT `value_json` FROM `settings` WHERE `key` = 'shipping_ahvaz_cost'"
+            )->fetchColumn();
+            $normal = (int) json_decode((string) $normalRaw, true);
+            $current = (int) Setting::getForUpdate($reader, 'shipping_ahvaz_cost', 0);
+            $shipping = Checkout::shippingFor('خوزستان', 'اهواز', $reader);
+            $reader->commit();
+            childWrite($childSocket, 'snapshot=' . $snapshot . ';normal=' . $normal
+                . ';current=' . $current . ';checkout=' . $shipping['cost']);
+        } catch (Throwable $exception) {
+            @fwrite($childSocket, 'error=' . get_class($exception) . "\n");
+            @fflush($childSocket);
+            fclose($childSocket);
+            exit(1);
+        }
+    }
+
+    fclose($childSocket);
+    ensure(fgets($parentSocket) === "ready\n", 'RR reader did not establish its old settings snapshot.');
+    $writer = testPdo($dsn, $user, $password, 'REPEATABLE READ');
+    $writer->beginTransaction();
+    SettingsOrderLock::acquire($writer);
+    $update = $writer->prepare(
+        'UPDATE `settings` SET `value_json` = :value_json WHERE `key` = \'shipping_ahvaz_cost\''
+    );
+    $update->execute([':value_json' => '222']);
+    $writer->commit();
+    fwrite($parentSocket, "go\n");
+    fflush($parentSocket);
+    $result = parentReadWorker($parentSocket, $pid);
+    ensure($result === 'snapshot=111;normal=111;current=222;checkout=222',
+        'REPEATABLE READ shipping current-read regression failed: ' . $result);
+    echo "REPEATABLE READ: ordinary snapshot stayed old; locking settings and checkout shipping read current value 222.\n";
+}
+
 $pdo = null;
 try {
     foreach (['READ COMMITTED', 'REPEATABLE READ'] as $isolation) {
         $pdo = testPdo($dsn, $user, $password, $isolation);
         resetTables($pdo);
         // Exercise absent-sentinel initialization once, then commit it before the race.
-        // Both independent contenders now block specifically on the same existing row's
-        // SELECT ... FOR UPDATE, not on unique-key/gap-lock timing during INSERT IGNORE.
         $pdo->beginTransaction();
         SettingsOrderLock::acquire($pdo);
         $pdo->commit();
@@ -319,7 +389,8 @@ try {
         unset($pdo);
         testCardFirstThenOrderGate($dsn, $user, $password, $isolation);
     }
-    echo "PASS: Phase 4A mutex protocol on two independent MySQL connections at both isolation levels.\n";
+    testRepeatableReadCurrentShippingAfterMutex($dsn, $user, $password);
+    echo "PASS: Phase 4A mutex protocol at both isolation levels, plus current settings reads under REPEATABLE READ.\n";
 } catch (Throwable $exception) {
     fwrite(STDERR, 'FAIL: ' . get_class($exception) . ': ' . $exception->getMessage() . "\n");
     exit(1);
