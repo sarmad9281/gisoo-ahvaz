@@ -19,6 +19,7 @@ final class HomeController extends Controller
             'title' => $isSearching
                 ? 'جستجو برای «' . $searchQuery . '» | گیسو بیوتی'
                 : 'گیسو بیوتی | فروشگاه آرایشی، بهداشتی و عطر',
+            'canonicalUrl' => $searchQuery === '' ? url('/') : null,
             'categories' => Category::allActive(),
             'highlights' => HomepageContent::highlights(),
             'deals' => HomepageContent::deals(8),

@@ -37,6 +37,35 @@ function url(string $path = '/'): string
     return $base . $path;
 }
 
+/** Build an absolute URL for an internal path or relative public asset. */
+function absolute_url(string $path = '/'): string
+{
+    if (preg_match('#^https?://#i', $path) === 1) {
+        return $path;
+    }
+
+    $relativeUrl = str_starts_with($path, '/') ? $path : url($path);
+    if (preg_match('#^https?://#i', $relativeUrl) === 1) {
+        return $relativeUrl;
+    }
+    if (!str_starts_with($relativeUrl, '/')) {
+        $relativeUrl = '/' . $relativeUrl;
+    }
+
+    $host = (string) ($_SERVER['HTTP_HOST'] ?? '');
+    if ($host === '' || preg_match('/[\\x00-\\x20\\x7f\\\\\\/@?#]/', $host) === 1
+        || preg_match('/^(?:\\[[0-9a-f:.]+\\]|[a-z0-9.-]+)(?::([0-9]{1,5}))?$/iD', $host, $hostParts) !== 1) {
+        return $relativeUrl;
+    }
+    if (isset($hostParts[1]) && (int) $hostParts[1] > 65535) {
+        return $relativeUrl;
+    }
+
+    $forwardedProto = strtolower(trim(explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''))[0]));
+    $isHttps = (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off') || $forwardedProto === 'https';
+    return ($isHttps ? 'https://' : 'http://') . $host . $relativeUrl;
+}
+
 /** Resolve a public asset against supported development and shared-host layouts. */
 function public_asset_path(string $path): ?string
 {

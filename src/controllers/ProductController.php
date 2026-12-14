@@ -3,12 +3,27 @@
 declare(strict_types=1);
 
 /**
- * کنترلر صفحه محصول — گیسو بیوتی
- * مسیر: /product/{slug}
+ * کنترلر صفحه محصول و فهرست همه‌ی محصولات — گیسو بیوتی
  */
-
 final class ProductController extends Controller
 {
+    public function index(): void
+    {
+        $allowedSorts = ['newest', 'popular', 'cheapest', 'expensive'];
+        $sort = (string) ($_GET['sort'] ?? 'newest');
+        if (!in_array($sort, $allowedSorts, true)) {
+            $sort = 'newest';
+        }
+
+        $this->render('pages/products', [
+            'title' => 'همه محصولات | گیسو بیوتی',
+            'metaDescription' => 'همه‌ی محصولات آرایشی، بهداشتی، عطر و اکسسوری گیسو بیوتی را یک‌جا ببین و با قیمت و تخفیف روز خرید کن.',
+            'canonicalUrl' => url('/products'),
+            'products' => Product::allActive($sort),
+            'sort' => $sort,
+        ]);
+    }
+
     public function show(string $slug): void
     {
         $product = Product::findBySlug($slug);
@@ -17,11 +32,37 @@ final class ProductController extends Controller
             return;
         }
 
+        $description = trim(strip_tags((string) ($product['short_description'] ?? '')));
+        if ($description === '') {
+            $description = trim(strip_tags((string) ($product['description'] ?? '')));
+        }
+        if ($description === '') {
+            $description = 'مشاهده و خرید ' . (string) $product['name'] . ' از گیسو بیوتی با ضمانت اصالت کالا.';
+        }
+        if (function_exists('mb_substr')) {
+            $description = mb_substr($description, 0, 160, 'UTF-8');
+        } else {
+            $characters = preg_match_all('/./us', $description, $matches);
+            $description = $characters === false ? substr($description, 0, 160) : implode('', array_slice($matches[0], 0, 160));
+        }
+
+        $image = (string) ($product['image'] ?? '');
+        $imagePath = (string) (parse_url($image, PHP_URL_PATH) ?: $image);
+        $extension = strtolower(pathinfo($imagePath, PATHINFO_EXTENSION));
+        if (!in_array($extension, ['jpg', 'jpeg', 'png', 'webp'], true)) {
+            $image = 'img/hero.jpg';
+        }
+
         $this->render('pages/product', [
-            'title'    => (string) $product['name'] . ' | گیسو بیوتی',
-            'product'  => $product,
-            'images'   => Product::images($product),
-            'related'  => Product::related((int) $product['category_id'], (int) $product['id'], 4),
+            'title' => (string) $product['name'] . ' | گیسو بیوتی',
+            'metaDescription' => $description,
+            'canonicalUrl' => url('/product/' . $slug),
+            'ogTitle' => (string) $product['name'],
+            'ogType' => 'product',
+            'ogImage' => $image,
+            'product' => $product,
+            'images' => Product::images($product),
+            'related' => Product::related((int) $product['category_id'], (int) $product['id'], 4),
         ]);
     }
 }

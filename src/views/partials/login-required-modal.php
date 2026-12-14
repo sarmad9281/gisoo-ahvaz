@@ -14,8 +14,8 @@ if ($authReturnPath === '/auth' || str_starts_with($authReturnPath, '/auth/')) {
             <button class="login-modal__close" type="button" data-close-login aria-label="بستن پیام">×</button>
             <span class="login-modal__sparkle" aria-hidden="true"><img src="<?= e(asset('icons/3d/sparkle.svg')) ?>" alt=""></span>
             <span class="eyebrow">یک قدم تا خرید</span>
-            <h2 id="loginModalTitle" data-login-modal-title>برای افزودن به سبد وارد شو</h2>
-            <p><span data-login-product-name>محصول انتخابی</span> <span data-login-modal-message>منتظرته؛ با ورود یا ثبت‌نام خریدت رو ادامه بده.</span></p>
+            <h2 id="loginModalTitle" data-login-modal-title>ورود به حساب گیسو</h2>
+            <p><span data-login-product-name hidden></span> <span data-login-modal-message>برای ادامه وارد حساب کاربری شو.</span></p>
             <a class="home-cta" href="<?= e(url('/auth?return_to=' . rawurlencode($authReturnPath))) ?>">ورود / ثبت‌نام</a>
             <button class="login-modal__continue" type="button" data-close-login>ادامه‌ی گشت‌وگذار</button>
         </section>
