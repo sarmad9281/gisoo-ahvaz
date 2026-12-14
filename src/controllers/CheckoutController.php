@@ -22,7 +22,7 @@ final class CheckoutController extends Controller
             if (Database::connection() === null) {
                 throw new RuntimeException('Checkout database unavailable.');
             }
-            $previewAddress = Checkout::clearShippingPreview();
+            $previewAddress = Checkout::clearShippingPreview($userId);
             $user = User::findActiveCustomerById($userId);
             if ($user === null) {
                 redirect('/auth?return_to=%2Fcheckout');
@@ -59,7 +59,7 @@ final class CheckoutController extends Controller
             if (Database::connection() === null) {
                 throw new RuntimeException('Checkout database unavailable.');
             }
-            Checkout::clearShippingPreview();
+            Checkout::clearShippingPreview($userId);
             if (!Checkout::cardTransferReady()['ready']) {
                 flash_set('error', 'پرداخت هنوز فعال نشده است.');
                 redirect('/checkout');
@@ -84,10 +84,11 @@ final class CheckoutController extends Controller
             if ((int) $summary['subtotal'] > PHP_INT_MAX - $shipping['cost']) {
                 throw new RuntimeException('Checkout amount overflow.');
             }
-            $previewToken = Checkout::rememberShippingPreview($address, [
+            $previewToken = Checkout::rememberShippingPreview($userId, $address, [
                 'subtotal' => (int) $summary['subtotal'],
                 'shipping_method' => $shipping['method'],
                 'shipping_toman' => $shipping['cost'],
+                'items' => Checkout::cartItemSnapshot($summary['items']),
             ]);
             header('Cache-Control: no-store, private');
             $this->render('pages/checkout-confirmation', [
@@ -123,38 +124,38 @@ final class CheckoutController extends Controller
                 throw new RuntimeException('Checkout database unavailable.');
             }
             if (!Checkout::cardTransferReady()['ready']) {
-                Checkout::clearShippingPreview();
+                Checkout::clearShippingPreview($userId);
                 flash_set('error', 'پرداخت هنوز فعال نشده است.');
                 redirect('/checkout');
             }
             $previewToken = $_POST['preview_token'] ?? null;
-            $address = Checkout::shippingPreviewAddress($previewToken);
-            $quote = Checkout::shippingPreviewQuote($previewToken);
+            $address = Checkout::shippingPreviewAddress($previewToken, $userId);
+            $quote = Checkout::shippingPreviewQuote($previewToken, $userId);
             if ($address === null || $quote === null) {
                 flash_set('error', 'پیش‌نمایش نشانی منقضی یا نامعتبر است؛ دوباره آن را بررسی کنید.');
                 redirect('/checkout');
             }
             $user = User::findActiveCustomerById($userId);
             if ($user === null) {
-                Checkout::clearShippingPreview();
+                Checkout::clearShippingPreview($userId);
                 redirect('/auth?return_to=%2Fcheckout');
             }
             $summary = Checkout::cartSummary();
             if ($summary['items'] === []) {
-                Checkout::clearShippingPreview();
+                Checkout::clearShippingPreview($userId);
                 flash_set('error', 'سبد خرید خالی است یا محصولات آن دیگر قابل سفارش نیستند.');
                 redirect('/checkout');
             }
 
             $errors = $this->validateAddress($address);
             if ($errors !== []) {
-                Checkout::clearShippingPreview();
+                Checkout::clearShippingPreview($userId);
                 flash_set('error', 'اطلاعات نشانی تغییر کرده است؛ دوباره آن را وارد کنید.');
                 redirect('/checkout');
             }
 
             $created = Order::createFromCart($userId, $address, $quote);
-            Checkout::clearShippingPreview();
+            Checkout::clearShippingPreview($userId);
             redirect('/order/success/' . rawurlencode($created['order_no']));
         } catch (OrderQuoteChangedException) {
             flash_set('error', 'مبلغ یا روش ارسال تغییر کرده است؛ لطفاً نشانی را دوباره بررسی و تأیید کنید.');

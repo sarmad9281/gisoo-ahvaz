@@ -59,6 +59,7 @@ final class Order
                     'name' => (string) $row['name'],
                     'quantity' => $quantity,
                     'price' => $price,
+                    'unit_price_toman' => $price,
                     'line_total' => $lineTotal,
                 ];
             }
@@ -71,7 +72,8 @@ final class Order
             $shipping = Checkout::shippingFor($province, $city);
             if ((int) ($expectedQuote['subtotal'] ?? -1) !== $subtotal
                 || (string) ($expectedQuote['shipping_method'] ?? '') !== $shipping['method']
-                || (int) ($expectedQuote['shipping_toman'] ?? -1) !== $shipping['cost']) {
+                || (int) ($expectedQuote['shipping_toman'] ?? -1) !== $shipping['cost']
+                || !Checkout::itemSnapshotsMatch($expectedQuote['items'] ?? null, $valid)) {
                 throw new OrderQuoteChangedException('Order quote changed after preview.');
             }
             if ($subtotal > PHP_INT_MAX - $shipping['cost']) {

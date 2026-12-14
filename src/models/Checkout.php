@@ -35,25 +35,31 @@ final class Checkout
     }
 
     /** Store a validated address snapshot in the server-side session for the confirmation step. */
-    public static function rememberShippingPreview(array $address, array $quote): string
+    public static function rememberShippingPreview(int $userId, array $address, array $quote): string
     {
+        if ($userId < 1 || !is_array($quote['items'] ?? null) || $quote['items'] === []) {
+            throw new InvalidArgumentException('Invalid checkout customer or item quote.');
+        }
+        $items = self::cartItemSnapshot($quote['items']);
         $token = bin2hex(random_bytes(32));
         $_SESSION['_checkout_shipping_preview'] = [
+            'user_id' => $userId,
             'token' => $token,
             'address' => $address,
             'quote' => [
                 'subtotal' => (int) ($quote['subtotal'] ?? 0),
                 'shipping_method' => (string) ($quote['shipping_method'] ?? ''),
                 'shipping_toman' => (int) ($quote['shipping_toman'] ?? -1),
+                'items' => $items,
             ],
         ];
         return $token;
     }
 
     /** @return array<string,string>|null */
-    public static function shippingPreviewAddress(mixed $token): ?array
+    public static function shippingPreviewAddress(mixed $token, int $userId): ?array
     {
-        $preview = self::shippingPreview($token);
+        $preview = self::shippingPreview($token, $userId);
         if ($preview === null || !is_array($preview['address'] ?? null)) {
             return null;
         }
@@ -65,24 +71,33 @@ final class Checkout
         return $preview['address'];
     }
 
-    /** @return array{subtotal:int,shipping_method:string,shipping_toman:int}|null */
-    public static function shippingPreviewQuote(mixed $token): ?array
+    /** @return array{subtotal:int,shipping_method:string,shipping_toman:int,items:array<int,array{product_id:int,quantity:int,unit_price_toman:int}>}|null */
+    public static function shippingPreviewQuote(mixed $token, int $userId): ?array
     {
-        $preview = self::shippingPreview($token);
+        $preview = self::shippingPreview($token, $userId);
         $quote = $preview['quote'] ?? null;
         if (!is_array($quote) || !is_int($quote['subtotal'] ?? null)
-            || !is_string($quote['shipping_method'] ?? null) || !is_int($quote['shipping_toman'] ?? null)) {
+            || !is_string($quote['shipping_method'] ?? null) || !is_int($quote['shipping_toman'] ?? null)
+            || !is_array($quote['items'] ?? null)) {
+            return null;
+        }
+        try {
+            $quote['items'] = self::cartItemSnapshot($quote['items']);
+        } catch (Throwable) {
             return null;
         }
         return $quote;
     }
 
     /** Clear the quote while optionally returning its address for the editable form. */
-    public static function clearShippingPreview(): ?array
+    public static function clearShippingPreview(int $userId): ?array
     {
         $preview = $_SESSION['_checkout_shipping_preview'] ?? null;
         unset($_SESSION['_checkout_shipping_preview']);
-        $address = is_array($preview) && is_array($preview['address'] ?? null) ? $preview['address'] : null;
+        if (!is_array($preview) || (int) ($preview['user_id'] ?? 0) !== $userId) {
+            return null;
+        }
+        $address = is_array($preview['address'] ?? null) ? $preview['address'] : null;
         if ($address === null) {
             return null;
         }
@@ -95,10 +110,11 @@ final class Checkout
     }
 
     /** @return array<string,mixed>|null */
-    private static function shippingPreview(mixed $token): ?array
+    private static function shippingPreview(mixed $token, int $userId): ?array
     {
         $preview = $_SESSION['_checkout_shipping_preview'] ?? null;
-        if (!is_string($token) || !is_array($preview) || !is_string($preview['token'] ?? null)
+        if ($userId < 1 || !is_string($token) || !is_array($preview)
+            || (int) ($preview['user_id'] ?? 0) !== $userId || !is_string($preview['token'] ?? null)
             || !hash_equals($preview['token'], $token)) {
             return null;
         }
@@ -125,6 +141,49 @@ final class Checkout
             'cost' => $cost,
             'label' => $ahvaz ? 'پیک اهواز' : 'پست',
         ];
+    }
+
+    /** Canonical, sorted identity/quantity/unit-price snapshot for purchasable cart lines. */
+    public static function cartItemSnapshot(array $items): array
+    {
+        $snapshot = [];
+        foreach ($items as $item) {
+            if (!is_array($item)) {
+                throw new InvalidArgumentException('Invalid cart item snapshot.');
+            }
+            $productId = filter_var($item['product_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $quantity = filter_var($item['quantity'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $unitPrice = filter_var(
+                $item['unit_price_toman'] ?? $item['current_price'] ?? $item['price'] ?? null,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 0]]
+            );
+            if ($productId === false || $quantity === false || $unitPrice === false) {
+                throw new InvalidArgumentException('Invalid cart item snapshot.');
+            }
+            $snapshot[] = [
+                'product_id' => (int) $productId,
+                'quantity' => (int) $quantity,
+                'unit_price_toman' => (int) $unitPrice,
+            ];
+        }
+        usort($snapshot, static fn(array $left, array $right): int =>
+            [$left['product_id'], $left['quantity'], $left['unit_price_toman']]
+            <=> [$right['product_id'], $right['quantity'], $right['unit_price_toman']]
+        );
+        return $snapshot;
+    }
+
+    public static function itemSnapshotsMatch(mixed $expected, array $actual): bool
+    {
+        if (!is_array($expected)) {
+            return false;
+        }
+        try {
+            return self::cartItemSnapshot($expected) === self::cartItemSnapshot($actual);
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /** @return array{subtotal:int,items:array<int,array<string,mixed>>,warnings:array<int,string>} */
