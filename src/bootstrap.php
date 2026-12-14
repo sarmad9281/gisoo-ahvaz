@@ -30,6 +30,8 @@ require $basePath . '/src/models/Banner.php';
 require $basePath . '/src/models/HomepageContent.php';
 require $basePath . '/src/models/Wishlist.php';
 require $basePath . '/src/models/Cart.php';
+require $basePath . '/src/models/Checkout.php';
+require $basePath . '/src/models/Order.php';
 require $basePath . '/src/models/User.php';
 require $basePath . '/src/models/AuthRateLimit.php';
 require $basePath . '/src/helpers.php';
@@ -43,6 +45,7 @@ require $basePath . '/src/controllers/PageController.php';
 require $basePath . '/src/controllers/OwnerController.php';
 require $basePath . '/src/controllers/WishlistController.php';
 require $basePath . '/src/controllers/CartController.php';
+require $basePath . '/src/controllers/CheckoutController.php';
 require $basePath . '/src/controllers/AuthController.php';
 
 if (session_status() !== PHP_SESSION_ACTIVE) {

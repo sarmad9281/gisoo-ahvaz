@@ -1,0 +1,176 @@
+<?php
+
+declare(strict_types=1);
+
+/** Order persistence, including the atomic checkout transaction. */
+final class Order
+{
+    /** @param array<string,string|null> $address
+     *  @return array{id:int,order_no:string,items:array<int,array<string,mixed>>}
+     */
+    public static function createFromCart(int $userId, array $address): array
+    {
+        $pdo = Database::connection();
+        if ($pdo === null || $userId < 1) {
+            throw new RuntimeException('Order storage is unavailable.');
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $cartStmt = $pdo->prepare('SELECT `id` FROM `carts` WHERE `user_id` = :user_id LIMIT 1 FOR UPDATE');
+            $cartStmt->execute([':user_id' => $userId]);
+            $cartId = (int) $cartStmt->fetchColumn();
+            if ($cartId < 1) {
+                throw new DomainException('سبد خرید خالی است.');
+            }
+
+            $rowsStmt = $pdo->prepare(
+                'SELECT ci.`id` AS `item_id`, ci.`product_id`, ci.`quantity`,
+                        p.`name`, p.`price_toman`, p.`sale_price_toman`, p.`stock`, p.`is_active`
+                 FROM `cart_items` ci
+                 INNER JOIN `products` p ON p.`id` = ci.`product_id`
+                 WHERE ci.`cart_id` = :cart_id ORDER BY ci.`id` FOR UPDATE'
+            );
+            $rowsStmt->execute([':cart_id' => $cartId]);
+            $rows = $rowsStmt->fetchAll();
+            $valid = [];
+            $subtotal = 0;
+            foreach ($rows as $row) {
+                $quantity = (int) $row['quantity'];
+                $stock = (int) $row['stock'];
+                if ((int) $row['is_active'] !== 1 || $stock < 1 || $quantity < 1 || $quantity > $stock) {
+                    continue;
+                }
+                $price = final_price($row);
+                if ($price < 0 || $quantity > intdiv(PHP_INT_MAX, max(1, $price))) {
+                    throw new RuntimeException('Invalid order amount.');
+                }
+                $lineTotal = $price * $quantity;
+                if ($subtotal > PHP_INT_MAX - $lineTotal) {
+                    throw new RuntimeException('Order amount overflow.');
+                }
+                $subtotal += $lineTotal;
+                $valid[] = [
+                    'product_id' => (int) $row['product_id'],
+                    'name' => (string) $row['name'],
+                    'quantity' => $quantity,
+                    'price' => $price,
+                    'line_total' => $lineTotal,
+                ];
+            }
+            if ($valid === []) {
+                throw new DomainException('هیچ‌یک از محصولات سبد در حال حاضر قابل سفارش نیست.');
+            }
+
+            $province = trim((string) ($address['province'] ?? ''));
+            $city = trim((string) ($address['city'] ?? ''));
+            $shipping = Checkout::shippingFor($province, $city);
+            if ($subtotal > PHP_INT_MAX - $shipping['cost']) {
+                throw new RuntimeException('Order amount overflow.');
+            }
+            $total = $subtotal + $shipping['cost'];
+            $orderNo = self::generateOrderNo($pdo);
+
+            $insertOrder = $pdo->prepare(
+                'INSERT INTO `orders` (`order_no`,`user_id`,`status`,`payment_method`,`payment_status`,
+                 `subtotal_toman`,`discount_toman`,`shipping_toman`,`total_toman`,`shipping_method`,
+                 `recipient_name`,`recipient_mobile`,`province`,`city`,`address_line`,`postal_code`,`note`)
+                 VALUES (:order_no,:user_id,\'awaiting_payment\',\'card_transfer\',\'pending\',
+                 :subtotal,0,:shipping,:total,:shipping_method,:recipient_name,:recipient_mobile,
+                 :province,:city,:address_line,:postal_code,:note)'
+            );
+            $insertOrder->execute([
+                ':order_no' => $orderNo,
+                ':user_id' => $userId,
+                ':subtotal' => $subtotal,
+                ':shipping' => $shipping['cost'],
+                ':total' => $total,
+                ':shipping_method' => $shipping['method'],
+                ':recipient_name' => (string) $address['recipient_name'],
+                ':recipient_mobile' => (string) $address['recipient_mobile'],
+                ':province' => $province,
+                ':city' => $city,
+                ':address_line' => (string) $address['address_line'],
+                ':postal_code' => $address['postal_code'] !== '' ? (string) $address['postal_code'] : null,
+                ':note' => $address['note'] !== '' ? (string) $address['note'] : null,
+            ]);
+            $orderId = (int) $pdo->lastInsertId();
+
+            $insertItem = $pdo->prepare(
+                'INSERT INTO `order_items` (`order_id`,`product_id`,`product_name`,`quantity`,`unit_price_toman`,`line_total_toman`)
+                 VALUES (:order_id,:product_id,:product_name,:quantity,:unit_price,:line_total)'
+            );
+            foreach ($valid as $item) {
+                $insertItem->execute([
+                    ':order_id' => $orderId,
+                    ':product_id' => $item['product_id'],
+                    ':product_name' => $item['name'],
+                    ':quantity' => $item['quantity'],
+                    ':unit_price' => $item['price'],
+                    ':line_total' => $item['line_total'],
+                ]);
+            }
+
+            $insertPayment = $pdo->prepare(
+                'INSERT INTO `payments` (`order_id`,`gateway`,`amount_toman`,`status`,`receipt_image`,`meta_json`)
+                 VALUES (:order_id,\'card_transfer\',:amount,\'initiated\',NULL,:meta_json)'
+            );
+            $insertPayment->execute([
+                ':order_id' => $orderId,
+                ':amount' => $total,
+                ':meta_json' => '{"source":"checkout"}',
+            ]);
+
+            $deleteCart = $pdo->prepare('DELETE FROM `cart_items` WHERE `cart_id` = :cart_id');
+            $deleteCart->execute([':cart_id' => $cartId]);
+            $pdo->commit();
+            Cart::invalidateCountCache();
+            return ['id' => $orderId, 'order_no' => $orderNo, 'items' => $valid];
+        } catch (Throwable $exception) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    /** @return array<string,mixed>|null */
+    public static function findByOrderNoForUser(string $orderNo, int $userId): ?array
+    {
+        if ($userId < 1 || $orderNo === '' || strlen($orderNo) > 40) {
+            return null;
+        }
+        $pdo = Database::connection();
+        if ($pdo === null) {
+            throw new RuntimeException('Order storage is unavailable.');
+        }
+        $stmt = $pdo->prepare('SELECT * FROM `orders` WHERE `order_no` = :order_no AND `user_id` = :user_id LIMIT 1');
+        $stmt->execute([':order_no' => $orderNo, ':user_id' => $userId]);
+        $order = $stmt->fetch();
+        if (!is_array($order)) {
+            return null;
+        }
+        $items = $pdo->prepare(
+            'SELECT oi.`product_id`, oi.`product_name`, oi.`quantity`, oi.`unit_price_toman`, oi.`line_total_toman`,
+                    (SELECT pi.`path` FROM `product_images` pi WHERE pi.`product_id` = oi.`product_id`
+                     ORDER BY pi.`sort_order`, pi.`id` LIMIT 1) AS `image`
+             FROM `order_items` oi WHERE oi.`order_id` = :order_id ORDER BY oi.`id`'
+        );
+        $items->execute([':order_id' => (int) $order['id']]);
+        $order['items'] = $items->fetchAll();
+        return $order;
+    }
+
+    private static function generateOrderNo(PDO $pdo): string
+    {
+        $check = $pdo->prepare('SELECT 1 FROM `orders` WHERE `order_no` = :order_no LIMIT 1');
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $orderNo = 'GS-' . gmdate('Ymd') . '-' . strtoupper(bin2hex(random_bytes(4)));
+            $check->execute([':order_no' => $orderNo]);
+            if ($check->fetchColumn() === false) {
+                return $orderNo;
+            }
+        }
+        throw new RuntimeException('Could not allocate a unique order number.');
+    }
+}

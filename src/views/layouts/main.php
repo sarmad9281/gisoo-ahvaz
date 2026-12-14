@@ -29,6 +29,7 @@ if ($requestedOgUrl === false) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= e($title ?? 'گیسو بیوتی') ?></title>
     <meta name="description" content="<?= e($pageDescription) ?>">
+    <?php if (is_string($metaRobots ?? null) && $metaRobots !== ''): ?><meta name="robots" content="<?= e($metaRobots) ?>"><?php endif; ?>
     <?php if (!empty($canonicalUrl)): ?><link rel="canonical" href="<?= e($canonicalUrl) ?>"><?php endif; ?>
     <meta property="og:site_name" content="گیسو بیوتی">
     <meta property="og:locale" content="fa_IR">
@@ -51,8 +52,12 @@ if ($requestedOgUrl === false) {
     <?php if (str_ends_with((string) $file, '/pages/auth.php') || str_ends_with((string) $file, '/pages/auth-forgot.php')): ?>
         <link rel="stylesheet" href="<?= e(asset('css/auth.css')) ?>">
     <?php endif; ?>
-    <?php if (str_ends_with((string) $file, '/pages/cart.php') || str_ends_with((string) $file, '/pages/placeholder.php') && ($title ?? '') === 'تسویه‌حساب | گیسو بیوتی'): ?>
+    <?php if (str_ends_with((string) $file, '/pages/cart.php')): ?>
         <link rel="stylesheet" href="<?= e(asset('css/cart.css')) ?>">
+    <?php endif; ?>
+    <?php if (str_ends_with((string) $file, '/pages/checkout.php') || str_ends_with((string) $file, '/pages/order-success.php')): ?>
+        <link rel="stylesheet" href="<?= e(asset('css/cart.css')) ?>">
+        <link rel="stylesheet" href="<?= e(asset('css/checkout.css')) ?>">
     <?php endif; ?>
     <?php if ($supportFabVisible): ?>
         <link rel="stylesheet" href="<?= e(asset('css/support-fab.css')) ?>">

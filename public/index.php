@@ -32,7 +32,9 @@ $router->get('/product/{slug}', [ProductController::class, 'show']);
 
 // سبد / تسویه (فاز ۲)
 $router->get('/cart', [CartController::class, 'index']);
-$router->get('/checkout', [PageController::class, 'checkout']);
+$router->get('/checkout', [CheckoutController::class, 'index']);
+$router->post('/checkout', [CheckoutController::class, 'placeOrder']);
+$router->get('/order/success/{order_no}', [CheckoutController::class, 'success']);
 $router->post('/cart/add', [CartController::class, 'add']);
 $router->post('/cart/update', [CartController::class, 'update']);
 $router->post('/cart/remove', [CartController::class, 'remove']);

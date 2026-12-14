@@ -1,0 +1,123 @@
+<?php
+
+declare(strict_types=1);
+
+/** Checkout calculations and the single source of truth for card-transfer readiness. */
+final class Checkout
+{
+    /** @return array{ready:bool,card_number:string,card_owner:string,reason:?string} */
+    public static function cardTransferReady(): array
+    {
+        $rawCardNumber = Setting::get('card_number', '');
+        $rawCardOwner = Setting::get('card_owner', '');
+        $cardNumber = is_string($rawCardNumber) || is_numeric($rawCardNumber) ? trim((string) $rawCardNumber) : '';
+        $cardOwner = is_string($rawCardOwner) || is_numeric($rawCardOwner) ? trim((string) $rawCardOwner) : '';
+        $enabled = self::settingBool(Setting::get('payment_card_transfer', true));
+        $zarinpal = self::settingBool(Setting::get('payment_zarinpal', false));
+        $digits = self::normalizeDigits($cardNumber);
+        $digitsOnly = preg_replace('/[\s\-]+/u', '', $digits) ?? '';
+
+        if ($zarinpal) {
+            return ['ready' => false, 'card_number' => '', 'card_owner' => '', 'reason' => 'zarinpal_off'];
+        }
+        if (!$enabled) {
+            return ['ready' => false, 'card_number' => '', 'card_owner' => '', 'reason' => 'flag_off'];
+        }
+        if (str_contains($cardNumber, '*') || str_contains($cardNumber, '×') || preg_match('/^[0-9]+$/D', $digitsOnly) !== 1 || strlen($digitsOnly) < 16) {
+            return ['ready' => false, 'card_number' => '', 'card_owner' => '', 'reason' => 'card_missing'];
+        }
+        if ($cardOwner === '') {
+            return ['ready' => false, 'card_number' => '', 'card_owner' => '', 'reason' => 'card_missing'];
+        }
+
+        $display = strlen($digitsOnly) === 16 ? implode('-', str_split($digitsOnly, 4)) : $cardNumber;
+        return ['ready' => true, 'card_number' => fa_num($display), 'card_owner' => $cardOwner, 'reason' => null];
+    }
+
+    /** @return array{method:string,cost:int,label:string} */
+    public static function shippingFor(string $province, string $city): array
+    {
+        $province = trim(preg_replace('/^استان\s*/u', '', $province) ?? $province);
+        $city = trim($city);
+        $ahvaz = $province === 'خوزستان' && $city === 'اهواز';
+        $key = $ahvaz ? 'shipping_ahvaz_cost' : 'shipping_post_cost';
+        $raw = Setting::get($key, $ahvaz ? 100000 : 195000);
+        if (!is_int($raw) && !(is_string($raw) && preg_match('/^[0-9]+$/D', $raw) === 1)) {
+            throw new RuntimeException('Invalid shipping configuration.');
+        }
+        $cost = (int) $raw;
+        if ($cost < 0 || $cost > 1000000000) {
+            throw new RuntimeException('Invalid shipping configuration.');
+        }
+        return [
+            'method' => $ahvaz ? 'ahvaz_courier' : 'post',
+            'cost' => $cost,
+            'label' => $ahvaz ? 'پیک اهواز' : 'پست',
+        ];
+    }
+
+    /** @return array{subtotal:int,items:array<int,array<string,mixed>>,warnings:array<int,string>} */
+    public static function cartSummary(): array
+    {
+        $items = Cart::items();
+        $purchasable = [];
+        $warnings = [];
+        $subtotal = 0;
+        foreach ($items as $item) {
+            $quantity = (int) ($item['quantity'] ?? 0);
+            $stock = (int) ($item['stock'] ?? 0);
+            $active = (int) ($item['product_is_active'] ?? 0) === 1;
+            if (!$active || $stock < 1 || $quantity < 1 || $quantity > $stock || empty($item['catalog_product_id'])) {
+                $warnings[] = (string) ($item['name'] ?? 'یک محصول') . ' در حال حاضر قابل سفارش نیست.';
+                continue;
+            }
+            $price = (int) ($item['current_price'] ?? 0);
+            if ($price < 0 || $quantity > intdiv(PHP_INT_MAX, max(1, $price))) {
+                throw new RuntimeException('Invalid cart amount.');
+            }
+            $item['current_price'] = $price;
+            $item['line_total'] = $price * $quantity;
+            $subtotal += $item['line_total'];
+            $purchasable[] = $item;
+        }
+        return ['subtotal' => $subtotal, 'items' => $purchasable, 'warnings' => $warnings];
+    }
+
+    public static function normalizeDigits(string $value): string
+    {
+        return strtr($value, [
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
+            '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+        ]);
+    }
+
+    public static function normalizeMobile(string $value): ?string
+    {
+        $mobile = trim(self::normalizeDigits($value));
+        $mobile = preg_replace('/[\s\-()]+/u', '', $mobile) ?? '';
+        if (str_starts_with($mobile, '+98')) {
+            $mobile = '0' . substr($mobile, 3);
+        } elseif (str_starts_with($mobile, '0098')) {
+            $mobile = '0' . substr($mobile, 4);
+        } elseif (str_starts_with($mobile, '98') && strlen($mobile) === 12) {
+            $mobile = '0' . substr($mobile, 2);
+        }
+        return preg_match('/^09[0-9]{9}$/D', $mobile) === 1 ? $mobile : null;
+    }
+
+    public static function length(string $value): int
+    {
+        if (function_exists('mb_strlen')) {
+            return mb_strlen($value, 'UTF-8');
+        }
+        $length = preg_match_all('/./us', $value, $matches);
+        return $length === false ? strlen($value) : $length;
+    }
+
+    private static function settingBool(mixed $value): bool
+    {
+        return $value === true || $value === 1 || $value === '1' || $value === 'true';
+    }
+}
