@@ -217,8 +217,8 @@ ul { margin: 0; padding: 0; list-style: none; }
     font-size: 11px;
 }
 @keyframes announcement-marquee {
-    from { transform: translateX(-50%); }
-    to { transform: translateX(0); }
+    from { transform: translateX(0); }
+    to   { transform: translateX(50%); }
 }
 
 .header-main__inner {
