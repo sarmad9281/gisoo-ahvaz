@@ -112,7 +112,9 @@ final class Checkout
         $city = trim($city);
         $ahvaz = $province === 'خوزستان' && $city === 'اهواز';
         $key = $ahvaz ? 'shipping_ahvaz_cost' : 'shipping_post_cost';
-        $default = $ahvaz ? 100000 : 195000;
+        $default = $ahvaz
+            ? (int) config('shipping.ahvaz_cost', 100000)
+            : (int) config('shipping.post_cost', 195000);
         $raw = $currentReadPdo === null
             ? Setting::get($key, $default)
             : Setting::getForUpdate($currentReadPdo, $key, $default);

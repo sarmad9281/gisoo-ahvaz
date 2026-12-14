@@ -30,6 +30,25 @@ if (!function_exists('pcntl_fork') || !function_exists('stream_socket_pair')) {
     exit(2);
 }
 
+final class Database
+{
+    public static ?PDO $testConnection = null;
+
+    public static function connection(): ?PDO
+    {
+        return self::$testConnection;
+    }
+}
+
+function config(string $key, mixed $default = null): mixed
+{
+    return match ($key) {
+        'shipping.ahvaz_cost' => 140000,
+        'shipping.post_cost' => 230000,
+        default => $default,
+    };
+}
+
 require dirname(__DIR__, 2) . '/src/models/SettingsOrderLock.php';
 require dirname(__DIR__, 2) . '/src/models/Setting.php';
 require dirname(__DIR__, 2) . '/src/models/Checkout.php';
@@ -301,6 +320,43 @@ function testCardFirstThenOrderGate(string $dsn, string $user, string $password,
     echo $isolation . ": concurrent card transaction -> order gate serialized; no order inserted\n";
 }
 
+function assertShippingConfigRead(PDO $pdo, string $province, string $city, int $expected): void
+{
+    Setting::invalidateCache();
+    $ordinary = Checkout::shippingFor($province, $city);
+    ensure($ordinary['cost'] === $expected,
+        $province . '/' . $city . ': ordinary config/settings lookup expected ' . $expected . ', got ' . $ordinary['cost']);
+
+    $pdo->beginTransaction();
+    SettingsOrderLock::acquire($pdo);
+    $current = Checkout::shippingFor($province, $city, $pdo);
+    $pdo->commit();
+    ensure($current['cost'] === $expected,
+        $province . '/' . $city . ': current locking lookup expected ' . $expected . ', got ' . $current['cost']);
+}
+
+function testShippingConfigFallback(string $dsn, string $user, string $password): void
+{
+    $pdo = testPdo($dsn, $user, $password, 'REPEATABLE READ');
+    resetTables($pdo);
+    $pdo->beginTransaction();
+    SettingsOrderLock::acquire($pdo);
+    $pdo->commit();
+    Database::$testConnection = $pdo;
+
+    // Both keys absent: transactional reads must preserve custom config defaults.
+    assertShippingConfigRead($pdo, 'خوزستان', 'اهواز', 140000);
+    assertShippingConfigRead($pdo, 'تهران', 'تهران', 230000);
+
+    // Existing database values still take precedence over those custom defaults.
+    $insert = $pdo->prepare('INSERT INTO `settings` (`key`,`value_json`) VALUES (:key,:value_json)');
+    $insert->execute([':key' => 'shipping_ahvaz_cost', ':value_json' => '145000']);
+    $insert->execute([':key' => 'shipping_post_cost', ':value_json' => '235000']);
+    assertShippingConfigRead($pdo, 'خوزستان', 'اهواز', 145000);
+    assertShippingConfigRead($pdo, 'تهران', 'تهران', 235000);
+    echo "PASS: absent and existing Ahvaz/post shipping settings match custom config defaults under current reads.\n";
+}
+
 function testRepeatableReadCurrentShippingAfterMutex(string $dsn, string $user, string $password): void
 {
     $setup = testPdo($dsn, $user, $password, 'REPEATABLE READ');
@@ -389,8 +445,9 @@ try {
         unset($pdo);
         testCardFirstThenOrderGate($dsn, $user, $password, $isolation);
     }
+    testShippingConfigFallback($dsn, $user, $password);
     testRepeatableReadCurrentShippingAfterMutex($dsn, $user, $password);
-    echo "PASS: Phase 4A mutex protocol at both isolation levels, plus current settings reads under REPEATABLE READ.\n";
+    echo "PASS: Phase 4A mutex protocol at both isolation levels, config-default parity, and current settings reads under REPEATABLE READ.\n";
 } catch (Throwable $exception) {
     fwrite(STDERR, 'FAIL: ' . get_class($exception) . ': ' . $exception->getMessage() . "\n");
     exit(1);
