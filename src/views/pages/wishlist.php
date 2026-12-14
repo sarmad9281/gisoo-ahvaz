@@ -14,7 +14,7 @@
             <span class="wishlist-empty__heart" aria-hidden="true">♡</span>
             <h2>برای دیدن علاقه‌مندی‌ها وارد شو</h2>
             <p>با ورود به حساب کاربری می‌توانی محصولات دلخواهت را ذخیره کنی و هر زمان به آن‌ها برگردی.</p>
-            <a class="home-cta" href="<?= e(url('/auth')) ?>">ورود / ثبت‌نام</a>
+            <a class="home-cta" href="<?= e(url('/auth?return_to=' . rawurlencode('/wishlist'))) ?>">ورود / ثبت‌نام</a>
         </div>
     <?php elseif ($wishlistItems === []): ?>
         <div class="home-empty-state wishlist-empty">

@@ -33,8 +33,13 @@ $router->get('/cart', [PageController::class, 'cart']);
 $router->get('/checkout', [PageController::class, 'checkout']);
 $router->post('/cart/add', [PageController::class, 'cartAdd']);
 
-// حساب کاربری (فاز ۳)
-$router->get('/auth', [PageController::class, 'auth']);
+// Customer authentication (mobile + password)
+$router->get('/auth', [AuthController::class, 'show']);
+$router->post('/auth/register', [AuthController::class, 'register']);
+$router->post('/auth/login', [AuthController::class, 'login']);
+$router->post('/auth/logout', [AuthController::class, 'logout']);
+$router->get('/auth/forgot', [AuthController::class, 'forgot']);
+$router->post('/auth/forgot', [AuthController::class, 'resetPassword']);
 $router->get('/order/track', [PageController::class, 'orderTrack']);
 
 // صفحات ثابت (فاز ۵)
@@ -76,6 +81,9 @@ try {
         $maintenanceMessage = (string) setting('site_lock_message', 'فروشگاه گیسو بیوتی در حال به‌روزرسانی است. به‌زودی بازمی‌گردیم.');
         require dirname(__DIR__) . '/src/views/pages/maintenance.php';
     } else {
+        // Password resets bump the per-user version; stale customer sessions are cleared on every routed request.
+        // User::validateCustomerSession only removes customer keys and leaves owner authentication untouched.
+        User::validateCustomerSession();
         $router->dispatch($method, $uri);
     }
     ob_end_flush();
