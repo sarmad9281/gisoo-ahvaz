@@ -48,7 +48,20 @@ $router->post('/auth/login', [AuthController::class, 'login']);
 $router->post('/auth/logout', [AuthController::class, 'logout']);
 $router->get('/auth/forgot', [AuthController::class, 'forgot']);
 $router->post('/auth/forgot', [AuthController::class, 'resetPassword']);
-$router->get('/order/track', [PageController::class, 'orderTrack']);
+$router->get('/order/track', [AccountController::class, 'track']);
+
+// Customer account (Phase 3)
+$router->get('/account', [AccountController::class, 'dashboard']);
+$router->get('/account/profile', [AccountController::class, 'profile']);
+$router->post('/account/profile', [AccountController::class, 'saveProfile']);
+$router->get('/account/addresses', [AccountController::class, 'addresses']);
+$router->post('/account/addresses', [AccountController::class, 'createAddress']);
+$router->get('/account/addresses/{id}/edit', [AccountController::class, 'editAddress']);
+$router->post('/account/addresses/{id}/edit', [AccountController::class, 'updateAddress']);
+$router->post('/account/addresses/{id}/delete', [AccountController::class, 'deleteAddress']);
+$router->post('/account/addresses/{id}/default', [AccountController::class, 'setDefaultAddress']);
+$router->get('/account/orders', [AccountController::class, 'orders']);
+$router->get('/account/orders/{id}', [AccountController::class, 'orderDetail']);
 
 // صفحات ثابت (فاز ۵)
 $router->get('/about', [PageController::class, 'about']);

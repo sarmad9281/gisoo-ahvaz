@@ -11,6 +11,7 @@ $isHomeTab = $tabPath === '/';
 $isCategoryTab = $tabPath === '/categories' || str_starts_with($tabPath, '/category/');
 $isCartTab = $tabPath === '/cart';
 $isAccountTab = in_array($tabPath, ['/auth', '/account'], true) || str_starts_with($tabPath, '/account/');
+$accountTabHref = !empty($_SESSION['user_id']) ? '/account' : '/auth?return_to=%2Faccount';
 ?>
 <nav class="bottom-nav bottom-nav--glassy" aria-label="ناوبری اصلی">
     <a class="bottom-nav__item <?= $isHomeTab ? 'is-active' : '' ?>" href="<?= e(url('/')) ?>" <?= $isHomeTab ? 'aria-current="page"' : '' ?>>
@@ -28,7 +29,7 @@ $isAccountTab = in_array($tabPath, ['/auth', '/account'], true) || str_starts_wi
         </span>
         <span>سبد خرید</span>
     </a>
-    <a class="bottom-nav__item <?= $isAccountTab ? 'is-active' : '' ?>" href="<?= e(url('/auth')) ?>" <?= $isAccountTab ? 'aria-current="page"' : '' ?>>
+    <a class="bottom-nav__item <?= $isAccountTab ? 'is-active' : '' ?>" href="<?= e(url($accountTabHref)) ?>" <?= $isAccountTab ? 'aria-current="page"' : '' ?>>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
         <span>حساب من</span>
     </a>

@@ -61,6 +61,20 @@ final class User
         return (int) $pdo->lastInsertId();
     }
 
+    public static function updateCustomerName(int $userId, string $name): bool
+    {
+        if ($userId < 1) {
+            return false;
+        }
+        $pdo = self::pdo();
+        $stmt = $pdo->prepare(
+            "UPDATE `users` SET `name` = :name
+             WHERE `id` = :id AND `role` = 'customer' AND `is_active` = 1"
+        );
+        $stmt->execute([':name' => $name, ':id' => $userId]);
+        return $stmt->rowCount() === 1 || self::findActiveCustomerById($userId) !== null;
+    }
+
     public static function updatePassword(int $userId, string $passwordHash): void
     {
         $pdo = self::pdo();

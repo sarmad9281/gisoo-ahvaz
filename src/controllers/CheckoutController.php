@@ -28,16 +28,20 @@ final class CheckoutController extends Controller
                 redirect('/auth?return_to=%2Fcheckout');
             }
             $summary = Checkout::cartSummary();
+            $cardTransfer = Checkout::cardTransferReady();
+            $savedAddress = $cardTransfer['ready'] && $previewAddress === null
+                ? Address::defaultForUser($userId)
+                : null;
             $old = [
-                'recipient_name' => (string) ($previewAddress['recipient_name'] ?? $user['name'] ?? ''),
-                'recipient_mobile' => (string) ($previewAddress['recipient_mobile'] ?? $user['mobile'] ?? ''),
-                'province' => (string) ($previewAddress['province'] ?? ''),
-                'city' => (string) ($previewAddress['city'] ?? ''),
-                'postal_code' => (string) ($previewAddress['postal_code'] ?? ''),
-                'address_line' => (string) ($previewAddress['address_line'] ?? ''),
+                'recipient_name' => (string) ($previewAddress['recipient_name'] ?? $savedAddress['receiver_name'] ?? $user['name'] ?? ''),
+                'recipient_mobile' => (string) ($previewAddress['recipient_mobile'] ?? $savedAddress['receiver_mobile'] ?? $user['mobile'] ?? ''),
+                'province' => (string) ($previewAddress['province'] ?? $savedAddress['province'] ?? ''),
+                'city' => (string) ($previewAddress['city'] ?? $savedAddress['city'] ?? ''),
+                'postal_code' => (string) ($previewAddress['postal_code'] ?? $savedAddress['postal_code'] ?? ''),
+                'address_line' => (string) ($previewAddress['address_line'] ?? $savedAddress['address_line'] ?? ''),
                 'note' => (string) ($previewAddress['note'] ?? ''),
             ];
-            $this->renderCheckout($summary, Checkout::cardTransferReady(), $old, [], 200);
+            $this->renderCheckout($summary, $cardTransfer, $old, [], 200);
         } catch (Throwable $exception) {
             error_log('Checkout page failed: ' . get_class($exception));
             $this->renderUnavailable();
