@@ -36,6 +36,7 @@ $hasMapUrl = preg_match('#^https?://#i', $mapCandidate) === 1 && $mapCandidate !
                     <li><a href="<?= e(url('/faq')) ?>"><img class="footer-links__icon" src="<?= e(asset('icons/3d/faq.svg')) ?>" alt="" aria-hidden="true">سوالات متداول</a></li>
                     <li><a href="<?= e(url('/policy/shipping')) ?>"><img class="footer-links__icon" src="<?= e(asset('icons/3d/truck.svg')) ?>" alt="" aria-hidden="true">راهنمای ارسال</a></li>
                     <li><a href="<?= e(url('/policy/returns')) ?>"><img class="footer-links__icon" src="<?= e(asset('icons/3d/return.svg')) ?>" alt="" aria-hidden="true">بازگشت کالا</a></li>
+                    <li><a href="<?= e(url('/policy/privacy')) ?>"><img class="footer-links__icon" src="<?= e(asset('icons/3d/lock.svg')) ?>" alt="" aria-hidden="true">حریم خصوصی</a></li>
                 </ul>
             </section>
 
@@ -75,10 +76,6 @@ $hasMapUrl = preg_match('#^https?://#i', $mapCandidate) === 1 && $mapCandidate !
 
         <div class="footer-trust-row">
             <p>خریدی زیبا، با پشتیبانی صمیمی گیسو</p>
-            <div class="enamad-placeholder" aria-label="جایگاه نماد اعتماد الکترونیکی">
-                <span class="enamad-placeholder__seal" aria-hidden="true">✓</span>
-                <span>جایگاه نماد اعتماد</span>
-            </div>
         </div>
         <div class="footer-bottom">
             <span>© <?= fa_num(date('Y')) ?> گیسو بیوتی — تمامی حقوق محفوظ است.</span>

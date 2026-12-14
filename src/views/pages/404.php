@@ -12,7 +12,7 @@
             <p class="placeholder-card__desc">آدرسی که وارد کردید وجود ندارد یا جابه‌جا شده است. می‌توانید از جستجو استفاده کنید یا به خانه برگردید.</p>
             <div class="placeholder-card__actions">
                 <a class="btn btn--primary" href="<?= e(url('/')) ?>">بازگشت به خانه</a>
-                <a class="btn btn--outline" href="<?= e(url('/#categories')) ?>">مشاهده دسته‌ها</a>
+                <a class="btn btn--outline" href="<?= e(url('/categories')) ?>">مشاهده دسته‌ها</a>
             </div>
         </div>
     </div>

@@ -77,16 +77,16 @@ foreach ($highlights as $highlight) {
             </section>
         <?php endif; ?>
 
-        <section class="deals-section" aria-labelledby="dealsTitle">
-            <div class="container">
-                <div class="home-section-heading home-section-heading--deals">
-                    <div>
-                        <span class="eyebrow eyebrow--light">فقط برای مدت محدود</span>
-                        <h2 id="dealsTitle">تخفیف‌های ویژه</h2>
+        <?php if ($deals !== []): ?>
+            <section class="deals-section" aria-labelledby="dealsTitle">
+                <div class="container">
+                    <div class="home-section-heading home-section-heading--deals">
+                        <div>
+                            <span class="eyebrow eyebrow--light">فقط برای مدت محدود</span>
+                            <h2 id="dealsTitle">تخفیف‌های ویژه</h2>
+                        </div>
+                        <span class="deals-mark" aria-hidden="true">٪</span>
                     </div>
-                    <span class="deals-mark" aria-hidden="true">٪</span>
-                </div>
-                <?php if ($deals !== []): ?>
                     <div class="horizontal-rail deal-rail" aria-label="محصولات دارای تخفیف ویژه">
                         <?php foreach ($deals as $dealProduct): ?>
                             <?php (static function (array $product, bool $isAuthenticated, bool $isDeal = true): void {
@@ -94,11 +94,9 @@ foreach ($highlights as $highlight) {
                             })($dealProduct, $isAuthenticated); ?>
                         <?php endforeach; ?>
                     </div>
-                <?php else: ?>
-                    <div class="deals-empty">به‌زودی پیشنهادهای ویژه‌ی گیسو را اینجا ببینید.</div>
-                <?php endif; ?>
-            </div>
-        </section>
+                </div>
+            </section>
+        <?php endif; ?>
 
         <?php if ($newest !== []): ?>
             <section class="home-section container" aria-labelledby="newestTitle">

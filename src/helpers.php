@@ -53,8 +53,10 @@ function absolute_url(string $path = '/'): string
     }
 
     $host = (string) ($_SERVER['HTTP_HOST'] ?? '');
-    if ($host === '' || preg_match('/[\\x00-\\x20\\x7f\\\\\\/@?#]/', $host) === 1
-        || preg_match('/^(?:\\[[0-9a-f:.]+\\]|[a-z0-9.-]+)(?::([0-9]{1,5}))?$/iD', $host, $hostParts) !== 1) {
+    $labelPattern = '(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)';
+    $hostnamePattern = $labelPattern . '(?:\\.' . $labelPattern . ')*';
+    if ($host === '' || strlen($host) > 255 || preg_match('/[\\x00-\\x20\\x7f\\\\\\/@?#]/', $host) === 1
+        || preg_match('/^(?:\\[[0-9a-f:.]+\\]|' . $hostnamePattern . ')(?::([0-9]{1,5}))?$/iD', $host, $hostParts) !== 1) {
         return $relativeUrl;
     }
     if (isset($hostParts[1]) && (int) $hostParts[1] > 65535) {

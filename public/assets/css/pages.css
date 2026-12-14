@@ -127,6 +127,68 @@
 .products-head { margin-top: 10px; }
 .products-page .toolbar { margin-top: 18px; }
 
+.faq-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-width: 820px;
+    margin-inline: auto;
+}
+.faq-item {
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--card);
+    box-shadow: var(--shadow-sm);
+}
+.faq-item summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 15px;
+    color: var(--text);
+    font-weight: 800;
+    line-height: 1.8;
+    list-style: none;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    -webkit-tap-highlight-color: transparent;
+}
+.faq-item summary::-webkit-details-marker { display: none; }
+.faq-item summary::after {
+    content: '+';
+    width: 28px;
+    height: 28px;
+    flex: 0 0 28px;
+    display: grid;
+    place-items: center;
+    border-radius: 9px;
+    background: var(--bg-tint);
+    color: var(--primary-deep);
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1;
+    transition: transform .18s ease;
+}
+.faq-item[open] summary::after { content: '−'; transform: rotate(180deg); }
+.faq-item summary:focus-visible { outline: 3px solid rgba(216,63,120,.35); outline-offset: -3px; }
+.faq-item__body {
+    padding: 0 15px 16px;
+    color: var(--text-soft);
+    line-height: 2;
+    overflow-wrap: anywhere;
+}
+.faq-item__body p { margin: 0; }
+.page-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 18px;
+}
+
 @media (min-width: 640px) {
     .page-shell { padding-block: 30px 52px; }
     .page-head { margin-bottom: 28px; }
@@ -136,4 +198,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
     .contact-card { transition: none; }
+    .faq-item summary::after { transition: none; }
 }
