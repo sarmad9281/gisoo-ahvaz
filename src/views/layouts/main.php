@@ -11,7 +11,16 @@ $requestedImage = is_string($ogImage ?? null) ? ltrim($ogImage, '/') : '';
 $ogImagePath = $requestedImage !== '' && public_asset_path($requestedImage) !== null ? $requestedImage : 'img/hero.jpg';
 $ogImageUrl = absolute_url(asset($ogImagePath));
 $requestPath = parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
-$ogUrl = absolute_url(is_string($canonicalUrl ?? null) && $canonicalUrl !== '' ? $canonicalUrl : (is_string($requestPath) ? $requestPath : '/'));
+$requestedOgUrl = $ogUrl ?? null;
+if ($requestedOgUrl === false) {
+    $ogUrl = false;
+} elseif (is_string($requestedOgUrl) && trim($requestedOgUrl) !== '') {
+    $ogUrl = absolute_url($requestedOgUrl);
+} elseif (is_string($canonicalUrl ?? null) && trim($canonicalUrl) !== '') {
+    $ogUrl = absolute_url($canonicalUrl);
+} else {
+    $ogUrl = absolute_url(is_string($requestPath) ? $requestPath : '/');
+}
 ?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl">
@@ -26,7 +35,7 @@ $ogUrl = absolute_url(is_string($canonicalUrl ?? null) && $canonicalUrl !== '' ?
     <meta property="og:type" content="<?= e($ogType) ?>">
     <meta property="og:title" content="<?= e($ogTitle) ?>">
     <meta property="og:description" content="<?= e($pageDescription) ?>">
-    <meta property="og:url" content="<?= e($ogUrl) ?>">
+    <?php if ($ogUrl !== false): ?><meta property="og:url" content="<?= e($ogUrl) ?>"><?php endif; ?>
     <meta property="og:image" content="<?= e($ogImageUrl) ?>">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="<?= e($ogTitle) ?>">

@@ -28,7 +28,7 @@ $cartSubtotal = max(0, (int) ($cartSubtotal ?? 0));
                 <img src="<?= e(asset('icons/3d/perfume.svg')) ?>" alt="" width="104" height="104">
                 <h2>سبدت خالیه</h2>
                 <p>هنوز چیزی به سبد خریدت اضافه نکردی. محصولات گیسو را ببین و انتخابت را پیدا کن.</p>
-                <a class="btn btn--primary" href="<?= e(url('/categories')) ?>">دیدن محصولات</a>
+                <a class="btn btn--primary" href="<?= e(url('/products')) ?>">دیدن محصولات</a>
             </div>
         <?php else: ?>
             <div class="cart-layout">
@@ -43,7 +43,7 @@ $cartSubtotal = max(0, (int) ($cartSubtotal ?? 0));
                         $image = (string) ($item['image'] ?? 'icons/3d/perfume.svg');
                         ?>
                         <article class="cart-item glass-card <?= !$isAvailable ? 'cart-item--unavailable' : '' ?>">
-                            <a class="cart-item__image" href="<?= $productExists ? e(url('/product/' . (string) $item['slug'])) : e(url('/categories')) ?>" aria-label="<?= e($item['name'] ?? 'محصول') ?>">
+                            <a class="cart-item__image" href="<?= $productExists ? e(url('/product/' . (string) $item['slug'])) : e(url('/products')) ?>" aria-label="<?= e($item['name'] ?? 'محصول') ?>">
                                 <img src="<?= e(asset($image)) ?>" alt="" loading="lazy">
                             </a>
                             <div class="cart-item__content">
@@ -112,7 +112,7 @@ $cartSubtotal = max(0, (int) ($cartSubtotal ?? 0));
                     <div class="cart-summary__line cart-summary__shipping"><span>هزینه ارسال</span><span>در مرحله بعد محاسبه می‌شود</span></div>
                     <div class="cart-summary__total"><span>مبلغ قابل پرداخت</span><strong><?= toman($cartSubtotal) ?></strong></div>
                     <a class="btn btn--primary btn--block" href="<?= e(url('/checkout')) ?>">ادامه تسویه‌حساب</a>
-                    <a class="cart-summary__continue" href="<?= e(url('/categories')) ?>">ادامه خرید</a>
+                    <a class="cart-summary__continue" href="<?= e(url('/products')) ?>">ادامه خرید</a>
                 </aside>
             </div>
         <?php endif; ?>

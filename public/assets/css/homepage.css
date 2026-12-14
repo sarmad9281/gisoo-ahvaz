@@ -119,7 +119,6 @@ body.menu-open, body.viewer-open { overflow: hidden; }
 .deals-mark { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 18px; background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.3); font-size: 30px; font-weight: 900; transform: rotate(-8deg); }
 .deal-rail { margin-inline: -2px; }
 .deal-rail, .newest-rail { padding-inline: max(4px, calc((100% - var(--rail-card-size)) / 2)); scroll-padding-inline: max(4px, calc((100% - var(--rail-card-size)) / 2)); }
-.deals-empty { padding: 22px; border: 1px dashed rgba(255,255,255,.48); border-radius: 20px; color: #fff; text-align: center; background: rgba(255,255,255,.1); }
 .home-product-card { flex: 0 0 218px; min-width: 0; overflow: hidden; display: flex; flex-direction: column; border: 1px solid rgba(235,203,216,.82); border-radius: 22px; background: #fff; box-shadow: 0 12px 28px rgba(50,20,34,.10); scroll-snap-align: start; }
 .deal-rail .home-product-card, .newest-rail .home-product-card {
     --depth-scale: 1;
@@ -205,8 +204,6 @@ body.menu-open, body.viewer-open { overflow: hidden; }
 .map-link { display: inline-flex; align-items: center; gap: 7px; margin-top: 8px; color: #F6C5D6; font-size: 11px; font-weight: 800; }
 .map-link svg { width: 16px; height: 16px; }
 .footer-trust-row { display: flex; flex-direction: column; gap: 8px; padding-block: 11px; border-top: 1px solid rgba(255,255,255,.12); color: #E4C8D3; font-size: 11px; }
-.enamad-placeholder { display: inline-flex; align-items: center; gap: 8px; width: fit-content; padding: 8px 12px; border: 1px dashed rgba(255,255,255,.28); border-radius: 13px; background: rgba(255,255,255,.05); color: #EEDBE3; font-size: 10px; }
-.enamad-placeholder__seal { width: 27px; height: 27px; display: grid; place-items: center; border: 1px solid rgba(255,255,255,.4); border-radius: 9px; color: #F4D09C; font-size: 18px; }
 .footer-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-block: 11px; border-top: 1px solid rgba(255,255,255,.12); color: #B99BA7; font-size: 9px; }
 
 @media (min-width: 560px) {

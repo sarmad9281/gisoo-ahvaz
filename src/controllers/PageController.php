@@ -33,7 +33,11 @@ final class PageController extends Controller
 
     public function about(): void
     {
-        $this->placeholder('درباره گیسو بیوتی', 'معرفی فروشگاه گیسو بیوتی در اهواز و داستان برند در فاز ۵ تکمیل می‌شود.', 'فاز ۵');
+        $this->render('pages/about', [
+            'title' => 'درباره ما | گیسو بیوتی',
+            'metaDescription' => 'درباره گیسو بیوتی؛ فروشگاه اینترنتی محصولات آرایشی، بهداشتی، عطر و اکسسوری در اهواز با ضمانت اصالت کالا و ارسال سریع.',
+            'canonicalUrl' => url('/about'),
+        ]);
     }
 
     public function contact(): void
@@ -48,7 +52,11 @@ final class PageController extends Controller
 
     public function faq(): void
     {
-        $this->placeholder('سوالات متداول', 'پاسخ سوالات پرتکرار خرید، ارسال و مرجوعی در فاز ۵ اضافه می‌شود.', 'فاز ۵');
+        $this->render('pages/faq', [
+            'title' => 'سوالات متداول | گیسو بیوتی',
+            'metaDescription' => 'پاسخ پرسش‌های پرتکرار خرید از گیسو بیوتی؛ ارسال، هزینه‌ی ارسال، اصالت کالا، سبد خرید، حساب کاربری و مرجوعی.',
+            'canonicalUrl' => url('/faq'),
+        ]);
     }
 
     public function shippingPolicy(): void
@@ -61,12 +69,20 @@ final class PageController extends Controller
 
     public function returnsPolicy(): void
     {
-        $this->placeholder('شرایط مرجوعی', 'قوانین مرجوعی و تعویض کالا در فاز ۵ منتشر می‌شود.', 'فاز ۵');
+        $this->render('pages/returns-policy', [
+            'title' => 'شرایط مرجوعی و تعویض | گیسو بیوتی',
+            'metaDescription' => 'شرایط مرجوعی و تعویض کالا در گیسو بیوتی؛ مهلت ۷ روزه، شرایط پذیرش کالا، کالای معیوب و نحوه‌ی ثبت درخواست.',
+            'canonicalUrl' => url('/policy/returns'),
+        ]);
     }
 
     public function privacyPolicy(): void
     {
-        $this->placeholder('حریم خصوصی', 'سیاست حفظ حریم خصوصی کاربران در فاز ۵ منتشر می‌شود.', 'فاز ۵');
+        $this->render('pages/privacy-policy', [
+            'title' => 'حریم خصوصی | گیسو بیوتی',
+            'metaDescription' => 'سیاست حفظ حریم خصوصی گیسو بیوتی؛ اطلاعاتی که ذخیره می‌شود، کوکی‌ها، اشتراک‌گذاری و حقوق کاربران.',
+            'canonicalUrl' => url('/policy/privacy'),
+        ]);
     }
 
 }
