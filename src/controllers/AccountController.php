@@ -362,7 +362,7 @@ final class AccountController extends Controller
         if ($mobile === null) $errors['receiver_mobile'] = 'شماره موبایل گیرنده معتبر نیست.';
         else $data['receiver_mobile'] = $mobile;
         $postal = preg_replace('/[\s\-]+/u', '', Checkout::normalizeDigits($data['postal_code'])) ?? '';
-        if ($postal !== '' && preg_match('/^[0-9]{10}$/D', $postal) !== 1) $errors['postal_code'] = 'کد پستی باید خالی یا دقیقاً ۱۰ رقم باشد.';
+        if ($postal === '' || preg_match('/^[0-9]{10}$/D', $postal) !== 1) $errors['postal_code'] = 'کد پستی الزامی است و باید دقیقاً ۱۰ رقم باشد.';
         $data['postal_code'] = $postal;
         return $errors;
     }
