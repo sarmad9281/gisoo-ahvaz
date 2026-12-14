@@ -30,6 +30,13 @@ return [
         'charset' => 'utf8mb4',
     ],
 
+    // دسترسی مدیر فروشگاه /admin — فقط در config.local.php تنظیم شود.
+    // username و خروجی password_hash()؛ این مقادیر در نمونه خالی‌اند و پیش‌فرض ورود ندارند.
+    'admin' => [
+        'username' => '',
+        'password_hash' => '',
+    ],
+
     // دسترسی مالک پنل /malek — فقط در config.local.php با مقادیر واقعی تنظیم شود.
     // در صورت تنظیم password_hash، آن مقدار بر password ساده اولویت دارد.
     'owner' => [

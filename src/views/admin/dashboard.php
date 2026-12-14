@@ -1,0 +1,18 @@
+<?php
+/** @var string|null $notice */
+?>
+<header class="admin-head">
+    <div><div class="admin-brand">گیسو بیوتی · مدیریت فروشگاه</div><h1>پنل مدیریت</h1></div>
+    <form method="post" action="<?= e(url('/admin/logout')) ?>"><?= csrf_field() ?><button class="admin-button admin-button--quiet" type="submit">خروج امن</button></form>
+</header>
+<?php if (is_string($notice) && $notice !== ''): ?><div class="admin-notice" role="status"><?= e($notice) ?></div><?php endif; ?>
+<section class="admin-card">
+    <h2>وضعیت فروش</h2>
+    <p><span class="admin-status">ثبت سفارش در این نسخه همیشه بسته است</span></p>
+    <p>در این بسته هیچ گزینه‌ای برای فعال‌کردن فروش وجود ندارد. تنظیم کارت به‌تنهایی تغییری در این وضعیت ایجاد نمی‌کند.</p>
+</section>
+<section class="admin-card">
+    <h2>تنظیمات مجاز</h2>
+    <p>در این بخش فقط اطلاعات کارت‌به‌کارت و هزینه‌های ارسال قابل مدیریت است.</p>
+    <nav class="admin-nav"><a class="admin-button" href="<?= e(url('/admin/settings')) ?>">تنظیمات پرداخت و ارسال</a><a class="admin-button admin-button--quiet" href="<?= e(url('/')) ?>">مشاهده سایت</a></nav>
+</section>

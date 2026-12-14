@@ -46,7 +46,7 @@ final class Database
                 PDO::ATTR_EMULATE_PREPARES   => false, // Prepared Statement واقعی
             ]);
         } catch (PDOException $e) {
-            error_log('Gisoo DB connection failed: ' . $e->getMessage());
+            error_log('Gisoo DB connection failed (' . get_class($e) . ').');
             self::$pdo = null;
 
             // Never disguise a production connection failure as an empty sample store.

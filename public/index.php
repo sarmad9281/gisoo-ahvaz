@@ -11,6 +11,14 @@ require dirname(__DIR__) . '/src/bootstrap.php';
 
 $router = new Router();
 
+// Store-admin panel — independent of both customer accounts and /malek.
+$router->get('/admin/login', [AdminController::class, 'login']);
+$router->post('/admin/login', [AdminController::class, 'authenticate']);
+$router->post('/admin/logout', [AdminController::class, 'logout']);
+$router->get('/admin', [AdminController::class, 'dashboard']);
+$router->get('/admin/settings', [AdminController::class, 'settings']);
+$router->post('/admin/settings', [AdminController::class, 'saveSettings']);
+
 // Owner panel — deliberately separate from customer authentication.
 $router->get('/malek/login', [OwnerController::class, 'login']);
 $router->post('/malek/login', [OwnerController::class, 'authenticate']);
@@ -85,7 +93,17 @@ try {
 
     $isOwnerPath = $path === '/malek' || str_starts_with($path, '/malek/');
     $isOwnerLogin = $path === '/malek/login';
+    $isAdminPath = $path === '/admin' || str_starts_with($path, '/admin/');
     $ownerAuthenticated = !empty($_SESSION['owner_authenticated']);
+
+    if ($isAdminPath) {
+        header('Cache-Control: private, no-store, max-age=0');
+        header('Pragma: no-cache');
+        header('X-Robots-Tag: noindex, nofollow');
+        header('X-Content-Type-Options: nosniff');
+        header('X-Frame-Options: DENY');
+        header('Referrer-Policy: same-origin');
+    }
 
     if ($isOwnerPath && !$isOwnerLogin && !$ownerAuthenticated) {
         redirect('/malek/login');
@@ -94,9 +112,10 @@ try {
         redirect('/malek');
     }
 
-    // /admin remains reserved; while locked it is part of the non-owner public surface.
+    // The /malek owner may bypass the site lock on its own routes only, never /admin.
     // Use 200 (not 503) so browsers always render the branded maintenance page.
-    if (!$isOwnerPath && !$ownerAuthenticated && (bool) setting('site_lock_enabled', false)) {
+    $ownerMayBypassLock = $ownerAuthenticated && !$isAdminPath;
+    if (!$isOwnerPath && !$ownerMayBypassLock && (bool) setting('site_lock_enabled', false)) {
         http_response_code(200);
         header('X-Robots-Tag: noindex, nofollow');
         $maintenanceMessage = (string) setting('site_lock_message', 'فروشگاه گیسو بیوتی در حال به‌روزرسانی است. به‌زودی بازمی‌گردیم.');

@@ -1,0 +1,254 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Destructive integration test for the Phase 4A transaction mutex.
+ * Use only a dedicated disposable database named gisoo_phase4a_test_*.
+ * Required environment: PHASE4A_MYSQL_DSN, PHASE4A_MYSQL_USER,
+ * PHASE4A_MYSQL_PASSWORD. No credential values are accepted on the command line.
+ */
+
+$dsn = getenv('PHASE4A_MYSQL_DSN');
+$user = getenv('PHASE4A_MYSQL_USER');
+$password = getenv('PHASE4A_MYSQL_PASSWORD');
+$destructiveConfirmation = getenv('PHASE4A_TEST_ALLOW_DESTRUCTIVE');
+if ($destructiveConfirmation !== 'YES') {
+    fwrite(STDERR, "Set PHASE4A_TEST_ALLOW_DESTRUCTIVE=YES only for a disposable test database.\n");
+    exit(2);
+}
+if (!is_string($dsn) || !str_starts_with($dsn, 'mysql:') || !is_string($user) || !is_string($password)) {
+    fwrite(STDERR, "Set PHASE4A_MYSQL_DSN, PHASE4A_MYSQL_USER, and PHASE4A_MYSQL_PASSWORD in the test environment.\n");
+    exit(2);
+}
+if (!preg_match('/(?:^|;)dbname=(gisoo_phase4a_test_[A-Za-z0-9_]+)(?:;|$)/', $dsn, $match)) {
+    fwrite(STDERR, "Refusing to run: DSN database must start with gisoo_phase4a_test_.\n");
+    exit(2);
+}
+if (!function_exists('pcntl_fork') || !function_exists('stream_socket_pair')) {
+    fwrite(STDERR, "This integration test requires pcntl and Unix stream socket support.\n");
+    exit(2);
+}
+
+require dirname(__DIR__, 2) . '/src/models/SettingsOrderLock.php';
+require dirname(__DIR__, 2) . '/src/models/Checkout.php';
+
+$readiness = Checkout::cardTransferReady();
+if (Checkout::salesEnabled() || $readiness['ready'] !== false || $readiness['card_number'] !== '' || $readiness['card_owner'] !== '') {
+    fwrite(STDERR, "Fail-closed checkout gate exposed readiness or card data.\n");
+    exit(1);
+}
+
+function testPdo(string $dsn, string $user, string $password, string $isolation): PDO
+{
+    $pdo = new PDO($dsn, $user, $password, [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => false,
+    ]);
+    if (!in_array($isolation, ['READ COMMITTED', 'REPEATABLE READ'], true)) {
+        throw new InvalidArgumentException('Unsupported isolation level.');
+    }
+    $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL ' . $isolation);
+    return $pdo;
+}
+
+function ensure(bool $condition, string $message): void
+{
+    if (!$condition) {
+        throw new RuntimeException($message);
+    }
+}
+
+/** @return array{0:resource,1:resource} */
+function socketPair(): array
+{
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    if (!is_array($pair)) {
+        throw new RuntimeException('Could not create a test coordination socket.');
+    }
+    return $pair;
+}
+
+/** Wait for MySQL itself to report the independent worker in LOCK WAIT state. */
+function assertWorkerBlocked($parentSocket, PDO $observer): void
+{
+    $attempt = trim((string) fgets($parentSocket));
+    if (preg_match('/^attempting:([0-9]+)$/D', $attempt, $match) !== 1) {
+        throw new RuntimeException('Concurrent worker did not report its MySQL connection before lock acquisition.');
+    }
+    $threadId = (int) $match[1];
+    $query = $observer->prepare(
+        'SELECT `trx_state` FROM `information_schema`.`INNODB_TRX` WHERE `trx_mysql_thread_id` = :thread_id'
+    );
+    $deadline = microtime(true) + 8.0;
+    do {
+        $query->execute([':thread_id' => $threadId]);
+        $state = $query->fetchColumn();
+        if ($state === 'LOCK WAIT') {
+            return;
+        }
+        if ($state === false) {
+            throw new RuntimeException('Worker transaction ended before MySQL showed a lock wait.');
+        }
+        usleep(20000);
+    } while (microtime(true) < $deadline);
+    throw new RuntimeException('MySQL did not report the competing transaction waiting on the sentinel lock.');
+}
+
+function childWrite($socket, string $message): never
+{
+    fwrite($socket, $message . "\n");
+    fflush($socket);
+    fclose($socket);
+    exit(0);
+}
+
+function parentReadWorker($socket, int $pid): string
+{
+    $line = fgets($socket);
+    fclose($socket);
+    pcntl_waitpid($pid, $status);
+    ensure(pcntl_wifexited($status) && pcntl_wexitstatus($status) === 0, 'Concurrent worker failed.');
+    ensure(is_string($line), 'Concurrent worker returned no result.');
+    return trim($line);
+}
+
+function resetTables(PDO $pdo): void
+{
+    $pdo->exec('DROP TABLE IF EXISTS `orders`');
+    $pdo->exec('DROP TABLE IF EXISTS `settings`');
+    $pdo->exec(
+        'CREATE TABLE `settings` (
+            `key` VARCHAR(120) NOT NULL,
+            `value_json` JSON NOT NULL,
+            PRIMARY KEY (`key`)
+         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'
+    );
+    $pdo->exec(
+        "CREATE TABLE `orders` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `payment_method` ENUM('zarinpal','card_transfer') NULL,
+            PRIMARY KEY (`id`)
+         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+    );
+}
+
+function testOrderFirstThenCardGuard(string $dsn, string $user, string $password, string $isolation): void
+{
+    // Fork before opening either PDO connection so the two workers never share a socket.
+    [$parentSocket, $childSocket] = socketPair();
+    $pid = pcntl_fork();
+    if ($pid === -1) {
+        throw new RuntimeException('Could not fork concurrent connection worker.');
+    }
+    if ($pid === 0) {
+        fclose($parentSocket);
+        try {
+            $cardChange = testPdo($dsn, $user, $password, $isolation);
+            $cardChange->beginTransaction();
+            $snapshotCount = (int) $cardChange->query('SELECT COUNT(*) FROM `orders`')->fetchColumn();
+            fwrite($childSocket, "ready\n");
+            fflush($childSocket);
+            if (fgets($childSocket) !== "go\n") {
+                throw new RuntimeException('Parent did not start the competing transaction.');
+            }
+            fwrite($childSocket, "attempting:" . (string) $cardChange->query('SELECT CONNECTION_ID()')->fetchColumn() . "\n");
+            fflush($childSocket);
+            SettingsOrderLock::acquire($cardChange);
+            $historical = $cardChange->query(
+                "SELECT `id` FROM `orders` WHERE `payment_method` = 'card_transfer' ORDER BY `id` ASC LIMIT 1 FOR UPDATE"
+            )->fetchColumn();
+            $cardChange->commit();
+            childWrite($childSocket, 'snapshot=' . $snapshotCount . ';current=' . ($historical === false ? 'none' : (string) $historical));
+        } catch (Throwable $exception) {
+            fwrite($childSocket, 'error=' . get_class($exception) . "\n");
+            fflush($childSocket);
+            fclose($childSocket);
+            exit(1);
+        }
+    }
+
+    fclose($childSocket);
+    ensure(fgets($parentSocket) === "ready\n", 'Card-change worker did not establish its transaction snapshot.');
+    $order = testPdo($dsn, $user, $password, $isolation);
+    $order->beginTransaction();
+    SettingsOrderLock::acquire($order); // absent sentinel is inserted but remains uncommitted
+    fwrite($parentSocket, "go\n");
+    fflush($parentSocket);
+    assertWorkerBlocked($parentSocket, $order);
+    $order->exec("INSERT INTO `orders` (`payment_method`) VALUES ('card_transfer')");
+    $orderId = (string) $order->lastInsertId();
+    $order->commit();
+    $result = parentReadWorker($parentSocket, $pid);
+    ensure($result === 'snapshot=0;current=' . $orderId, $isolation . ': locking/current read missed the committed historical order after a prior RR snapshot.');
+    echo $isolation . ': concurrent order -> card guard serialized; locking read saw order ' . $orderId . "\n";
+}
+
+function testCardFirstThenOrderGate(string $dsn, string $user, string $password, string $isolation): void
+{
+    [$parentSocket, $childSocket] = socketPair();
+    $pid = pcntl_fork();
+    if ($pid === -1) {
+        throw new RuntimeException('Could not fork concurrent connection worker.');
+    }
+    if ($pid === 0) {
+        fclose($parentSocket);
+        try {
+            $order = testPdo($dsn, $user, $password, $isolation);
+            $order->beginTransaction();
+            fwrite($childSocket, "ready\n");
+            fflush($childSocket);
+            if (fgets($childSocket) !== "go\n") {
+                throw new RuntimeException('Parent did not start the competing transaction.');
+            }
+            fwrite($childSocket, "attempting:" . (string) $order->query('SELECT CONNECTION_ID()')->fetchColumn() . "\n");
+            fflush($childSocket);
+            SettingsOrderLock::acquire($order);
+            if (Checkout::salesEnabled()) {
+                $order->exec("INSERT INTO `orders` (`payment_method`) VALUES ('card_transfer')");
+                throw new RuntimeException('Sales gate unexpectedly allowed an order.');
+            }
+            $order->commit();
+            childWrite($childSocket, 'closed');
+        } catch (Throwable $exception) {
+            fwrite($childSocket, 'error=' . get_class($exception) . "\n");
+            fflush($childSocket);
+            fclose($childSocket);
+            exit(1);
+        }
+    }
+
+    fclose($childSocket);
+    ensure(fgets($parentSocket) === "ready\n", 'Order worker did not begin its independent transaction.');
+    $cardChange = testPdo($dsn, $user, $password, $isolation);
+    $cardChange->beginTransaction();
+    SettingsOrderLock::acquire($cardChange); // absent sentinel is inserted but remains uncommitted
+    fwrite($parentSocket, "go\n");
+    fflush($parentSocket);
+    assertWorkerBlocked($parentSocket, $cardChange);
+    $cardChange->commit();
+    $result = parentReadWorker($parentSocket, $pid);
+    ensure($result === 'closed', $isolation . ': order transaction did not fail closed after acquiring the shared mutex.');
+    $count = (int) $cardChange->query('SELECT COUNT(*) FROM `orders`')->fetchColumn();
+    ensure($count === 0, $isolation . ': a closed order transaction inserted an order.');
+    echo $isolation . ": concurrent card transaction -> order gate serialized; no order inserted\n";
+}
+
+$pdo = null;
+try {
+    foreach (['READ COMMITTED', 'REPEATABLE READ'] as $isolation) {
+        $pdo = testPdo($dsn, $user, $password, $isolation);
+        resetTables($pdo);
+        unset($pdo);
+        testOrderFirstThenCardGuard($dsn, $user, $password, $isolation);
+        $pdo = testPdo($dsn, $user, $password, $isolation);
+        resetTables($pdo);
+        unset($pdo);
+        testCardFirstThenOrderGate($dsn, $user, $password, $isolation);
+    }
+    echo "PASS: Phase 4A mutex protocol on two independent MySQL connections at both isolation levels.\n";
+} catch (Throwable $exception) {
+    fwrite(STDERR, 'FAIL: ' . get_class($exception) . ': ' . $exception->getMessage() . "\n");
+    exit(1);
+}

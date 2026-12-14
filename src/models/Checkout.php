@@ -5,33 +5,17 @@ declare(strict_types=1);
 /** Checkout calculations and the single source of truth for card-transfer readiness. */
 final class Checkout
 {
+    /** Phase 4A hard gate: there is intentionally no runtime setting or input that opens sales. */
+    public static function salesEnabled(): bool
+    {
+        return false;
+    }
+
     /** @return array{ready:bool,card_number:string,card_owner:string,reason:?string} */
     public static function cardTransferReady(): array
     {
-        $rawCardNumber = Setting::get('card_number', '');
-        $rawCardOwner = Setting::get('card_owner', '');
-        $cardNumber = is_string($rawCardNumber) || is_numeric($rawCardNumber) ? trim((string) $rawCardNumber) : '';
-        $cardOwner = is_string($rawCardOwner) || is_numeric($rawCardOwner) ? trim((string) $rawCardOwner) : '';
-        $enabled = self::settingBool(Setting::get('payment_card_transfer', true));
-        $zarinpal = self::settingBool(Setting::get('payment_zarinpal', false));
-        $digits = self::normalizeDigits($cardNumber);
-        $digitsOnly = preg_replace('/[\s\-]+/u', '', $digits) ?? '';
-
-        if ($zarinpal) {
-            return ['ready' => false, 'card_number' => '', 'card_owner' => '', 'reason' => 'zarinpal_off'];
-        }
-        if (!$enabled) {
-            return ['ready' => false, 'card_number' => '', 'card_owner' => '', 'reason' => 'flag_off'];
-        }
-        if (str_contains($cardNumber, '*') || str_contains($cardNumber, '×') || preg_match('/^[0-9]+$/D', $digitsOnly) !== 1 || strlen($digitsOnly) < 16) {
-            return ['ready' => false, 'card_number' => '', 'card_owner' => '', 'reason' => 'card_missing'];
-        }
-        if ($cardOwner === '') {
-            return ['ready' => false, 'card_number' => '', 'card_owner' => '', 'reason' => 'card_missing'];
-        }
-
-        $display = strlen($digitsOnly) === 16 ? implode('-', str_split($digitsOnly, 4)) : $cardNumber;
-        return ['ready' => true, 'card_number' => fa_num($display), 'card_owner' => $cardOwner, 'reason' => null];
+        // Never read or expose the configured card while the code-level sales gate is closed.
+        return ['ready' => false, 'card_number' => '', 'card_owner' => '', 'reason' => 'sales_closed'];
     }
 
     /** Store a validated address snapshot in the server-side session for the confirmation step. */
@@ -248,8 +232,4 @@ final class Checkout
         return $length === false ? strlen($value) : $length;
     }
 
-    private static function settingBool(mixed $value): bool
-    {
-        return $value === true || $value === 1 || $value === '1' || $value === 'true';
-    }
 }
