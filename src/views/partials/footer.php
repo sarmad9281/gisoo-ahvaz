@@ -25,11 +25,11 @@ $mapUrl = preg_match('#^https?://#i', $mapCandidate) === 1 ? $mapCandidate : 'ht
             <section>
                 <h2 class="footer-title">دسترسی سریع</h2>
                 <ul class="footer-links">
-                    <li><a href="<?= e(url('/about')) ?>">درباره ما</a></li>
-                    <li><a href="<?= e(url('/contact')) ?>">تماس با ما</a></li>
-                    <li><a href="<?= e(url('/faq')) ?>">سوالات متداول</a></li>
-                    <li><a href="<?= e(url('/policy/shipping')) ?>">راهنمای ارسال</a></li>
-                    <li><a href="<?= e(url('/policy/returns')) ?>">بازگشت کالا</a></li>
+                    <li><a href="<?= e(url('/about')) ?>"><span class="footer-links__icon" aria-hidden="true">💎</span>درباره ما</a></li>
+                    <li><a href="<?= e(url('/contact')) ?>"><span class="footer-links__icon" aria-hidden="true">💬</span>تماس با ما</a></li>
+                    <li><a href="<?= e(url('/faq')) ?>"><span class="footer-links__icon" aria-hidden="true">❓</span>سوالات متداول</a></li>
+                    <li><a href="<?= e(url('/policy/shipping')) ?>"><span class="footer-links__icon" aria-hidden="true">🚚</span>راهنمای ارسال</a></li>
+                    <li><a href="<?= e(url('/policy/returns')) ?>"><span class="footer-links__icon" aria-hidden="true">🔄</span>بازگشت کالا</a></li>
                 </ul>
             </section>
 
