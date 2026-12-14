@@ -9,7 +9,7 @@
     <?php if (is_string($notice) && $notice !== ''): ?><div class="admin-alert" role="alert"><?= e($notice) ?></div><?php endif; ?>
     <?php if ($configured): ?>
         <form class="admin-form" method="post" action="<?= e(url('/admin/login')) ?>" autocomplete="on">
-            <?= csrf_field() ?>
+            <?= admin_csrf_field() ?>
             <label class="admin-label" for="admin-username">نام کاربری</label>
             <input class="admin-input" id="admin-username" name="username" type="text" maxlength="128" autocomplete="username" required autofocus>
             <label class="admin-label" for="admin-password">گذرواژه</label>

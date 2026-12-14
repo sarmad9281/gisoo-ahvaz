@@ -1,0 +1,90 @@
+name: Phase 4A verification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'config/**'
+      - 'database/schema.sql'
+      - 'public/**'
+      - 'src/**'
+      - 'tests/**'
+      - '.github/workflows/phase4a-tests.yml'
+      - 'docs/ADMIN_PHASE4A_OPERATIONS.md'
+
+permissions:
+  contents: read
+
+jobs:
+  phase4a:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:5.7
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-phase4a-password
+          MYSQL_DATABASE: gisoo_phase4a_http_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-only-phase4a-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      CI_MYSQL_PASSWORD: ci-only-phase4a-password
+      MYSQL_PWD: ci-only-phase4a-password
+      PHASE4A_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=gisoo_phase4a_test_ci;charset=utf8mb4
+      PHASE4A_MYSQL_USER: root
+      PHASE4A_MYSQL_PASSWORD: ci-only-phase4a-password
+      PHASE4A_TEST_ALLOW_DESTRUCTIVE: YES
+      PHASE4A_BASE_URL: http://127.0.0.1:8000
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP 8.2 with MySQL support
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql, pcntl
+          coverage: none
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Initialize disposable MySQL schemas
+        run: |
+          set -euo pipefail
+          mysql -h 127.0.0.1 -uroot -e 'CREATE DATABASE gisoo_phase4a_test_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          mysql -h 127.0.0.1 -uroot gisoo_phase4a_http_ci < database/schema.sql
+          mysql -h 127.0.0.1 -uroot gisoo_phase4a_http_ci < database/seed.sql
+
+      - name: Run real MySQL transaction and cart-session tests
+        run: |
+          php tests/integration/phase4a-lock.php
+          php tests/integration/phase4a-cart-session.php
+
+      - name: Create ephemeral admin configuration
+        run: php tests/support/create-ci-config.php
+
+      - name: Install browser test runtime
+        run: |
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+
+      - name: Start the real PHP application
+        run: |
+          php -S 0.0.0.0:8000 -t public > /tmp/phase4a-php-server.log 2>&1 &
+          echo $! > /tmp/phase4a-php-server.pid
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:8000/admin/login >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/phase4a-php-server.log
+          exit 1
+
+      - name: Verify guest cart preservation in Chromium
+        run: node tests/browser/admin-cart-session.cjs

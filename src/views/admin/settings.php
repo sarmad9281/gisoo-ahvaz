@@ -22,7 +22,7 @@
 </section>
 <section class="admin-card">
     <form class="admin-form" method="post" action="<?= e(url('/admin/settings')) ?>">
-        <?= csrf_field() ?>
+        <?= admin_csrf_field() ?>
         <h2>مقادیر قابل ذخیره</h2>
         <fieldset style="border:0;padding:0;margin:0">
             <legend class="admin-label">رفتار اطلاعات کارت</legend>
@@ -53,4 +53,4 @@
         <div class="admin-actions"><button class="admin-button" type="submit">ذخیره اتمی تنظیمات</button><a class="admin-button admin-button--quiet" href="<?= e(url('/admin')) ?>">بازگشت</a></div>
     </form>
 </section>
-<section class="admin-card"><form method="post" action="<?= e(url('/admin/logout')) ?>"><?= csrf_field() ?><button class="admin-button admin-button--quiet" type="submit">خروج امن</button></form></section>
+<section class="admin-card"><form method="post" action="<?= e(url('/admin/logout')) ?>"><?= admin_csrf_field() ?><button class="admin-button admin-button--quiet" type="submit">خروج امن</button></form></section>

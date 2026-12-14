@@ -3,7 +3,7 @@
 ?>
 <header class="admin-head">
     <div><div class="admin-brand">گیسو بیوتی · مدیریت فروشگاه</div><h1>پنل مدیریت</h1></div>
-    <form method="post" action="<?= e(url('/admin/logout')) ?>"><?= csrf_field() ?><button class="admin-button admin-button--quiet" type="submit">خروج امن</button></form>
+    <form method="post" action="<?= e(url('/admin/logout')) ?>"><?= admin_csrf_field() ?><button class="admin-button admin-button--quiet" type="submit">خروج امن</button></form>
 </header>
 <?php if (is_string($notice) && $notice !== ''): ?><div class="admin-notice" role="status"><?= e($notice) ?></div><?php endif; ?>
 <section class="admin-card">

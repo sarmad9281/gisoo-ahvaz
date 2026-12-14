@@ -32,7 +32,7 @@ final class AdminController extends Controller
             $this->renderPage('login', ['title' => 'ورود مدیر | گیسو بیوتی', 'configured' => false, 'notice' => null], 503);
             return;
         }
-        if (!csrf_verify()) {
+        if (!admin_csrf_verify()) {
             $this->renderPage('login', [
                 'title' => 'ورود مدیر | گیسو بیوتی', 'configured' => true,
                 'notice' => 'درخواست نامعتبر است؛ صفحه را تازه‌سازی و دوباره تلاش کنید.',
@@ -71,17 +71,17 @@ final class AdminController extends Controller
             return;
         }
 
-        if (!session_regenerate_id(true)) {
+        if (!Cart::regenerateSessionIdPreservingGuestCart()) {
             $this->loginError('ساخت نشست امن انجام نشد. دوباره تلاش کنید.', 503);
             return;
         }
-        unset($_SESSION['_csrf_token'], $_SESSION['_admin_notice']);
+        unset($_SESSION['_admin_csrf_token'], $_SESSION['_admin_notice']);
         $now = time();
         $_SESSION['admin_authenticated'] = true;
         $_SESSION['admin_identity'] = $config['fingerprint'];
         $_SESSION['admin_started_at'] = $now;
         $_SESSION['admin_last_activity'] = $now;
-        csrf_token();
+        admin_csrf_token();
         redirect('/admin');
     }
 
@@ -91,20 +91,20 @@ final class AdminController extends Controller
         if (!$this->requireAdmin()) {
             return;
         }
-        if (!csrf_verify()) {
+        if (!admin_csrf_verify()) {
             $this->renderPage('dashboard', [
                 'title' => 'پنل مدیریت | گیسو بیوتی', 'notice' => 'درخواست خروج نامعتبر است؛ صفحه را تازه‌سازی کنید.',
             ], 419);
             return;
         }
         $this->clearAdminSession();
-        if (!session_regenerate_id(true)) {
+        if (!Cart::regenerateSessionIdPreservingGuestCart()) {
             $this->renderPage('unavailable', ['title' => 'سرویس موقتاً در دسترس نیست | گیسو بیوتی'], 503);
             return;
         }
-        unset($_SESSION['_csrf_token']);
+        unset($_SESSION['_admin_csrf_token']);
         $_SESSION['_admin_notice'] = 'از پنل مدیریت خارج شدید.';
-        csrf_token();
+        admin_csrf_token();
         redirect('/admin/login');
     }
 
@@ -138,7 +138,7 @@ final class AdminController extends Controller
         if (!$this->requireAdmin()) {
             return;
         }
-        if (!csrf_verify()) {
+        if (!admin_csrf_verify()) {
             try {
                 $this->renderSettings(AdminSettings::current(), ['_form' => 'درخواست نامعتبر است؛ صفحه را تازه‌سازی کنید.'], 419);
             } catch (Throwable $exception) {

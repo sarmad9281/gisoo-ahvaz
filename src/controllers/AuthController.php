@@ -93,7 +93,7 @@ final class AuthController extends Controller
                 password_hash($password, PASSWORD_DEFAULT),
                 password_hash($pin, PASSWORD_DEFAULT)
             );
-            $guestCartSessionId = session_id();
+            $guestCartSessionId = Cart::guestSessionIdForCurrent();
             session_regenerate_id(true);
             unset($_SESSION['_csrf_token']);
             $_SESSION['user_id'] = $userId;
@@ -166,7 +166,7 @@ final class AuthController extends Controller
             } catch (Throwable $maintenanceException) {
                 error_log('Customer auth maintenance failed: ' . get_class($maintenanceException));
             }
-            $guestCartSessionId = session_id();
+            $guestCartSessionId = Cart::guestSessionIdForCurrent();
             session_regenerate_id(true);
             unset($_SESSION['_csrf_token']);
             $_SESSION['user_id'] = (int) $user['id'];

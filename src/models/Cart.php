@@ -14,6 +14,81 @@ final class Cart
         return $userId !== null ? 'user:' . $userId : 'guest:' . session_id();
     }
 
+    /** Current guest-cart key, including a server-side fallback after a rotation DB failure. */
+    public static function guestSessionIdForCurrent(): string
+    {
+        $sessionId = session_id();
+        if (self::currentUserId() !== null) {
+            return $sessionId;
+        }
+        $fallback = $_SESSION['_guest_cart_session_id'] ?? null;
+        return is_string($fallback) && $fallback !== '' && strlen($fallback) <= 128
+            ? $fallback
+            : $sessionId;
+    }
+
+    /**
+     * Move a guest cart to the new PHP session ID after session fixation protection.
+     * Failure is non-destructive: callers keep the old key in server-side session state
+     * so the cart remains resolvable and can be retried by a later rotation.
+     */
+    public static function rebindGuestSession(string $previousSessionId, string $newSessionId): bool
+    {
+        if (self::currentUserId() !== null || $previousSessionId === '' || $newSessionId === ''
+            || strlen($previousSessionId) > 128 || strlen($newSessionId) > 128) {
+            return self::currentUserId() !== null;
+        }
+        if (hash_equals($previousSessionId, $newSessionId)) {
+            return true;
+        }
+        try {
+            $pdo = Database::connection();
+            if ($pdo === null) {
+                return false;
+            }
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare(
+                'UPDATE `carts` SET `session_id` = :new_session_id
+                 WHERE `session_id` = :old_session_id AND `user_id` IS NULL'
+            );
+            $stmt->execute([
+                ':new_session_id' => $newSessionId,
+                ':old_session_id' => $previousSessionId,
+            ]);
+            $pdo->commit();
+            self::invalidateCountCache();
+            return true;
+        } catch (Throwable $exception) {
+            if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            error_log('Guest cart session rebind failed (' . get_class($exception) . ').');
+            return false;
+        }
+    }
+
+    /** Rotate the PHP session ID and preserve the guest-cart database key without weakening fixation protection. */
+    public static function regenerateSessionIdPreservingGuestCart(): bool
+    {
+        $isCustomer = self::currentUserId() !== null;
+        $previousCartSessionId = self::guestSessionIdForCurrent();
+        if (!session_regenerate_id(true)) {
+            return false;
+        }
+        if ($isCustomer) {
+            // Customer carts are keyed by user_id; preserve any pending guest-cart fallback
+            // until customer login/logout flow can merge or resolve it.
+            return true;
+        }
+        if (self::rebindGuestSession($previousCartSessionId, session_id())) {
+            unset($_SESSION['_guest_cart_session_id']);
+        } elseif ($previousCartSessionId !== '') {
+            // The old session ID is no longer valid; this is only an internal cart lookup alias.
+            $_SESSION['_guest_cart_session_id'] = $previousCartSessionId;
+        }
+        return true;
+    }
+
     /** @return array<string, mixed>|null */
     public static function resolveCart(bool $create = false): ?array
     {
@@ -21,12 +96,25 @@ final class Cart
         if ($pdo === null) {
             return null;
         }
-        $sessionId = session_id();
+        $userId = self::currentUserId();
+        $sessionId = self::guestSessionIdForCurrent();
         if ($sessionId === '') {
             return null;
         }
-        $userId = self::currentUserId();
+        $currentSessionId = session_id();
         $cart = self::findCart($pdo, $userId, $sessionId);
+        if ($userId === null && $sessionId !== $currentSessionId) {
+            // A failed/ambiguous COMMIT may have moved the row despite an error response.
+            // Check the new key too before creating or returning an empty cart.
+            if ($cart === null) {
+                $cart = self::findCart($pdo, null, $currentSessionId);
+            }
+            if ($cart !== null) {
+                return $cart;
+            }
+            self::clearGuestSessionAlias($sessionId);
+            $sessionId = $currentSessionId;
+        }
         if ($cart !== null || !$create) {
             return $cart;
         }
@@ -312,8 +400,11 @@ final class Cart
     /** Merge a previous guest cart into a customer's single persistent cart; never block authentication. */
     public static function mergeGuestInto(int $userId, ?string $guestSessionId): void
     {
-        if ($userId < 1 || $guestSessionId === '') {
+        if ($userId < 1 || $guestSessionId === null || $guestSessionId === '') {
             return;
+        }
+        if ($guestSessionId === session_id()) {
+            $guestSessionId = self::guestSessionIdForCurrent();
         }
         $pdo = Database::connection();
         if ($pdo === null) {
@@ -329,6 +420,7 @@ final class Cart
             $guestCart = $guestStmt->fetch();
             if (!is_array($guestCart)) {
                 $pdo->commit();
+                self::clearGuestSessionAlias($guestSessionId);
                 return;
             }
             $guestCartId = (int) $guestCart['id'];
@@ -339,6 +431,7 @@ final class Cart
                     $assign->execute([':user_id' => $userId, ':cart_id' => $guestCartId]);
                     $pdo->commit();
                     self::invalidateCountCache();
+                    self::clearGuestSessionAlias($guestSessionId);
                     return;
                 } catch (PDOException $exception) {
                     if ((string) $exception->getCode() !== '23000') {
@@ -358,6 +451,7 @@ final class Cart
             $delete->execute([':cart_id' => $guestCartId]);
             $pdo->commit();
             self::invalidateCountCache();
+            self::clearGuestSessionAlias($guestSessionId);
         } catch (Throwable $exception) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
@@ -471,6 +565,14 @@ final class Cart
         $stmt->execute([':user_id' => $userId]);
         $row = $stmt->fetch();
         return is_array($row) ? $row : null;
+    }
+
+    private static function clearGuestSessionAlias(string $sessionId): void
+    {
+        $alias = $_SESSION['_guest_cart_session_id'] ?? null;
+        if (is_string($alias) && $alias !== '' && hash_equals($alias, $sessionId)) {
+            unset($_SESSION['_guest_cart_session_id']);
+        }
     }
 
     private static function mergeCartItems(PDO $pdo, int $targetCartId, int $guestCartId): void

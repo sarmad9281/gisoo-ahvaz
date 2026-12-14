@@ -89,7 +89,16 @@ function assertWorkerBlocked($parentSocket, PDO $observer): void
             return;
         }
         if ($state === false) {
-            throw new RuntimeException('Worker transaction ended before MySQL showed a lock wait.');
+            // A PHP worker can signal immediately before its first InnoDB statement; poll
+            // until MySQL registers it rather than treating that scheduling gap as failure.
+            $read = [$parentSocket];
+            $write = null;
+            $except = null;
+            $completed = stream_select($read, $write, $except, 0, 0);
+            if ($completed === 1) {
+                $result = trim((string) fgets($parentSocket));
+                throw new RuntimeException('Worker completed before MySQL showed a lock wait: ' . $result);
+            }
         }
         usleep(20000);
     } while (microtime(true) < $deadline);
@@ -197,6 +206,9 @@ function testCardFirstThenOrderGate(string $dsn, string $user, string $password,
         try {
             $order = testPdo($dsn, $user, $password, $isolation);
             $order->beginTransaction();
+            // Ensure the independent worker has registered its InnoDB transaction before
+            // the parent starts observing lock-wait state.
+            $order->query('SELECT COUNT(*) FROM `orders`')->fetchColumn();
             fwrite($childSocket, "ready\n");
             fflush($childSocket);
             if (fgets($childSocket) !== "go\n") {
