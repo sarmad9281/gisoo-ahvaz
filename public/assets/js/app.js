@@ -261,6 +261,49 @@
     $$('[data-close-login]').forEach((button) => button.addEventListener('click', closeLoginModal));
     loginModal?.addEventListener('click', (event) => { if (event.target === loginModal) closeLoginModal(); });
 
+    // Support floating action menu; the markup stays safely closed until JavaScript opens it.
+    const supportFab = $('[data-support-fab]');
+    const supportToggle = $('.support-fab__toggle', supportFab || document);
+    const supportMenu = $('.support-fab__menu', supportFab || document);
+    let supportCloseTimer = 0;
+    if (supportFab && supportToggle && supportMenu) {
+        const isSupportOpen = () => supportFab.classList.contains('is-open');
+        const openSupport = () => {
+            if (supportCloseTimer) window.clearTimeout(supportCloseTimer);
+            supportCloseTimer = 0;
+            supportMenu.hidden = false;
+            void supportMenu.offsetHeight;
+            supportFab.classList.add('is-open');
+            supportToggle.setAttribute('aria-expanded', 'true');
+        };
+        const closeSupport = (restoreFocus = false) => {
+            if (!isSupportOpen()) return;
+            supportFab.classList.remove('is-open');
+            supportToggle.setAttribute('aria-expanded', 'false');
+            if (restoreFocus) supportToggle.focus();
+            const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
+            if (reduced) {
+                supportMenu.hidden = true;
+                return;
+            }
+            supportCloseTimer = window.setTimeout(() => {
+                if (!isSupportOpen()) supportMenu.hidden = true;
+                supportCloseTimer = 0;
+            }, 520);
+        };
+        supportToggle.addEventListener('click', () => {
+            if (isSupportOpen()) closeSupport();
+            else openSupport();
+        });
+        supportMenu.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => closeSupport()));
+        document.addEventListener('click', (event) => {
+            if (isSupportOpen() && !supportFab.contains(event.target)) closeSupport();
+        });
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && isSupportOpen()) closeSupport(true);
+        });
+    }
+
     // Existing product-detail quantity and gallery interactions.
     $$('[data-qty]').forEach((button) => button.addEventListener('click', () => {
         const input = button.parentElement?.querySelector('input[type="number"]');

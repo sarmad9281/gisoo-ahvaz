@@ -290,6 +290,10 @@ final class SampleData
             'card_number'            => '۶۰۳۷-۹۹**-****-****',
             'card_owner'             => 'گیسو بیوتی',
             'shop_instagram_url'      => 'https://instagram.com/',
+            'support_fab_enabled'     => true,
+            'support_phone'           => '',
+            'support_whatsapp'        => '',
+            'support_instagram_url'   => '',
             'shop_map_url'            => 'https://maps.google.com/?q=Ahvaz',
             'shop_about'              => 'گیسو بیوتی، همراه تو برای انتخاب محصولات زیبایی باکیفیت و خریدی مطمئن.',
         ];
