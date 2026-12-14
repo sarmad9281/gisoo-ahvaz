@@ -38,7 +38,12 @@ final class PageController extends Controller
 
     public function contact(): void
     {
-        $this->placeholder('تماس با ما', 'فرم تماس و اطلاعات ارتباطی کامل در فاز ۵ اضافه می‌شود.', 'فاز ۵');
+        $this->render('pages/contact', [
+            'title' => 'تماس با ما | گیسو بیوتی',
+            'metaDescription' => 'راه‌های ارتباط با پشتیبانی گیسو بیوتی؛ مشاوره‌ی خرید، پیگیری سفارش و پاسخ به پرسش‌ها.',
+            'canonicalUrl' => url('/contact'),
+            'channels' => Support::channels(),
+        ]);
     }
 
     public function faq(): void
@@ -48,7 +53,10 @@ final class PageController extends Controller
 
     public function shippingPolicy(): void
     {
-        $this->placeholder('ارسال و تحویل', 'جزئیات ارسال داخل اهواز (اسنپ/پیک) و سایر شهرها (پست) در فاز ۵ منتشر می‌شود.', 'فاز ۵');
+        $this->render('pages/shipping-policy', [
+            'title' => 'ارسال و تحویل | گیسو بیوتی',
+            'canonicalUrl' => url('/policy/shipping'),
+        ]);
     }
 
     public function returnsPolicy(): void

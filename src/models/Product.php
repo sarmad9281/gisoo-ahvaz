@@ -110,6 +110,39 @@ final class Product
     }
 
     /**
+     * همه‌ی محصولات فعال با مرتب‌سازی.
+     * $sort: newest | cheapest | expensive | popular (پیش‌فرض: newest)
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function allActive(string $sort = 'newest'): array
+    {
+        $orderBy = match ($sort) {
+            'cheapest'  => 'COALESCE(NULLIF(p.sale_price_toman, 0), p.price_toman) ASC',
+            'expensive' => 'COALESCE(NULLIF(p.sale_price_toman, 0), p.price_toman) DESC',
+            'popular'   => 'p.is_featured DESC, p.created_at DESC',
+            default     => 'p.created_at DESC',
+        };
+
+        $pdo = Database::connection();
+        if ($pdo === null) {
+            $rows = array_values(array_filter(
+                SampleData::products(),
+                static fn (array $product): bool => (int) ($product['is_active'] ?? 0) === 1
+            ));
+            return self::sortSample($rows, $sort);
+        }
+
+        $stmt = $pdo->query(
+            'SELECT ' . self::COLUMNS . ' FROM `products` p
+             JOIN `categories` c ON c.id = p.category_id
+             WHERE p.is_active = 1
+             ORDER BY ' . $orderBy
+        );
+        return $stmt->fetchAll();
+    }
+
+    /**
      * محصولات یک دسته با مرتب‌سازی.
      * $sort: newest | cheapest | expensive | popular (پیش‌فرض: newest)
      *

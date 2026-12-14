@@ -107,7 +107,7 @@ foreach ($highlights as $highlight) {
                         <span class="eyebrow">تازه از راه رسیده</span>
                         <h2 id="newestTitle">جدیدترین‌های گیسو</h2>
                     </div>
-                    <a class="text-link" href="<?= e(url('/category/perfume')) ?>">دیدن محصولات <span aria-hidden="true">←</span></a>
+                    <a class="text-link" href="<?= e(url('/products')) ?>">دیدن محصولات <span aria-hidden="true">←</span></a>
                 </div>
                 <div class="horizontal-rail newest-rail" aria-label="جدیدترین محصولات">
                     <?php foreach ($newest as $newProduct): ?>

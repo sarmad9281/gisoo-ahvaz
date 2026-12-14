@@ -235,7 +235,7 @@
         touchStartX = null;
     }, { passive: true });
 
-    // Friendly login-required prompt for guest add-to-cart attempts.
+    // Wishlist login-required prompt (guest add-to-cart stays available).
     const loginModal = $('#loginRequiredModal');
     const productNameLabel = $('[data-login-product-name]', loginModal || document);
     const loginTitleLabel = $('[data-login-modal-title]', loginModal || document);
@@ -250,10 +250,13 @@
     $$('[data-login-required]').forEach((button) => button.addEventListener('click', () => {
         if (!loginModal) return;
         loginTrigger = button;
-        const productName = button.dataset.productName || 'محصول انتخابی';
-        if (productNameLabel) productNameLabel.textContent = productName;
-        if (loginTitleLabel) loginTitleLabel.textContent = button.dataset.loginTitle || 'برای افزودن به سبد وارد شو';
-        if (loginMessageLabel) loginMessageLabel.textContent = button.dataset.loginMessage || 'منتظرته؛ با ورود یا ثبت‌نام خریدت رو ادامه بده.';
+        const productName = button.dataset.productName || '';
+        if (productNameLabel) {
+            productNameLabel.textContent = productName;
+            productNameLabel.hidden = productName === '';
+        }
+        if (loginTitleLabel) loginTitleLabel.textContent = button.dataset.loginTitle || 'ورود به حساب گیسو';
+        if (loginMessageLabel) loginMessageLabel.textContent = button.dataset.loginMessage || 'برای ادامه وارد حساب کاربری شو.';
         loginModal.hidden = false;
         document.body.classList.add('viewer-open');
         $('[data-close-login]', loginModal)?.focus();

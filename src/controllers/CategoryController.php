@@ -23,11 +23,19 @@ final class CategoryController extends Controller
             $sort = 'newest';
         }
 
+        $categoryDescription = trim((string) ($category['description'] ?? ''));
+        if ($categoryDescription === '') {
+            $categoryDescription = 'محصولات دسته‌ی «' . (string) $category['name'] . '» در گیسو بیوتی.';
+        }
+
         $this->render('pages/category', [
-            'title'    => (string) $category['name'] . ' | گیسو بیوتی',
+            'title' => (string) $category['name'] . ' | گیسو بیوتی',
+            'metaDescription' => $categoryDescription,
+            'canonicalUrl' => url('/category/' . $slug),
+            'ogTitle' => (string) $category['name'],
             'category' => $category,
             'products' => Product::byCategory((int) $category['id'], $sort),
-            'sort'     => $sort,
+            'sort' => $sort,
         ]);
     }
 }

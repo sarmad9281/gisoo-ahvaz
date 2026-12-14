@@ -63,6 +63,7 @@ $isAuthenticated = !empty($_SESSION['user_id']);
         </div>
         <nav class="mobile-menu__nav">
             <a href="<?= e(url('/')) ?>">خانه</a>
+            <a href="<?= e(url('/products')) ?>">همه محصولات</a>
             <?php foreach ($navCategories as $category): ?>
                 <a href="<?= e(url('/category/' . $category['slug'])) ?>">
                     <img src="<?= e(asset((string) $category['image'])) ?>" alt="" aria-hidden="true">

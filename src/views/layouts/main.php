@@ -3,6 +3,15 @@
 /** @var string $title عنوان صفحه */
 $flash = flash_get();
 $supportFabVisible = Support::visible();
+$defaultDescription = 'گیسو بیوتی — فروشگاه آرایشی، بهداشتی، عطر و اکسسوری در اهواز. محصولات اورجینال با ضمانت اصالت کالا و ارسال سریع.';
+$pageDescription = is_string($metaDescription ?? null) && trim($metaDescription) !== '' ? trim($metaDescription) : $defaultDescription;
+$ogTitle = $ogTitle ?? $title ?? 'گیسو بیوتی';
+$ogType = in_array(($ogType ?? 'website'), ['website', 'product', 'article'], true) ? ($ogType ?? 'website') : 'website';
+$requestedImage = is_string($ogImage ?? null) ? ltrim($ogImage, '/') : '';
+$ogImagePath = $requestedImage !== '' && public_asset_path($requestedImage) !== null ? $requestedImage : 'img/hero.jpg';
+$ogImageUrl = absolute_url(asset($ogImagePath));
+$requestPath = parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+$ogUrl = absolute_url(is_string($canonicalUrl ?? null) && $canonicalUrl !== '' ? $canonicalUrl : (is_string($requestPath) ? $requestPath : '/'));
 ?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl">
@@ -10,14 +19,26 @@ $supportFabVisible = Support::visible();
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= e($title ?? 'گیسو بیوتی') ?></title>
-    <meta name="description" content="<?= e($metaDescription ?? 'گیسو بیوتی — فروشگاه آرایشی، بهداشتی، عطر و اکسسوری در اهواز. محصولات اورجینال با ضمانت اصالت کالا و ارسال سریع.') ?>">
+    <meta name="description" content="<?= e($pageDescription) ?>">
     <?php if (!empty($canonicalUrl)): ?><link rel="canonical" href="<?= e($canonicalUrl) ?>"><?php endif; ?>
+    <meta property="og:site_name" content="گیسو بیوتی">
+    <meta property="og:locale" content="fa_IR">
+    <meta property="og:type" content="<?= e($ogType) ?>">
+    <meta property="og:title" content="<?= e($ogTitle) ?>">
+    <meta property="og:description" content="<?= e($pageDescription) ?>">
+    <meta property="og:url" content="<?= e($ogUrl) ?>">
+    <meta property="og:image" content="<?= e($ogImageUrl) ?>">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="<?= e($ogTitle) ?>">
+    <meta name="twitter:description" content="<?= e($pageDescription) ?>">
+    <meta name="twitter:image" content="<?= e($ogImageUrl) ?>">
     <link rel="icon" type="image/svg+xml" href="<?= e(asset('img/favicon.svg')) ?>">
     <link rel="preload" href="<?= e(asset('fonts/Vazirmatn[wght].woff2')) ?>" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="<?= e(asset('css/style.css')) ?>">
     <link rel="stylesheet" href="<?= e(asset('css/homepage.css')) ?>">
     <link rel="stylesheet" href="<?= e(asset('css/wishlist-tabs.css')) ?>">
     <link rel="stylesheet" href="<?= e(asset('css/categories.css')) ?>">
+    <link rel="stylesheet" href="<?= e(asset('css/pages.css')) ?>">
     <?php if (str_ends_with((string) $file, '/pages/auth.php') || str_ends_with((string) $file, '/pages/auth-forgot.php')): ?>
         <link rel="stylesheet" href="<?= e(asset('css/auth.css')) ?>">
     <?php endif; ?>
