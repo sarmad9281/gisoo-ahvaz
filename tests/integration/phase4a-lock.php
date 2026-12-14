@@ -216,7 +216,11 @@ function testOrderFirstThenCardGuard(string $dsn, string $user, string $password
     SettingsOrderLock::acquire($order); // absent sentinel is inserted but remains uncommitted
     fwrite($parentSocket, "go\n");
     fflush($parentSocket);
-    assertWorkerBlocked($parentSocket, $order);
+    // Observe from a third, non-blocking connection rather than the transaction
+    // holding the sentinel; the observer must not reuse the holder's snapshot.
+    $observer = testPdo($dsn, $user, $password, $isolation);
+    assertWorkerBlocked($parentSocket, $observer);
+    unset($observer);
     $order->exec("INSERT INTO `orders` (`payment_method`) VALUES ('card_transfer')");
     $orderId = (string) $order->lastInsertId();
     $order->commit();
@@ -269,7 +273,11 @@ function testCardFirstThenOrderGate(string $dsn, string $user, string $password,
     SettingsOrderLock::acquire($cardChange); // absent sentinel is inserted but remains uncommitted
     fwrite($parentSocket, "go\n");
     fflush($parentSocket);
-    assertWorkerBlocked($parentSocket, $cardChange);
+    // Use a third observer connection; do not query lock metadata through the
+    // transaction that owns the mutex row.
+    $observer = testPdo($dsn, $user, $password, $isolation);
+    assertWorkerBlocked($parentSocket, $observer);
+    unset($observer);
     $cardChange->commit();
     $result = parentReadWorker($parentSocket, $pid);
     ensure($result === 'closed', $isolation . ': order transaction did not fail closed after acquiring the shared mutex.');
