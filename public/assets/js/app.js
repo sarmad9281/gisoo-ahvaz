@@ -59,29 +59,56 @@
         closeSearch();
     });
 
-    // Lightweight 3D depth follows the category rail's visible position.
-    const categoryRail = $('#categoryRail');
-    if (categoryRail) {
-        const cards = $$('[data-depth-card]', categoryRail);
+    // Shared, frame-throttled depth effect for homepage horizontal product/category rails.
+    const depthRailConfigs = [
+        { rail: $('#categoryRail'), selector: '[data-depth-card]', maxRotate: 9, centerScale: 1.035, edgeScale: 0.955, edgeOpacity: 0.84 },
+        { rail: $('.deal-rail'), selector: '.home-product-card', maxRotate: 8, centerScale: 1.03, edgeScale: 0.95, edgeOpacity: 0.82 },
+        { rail: $('.newest-rail'), selector: '.home-product-card', maxRotate: 8, centerScale: 1.03, edgeScale: 0.95, edgeOpacity: 0.82 },
+    ].filter((config) => config.rail).map((config) => ({
+        ...config,
+        cards: $$(config.selector, config.rail),
+    }));
+    const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
+    if (depthRailConfigs.length && !prefersReducedMotion) {
         let depthFrame = 0;
-        const updateDepth = () => {
+        const updateRailDepth = () => {
             depthFrame = 0;
-            const rail = categoryRail.getBoundingClientRect();
-            const center = rail.left + rail.width / 2;
-            cards.forEach((card) => {
-                const rect = card.getBoundingClientRect();
-                const offset = ((rect.left + rect.width / 2) - center) / Math.max(rail.width / 2, 1);
-                const limited = Math.max(-1, Math.min(1, offset));
-                card.style.setProperty('--depth-rotate', `${(-limited * 5).toFixed(2)}deg`);
-                card.style.setProperty('--depth-scale', (1 - Math.abs(limited) * 0.035).toFixed(3));
+            const updates = [];
+
+            // Read all geometry first, then write styles, avoiding layout read/write thrashing.
+            depthRailConfigs.forEach((config) => {
+                const railRect = config.rail.getBoundingClientRect();
+                if (railRect.width <= 0) return;
+                const railCenter = railRect.left + railRect.width / 2;
+                const radius = Math.max(railRect.width / 2, 1);
+
+                config.cards.forEach((card) => {
+                    const rect = card.getBoundingClientRect();
+                    const rawOffset = (rect.left + rect.width / 2 - railCenter) / radius;
+                    const offset = Math.max(-1, Math.min(1, rawOffset));
+                    const distance = Math.abs(offset);
+                    updates.push({
+                        card,
+                        rotate: (-offset * config.maxRotate).toFixed(2),
+                        scale: (config.centerScale - distance * (config.centerScale - config.edgeScale)).toFixed(3),
+                        opacity: (1 - distance * (1 - config.edgeOpacity)).toFixed(3),
+                    });
+                });
+            });
+
+            updates.forEach(({ card, rotate, scale, opacity }) => {
+                card.style.setProperty('--depth-rotate', `${rotate}deg`);
+                card.style.setProperty('--depth-scale', scale);
+                card.style.setProperty('--depth-opacity', opacity);
             });
         };
-        const scheduleDepth = () => {
-            if (!depthFrame) depthFrame = window.requestAnimationFrame(updateDepth);
+        const scheduleRailDepth = () => {
+            if (!depthFrame) depthFrame = window.requestAnimationFrame(updateRailDepth);
         };
-        categoryRail.addEventListener('scroll', scheduleDepth, { passive: true });
-        window.addEventListener('resize', scheduleDepth, { passive: true });
-        scheduleDepth();
+
+        depthRailConfigs.forEach(({ rail }) => rail.addEventListener('scroll', scheduleRailDepth, { passive: true }));
+        window.addEventListener('resize', scheduleRailDepth, { passive: true });
+        scheduleRailDepth();
     }
 
     // Weekend deal countdowns use server-generated Unix timestamps.
