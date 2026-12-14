@@ -3,6 +3,7 @@
 $navCategories = Category::allActive();
 $isAuthenticated = !empty($_SESSION['user_id']);
 ?>
+<?php require __DIR__ . '/announcement-bar.php'; ?>
 <header class="site-header" id="siteHeader">
     <div class="header-main container">
         <button class="icon-btn header__menu-btn" id="menuBtn" type="button" aria-label="باز کردن دسته‌بندی‌ها" aria-expanded="false" aria-controls="mobileMenu">
