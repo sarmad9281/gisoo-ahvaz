@@ -7,8 +7,14 @@ $announcementMessages = [
 ?>
 <div class="announcement-bar" aria-label="اطلاعیه‌های فروشگاه">
     <div class="announcement-bar__track">
-        <?php foreach ($announcementMessages as $announcementIndex => $announcementMessage): ?>
-            <span class="announcement-bar__item<?= $announcementIndex === 0 ? ' is-active' : '' ?>"><?= e($announcementMessage) ?></span>
-        <?php endforeach; ?>
+        <?php for ($halfIndex = 0; $halfIndex < 2; $halfIndex++): ?>
+            <div class="announcement-bar__half">
+                <?php for ($repeatIndex = 0; $repeatIndex < 3; $repeatIndex++): ?>
+                    <?php foreach ($announcementMessages as $announcementMessage): ?>
+                        <span class="announcement-bar__item"<?= $halfIndex === 0 && $repeatIndex === 0 ? '' : ' aria-hidden="true"' ?>><?= e($announcementMessage) ?></span>
+                    <?php endforeach; ?>
+                <?php endfor; ?>
+            </div>
+        <?php endfor; ?>
     </div>
 </div>
