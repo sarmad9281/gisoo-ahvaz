@@ -89,9 +89,17 @@ body.menu-open, body.viewer-open { overflow: hidden; }
 .horizontal-rail { display: flex; align-items: stretch; gap: 14px; overflow-x: auto; overflow-y: visible; padding: 10px 4px 20px; scroll-snap-type: x mandatory; overscroll-behavior-inline: contain; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .horizontal-rail > * { scroll-snap-align: start; }
 
-/* Category carousel with subtle perspective/depth on scroll */
-.category-rail { perspective: 1000px; transform-style: preserve-3d; padding-block: 13px 24px; }
-.home-category-card { --depth-rotate: 0deg; --depth-scale: 1; --depth-z: 0px; --depth-opacity: 1; position: relative; flex: 0 0 clamp(146px, 31vw, 190px); min-height: 190px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 11px; padding: 19px 13px 17px; border: 1px solid rgba(234,194,211,.72); border-radius: 26px; background: radial-gradient(circle at 30% 10%,#fff 0 10%,transparent 46%),linear-gradient(145deg,#fff 3%,#FFF0F6 65%,#FCE5EC); box-shadow: 0 14px 28px rgba(122,64,88,.10), inset 0 1px 0 #fff; text-align: center; transform: perspective(750px) translateZ(var(--depth-z)) rotateY(var(--depth-rotate)) scale(var(--depth-scale)); transform-origin: center; opacity: var(--depth-opacity, 1); transition: box-shadow .2s ease; }
+/* Keep end cards centered and fully reachable while preserving horizontal snap. */
+.category-rail, .deal-rail, .newest-rail { scroll-snap-type: x mandatory; }
+.category-rail { --rail-card-size: clamp(146px, 31vw, 190px); padding-inline: max(4px, calc((100% - var(--rail-card-size)) / 2)); scroll-padding-inline: max(4px, calc((100% - var(--rail-card-size)) / 2)); }
+.deal-rail { --rail-card-size: 226px; }
+.newest-rail { --rail-card-size: 218px; }
+.category-rail > * { scroll-snap-align: center; }
+.deal-rail > .home-product-card, .newest-rail > .home-product-card { scroll-snap-align: center; }
+
+/* Straight, smooth depth on the three homepage rails. */
+.category-rail { padding-block: 13px 24px; }
+.home-category-card { --depth-scale: 1; --depth-z: 0px; --depth-opacity: 1; position: relative; flex: 0 0 clamp(146px, 31vw, 190px); min-height: 190px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 11px; padding: 19px 13px 17px; border: 1px solid rgba(234,194,211,.72); border-radius: 26px; background: radial-gradient(circle at 30% 10%,#fff 0 10%,transparent 46%),linear-gradient(145deg,#fff 3%,#FFF0F6 65%,#FCE5EC); box-shadow: 0 14px 28px rgba(122,64,88,.10), inset 0 1px 0 #fff; text-align: center; transform: perspective(750px) translateZ(var(--depth-z)) scale(var(--depth-scale)); transform-origin: center; opacity: var(--depth-opacity, 1); transition: box-shadow .2s ease; }
 .home-category-card:hover { box-shadow: 0 19px 34px rgba(122,64,88,.17), inset 0 1px 0 #fff; }
 .home-category-card__art { width: 100px; height: 100px; display: grid; place-items: center; border-radius: 31px; background: linear-gradient(145deg,#fff,#FBE3ED); box-shadow: inset 0 4px 8px rgba(255,255,255,.95),0 11px 22px rgba(214,111,154,.15); }
 .home-category-card__art img { width: 78px; height: 78px; object-fit: contain; filter: drop-shadow(0 8px 9px rgba(176,80,125,.2)); }
@@ -108,15 +116,14 @@ body.menu-open, body.viewer-open { overflow: hidden; }
 .home-section-heading--deals h2 { color: #fff; }
 .deals-mark { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 18px; background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.3); font-size: 30px; font-weight: 900; transform: rotate(-8deg); }
 .deal-rail { margin-inline: -2px; }
-.deal-rail, .newest-rail { perspective: 950px; transform-style: preserve-3d; }
+.deal-rail, .newest-rail { padding-inline: max(4px, calc((100% - var(--rail-card-size)) / 2)); scroll-padding-inline: max(4px, calc((100% - var(--rail-card-size)) / 2)); }
 .deals-empty { padding: 22px; border: 1px dashed rgba(255,255,255,.48); border-radius: 20px; color: #fff; text-align: center; background: rgba(255,255,255,.1); }
 .home-product-card { flex: 0 0 218px; min-width: 0; overflow: hidden; display: flex; flex-direction: column; border: 1px solid rgba(235,203,216,.82); border-radius: 22px; background: #fff; box-shadow: 0 12px 28px rgba(50,20,34,.10); scroll-snap-align: start; }
 .deal-rail .home-product-card, .newest-rail .home-product-card {
-    --depth-rotate: 0deg;
     --depth-scale: 1;
     --depth-z: 0px;
     --depth-opacity: 1;
-    transform: perspective(760px) translateZ(var(--depth-z)) rotateY(var(--depth-rotate)) scale(var(--depth-scale));
+    transform: perspective(760px) translateZ(var(--depth-z)) scale(var(--depth-scale));
     transform-origin: center;
     opacity: var(--depth-opacity, 1);
 }
@@ -218,6 +225,9 @@ body.menu-open, body.viewer-open { overflow: hidden; }
     .story-highlight__title { font-size: 12px; }
     .home-section, .home-search-results { padding-block: 34px 46px; }
     .home-section-heading { margin-bottom: 22px; }
+    .category-rail { --rail-card-size: 198px; }
+    .deal-rail { --rail-card-size: 252px; }
+    .newest-rail { --rail-card-size: 245px; }
     .home-category-card { flex-basis: 198px; min-height: 220px; }
     .home-category-card__art { width: 118px; height: 118px; }
     .home-category-card__art img { width: 90px; height: 90px; }
@@ -241,6 +251,7 @@ body.menu-open, body.viewer-open { overflow: hidden; }
     .story-highlight { flex-basis: 70px; }
     .story-highlight__ring { width: 65px; height: 65px; }
     .home-product-card { flex-basis: 195px; }
+    .newest-rail { --rail-card-size: 195px; }
 }
 @media (prefers-reduced-motion: reduce) {
     .story-viewer__progress *, .mobile-menu, .home-category-card, .story-highlight__ring, .home-product-card__image img { animation: none !important; transition: none !important; }

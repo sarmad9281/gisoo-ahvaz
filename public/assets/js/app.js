@@ -61,9 +61,9 @@
 
     // Shared, frame-throttled depth effect for homepage horizontal product/category rails.
     const depthRailConfigs = [
-        { rail: $('#categoryRail'), selector: '[data-depth-card]', maxRotate: 13, centerScale: 1.045, edgeScale: 0.92, centerZ: 12, edgeZ: -26, edgeOpacity: 0.84 },
-        { rail: $('.deal-rail'), selector: '.home-product-card', maxRotate: 13, centerScale: 1.045, edgeScale: 0.92, centerZ: 12, edgeZ: -26, edgeOpacity: 0.82 },
-        { rail: $('.newest-rail'), selector: '.home-product-card', maxRotate: 13, centerScale: 1.045, edgeScale: 0.92, centerZ: 12, edgeZ: -26, edgeOpacity: 0.82 },
+        { rail: $('#categoryRail'), selector: '[data-depth-card]', centerScale: 1.045, edgeScale: 0.94, centerZ: 12, edgeZ: -20, edgeOpacity: 0.88 },
+        { rail: $('.deal-rail'), selector: '.home-product-card', centerScale: 1.045, edgeScale: 0.94, centerZ: 12, edgeZ: -20, edgeOpacity: 0.86 },
+        { rail: $('.newest-rail'), selector: '.home-product-card', centerScale: 1.045, edgeScale: 0.94, centerZ: 12, edgeZ: -20, edgeOpacity: 0.86 },
     ].filter((config) => config.rail).map((config) => ({
         ...config,
         cards: $$(config.selector, config.rail),
@@ -89,7 +89,6 @@
                     const distance = Math.abs(offset);
                     updates.push({
                         card,
-                        rotate: (offset * config.maxRotate).toFixed(2),
                         scale: (config.centerScale - distance * (config.centerScale - config.edgeScale)).toFixed(3),
                         z: (config.centerZ - distance * (config.centerZ - config.edgeZ)).toFixed(1),
                         opacity: (1 - distance * (1 - config.edgeOpacity)).toFixed(3),
@@ -97,8 +96,7 @@
                 });
             });
 
-            updates.forEach(({ card, rotate, scale, z, opacity }) => {
-                card.style.setProperty('--depth-rotate', `${rotate}deg`);
+            updates.forEach(({ card, scale, z, opacity }) => {
                 card.style.setProperty('--depth-scale', scale);
                 card.style.setProperty('--depth-z', `${z}px`);
                 card.style.setProperty('--depth-opacity', opacity);
