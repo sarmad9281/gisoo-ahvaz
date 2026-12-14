@@ -22,25 +22,88 @@ final class CheckoutController extends Controller
             if (Database::connection() === null) {
                 throw new RuntimeException('Checkout database unavailable.');
             }
+            $previewAddress = Checkout::clearShippingPreview();
             $user = User::findActiveCustomerById($userId);
             if ($user === null) {
                 redirect('/auth?return_to=%2Fcheckout');
             }
             $summary = Checkout::cartSummary();
             $old = [
-                'recipient_name' => (string) ($user['name'] ?? ''),
-                'recipient_mobile' => (string) ($user['mobile'] ?? ''),
-                'province' => $this->inputString($_GET['province'] ?? '', 100),
-                'city' => $this->inputString($_GET['city'] ?? '', 100),
-                'postal_code' => '', 'address_line' => '', 'note' => '',
+                'recipient_name' => (string) ($previewAddress['recipient_name'] ?? $user['name'] ?? ''),
+                'recipient_mobile' => (string) ($previewAddress['recipient_mobile'] ?? $user['mobile'] ?? ''),
+                'province' => (string) ($previewAddress['province'] ?? ''),
+                'city' => (string) ($previewAddress['city'] ?? ''),
+                'postal_code' => (string) ($previewAddress['postal_code'] ?? ''),
+                'address_line' => (string) ($previewAddress['address_line'] ?? ''),
+                'note' => (string) ($previewAddress['note'] ?? ''),
             ];
-            $old['province'] = $this->normalizeProvince($old['province']);
-            if ($old['province'] === 'خوزستان' && $old['city'] === '') {
-                $old['city'] = 'اهواز';
-            }
             $this->renderCheckout($summary, Checkout::cardTransferReady(), $old, [], 200);
         } catch (Throwable $exception) {
             error_log('Checkout page failed: ' . get_class($exception));
+            $this->renderUnavailable();
+        }
+    }
+
+    public function shippingPreview(): void
+    {
+        if (!is_string($_POST['_token'] ?? null) || !csrf_verify()) {
+            flash_set('error', 'درخواست نامعتبر است. لطفاً دوباره تلاش کنید.');
+            redirect('/checkout');
+        }
+        $userId = $this->sessionUserId();
+        if ($userId === null) {
+            redirect('/auth?return_to=%2Fcheckout');
+        }
+
+        try {
+            if (Database::connection() === null) {
+                throw new RuntimeException('Checkout database unavailable.');
+            }
+            Checkout::clearShippingPreview();
+            if (!Checkout::cardTransferReady()['ready']) {
+                flash_set('error', 'پرداخت هنوز فعال نشده است.');
+                redirect('/checkout');
+            }
+            $user = User::findActiveCustomerById($userId);
+            if ($user === null) {
+                redirect('/auth?return_to=%2Fcheckout');
+            }
+            $summary = Checkout::cartSummary();
+            $address = $this->oldInput($user);
+            if ($summary['items'] === []) {
+                $this->renderCheckout($summary, Checkout::cardTransferReady(), $address, ['_form' => 'سبد خرید خالی است یا محصولات آن قابل سفارش نیستند.'], 422);
+                return;
+            }
+
+            $errors = $this->validateAddress($address);
+            if ($errors !== []) {
+                $this->renderCheckout($summary, Checkout::cardTransferReady(), $address, $errors, 422);
+                return;
+            }
+            $shipping = Checkout::shippingFor($address['province'], $address['city']);
+            if ((int) $summary['subtotal'] > PHP_INT_MAX - $shipping['cost']) {
+                throw new RuntimeException('Checkout amount overflow.');
+            }
+            $previewToken = Checkout::rememberShippingPreview($address, [
+                'subtotal' => (int) $summary['subtotal'],
+                'shipping_method' => $shipping['method'],
+                'shipping_toman' => $shipping['cost'],
+            ]);
+            header('Cache-Control: no-store, private');
+            $this->render('pages/checkout-confirmation', [
+                'title' => 'بازبینی سفارش | گیسو بیوتی',
+                'metaDescription' => 'بازبینی مبلغ و اطلاعات سفارش پیش از ثبت نهایی.',
+                'canonicalUrl' => url('/checkout'),
+                'metaRobots' => 'noindex, nofollow',
+                'checkoutSummary' => $summary,
+                'checkoutAddress' => $address,
+                'checkoutShipping' => $shipping,
+                'checkoutTotal' => (int) $summary['subtotal'] + $shipping['cost'],
+                'checkoutPreviewToken' => $previewToken,
+                'cardTransfer' => Checkout::cardTransferReady(),
+            ]);
+        } catch (Throwable $exception) {
+            error_log('Checkout shipping preview failed: ' . get_class($exception));
             $this->renderUnavailable();
         }
     }
@@ -60,28 +123,42 @@ final class CheckoutController extends Controller
                 throw new RuntimeException('Checkout database unavailable.');
             }
             if (!Checkout::cardTransferReady()['ready']) {
+                Checkout::clearShippingPreview();
                 flash_set('error', 'پرداخت هنوز فعال نشده است.');
+                redirect('/checkout');
+            }
+            $previewToken = $_POST['preview_token'] ?? null;
+            $address = Checkout::shippingPreviewAddress($previewToken);
+            $quote = Checkout::shippingPreviewQuote($previewToken);
+            if ($address === null || $quote === null) {
+                flash_set('error', 'پیش‌نمایش نشانی منقضی یا نامعتبر است؛ دوباره آن را بررسی کنید.');
                 redirect('/checkout');
             }
             $user = User::findActiveCustomerById($userId);
             if ($user === null) {
+                Checkout::clearShippingPreview();
                 redirect('/auth?return_to=%2Fcheckout');
             }
             $summary = Checkout::cartSummary();
             if ($summary['items'] === []) {
-                $this->renderCheckout($summary, Checkout::cardTransferReady(), $this->oldInput($user), ['_form' => 'سبد خرید خالی است یا محصولات آن قابل سفارش نیستند.'], 422);
-                return;
+                Checkout::clearShippingPreview();
+                flash_set('error', 'سبد خرید خالی است یا محصولات آن دیگر قابل سفارش نیستند.');
+                redirect('/checkout');
             }
 
-            $address = $this->oldInput($user);
             $errors = $this->validateAddress($address);
             if ($errors !== []) {
-                $this->renderCheckout($summary, Checkout::cardTransferReady(), $address, $errors, 422);
-                return;
+                Checkout::clearShippingPreview();
+                flash_set('error', 'اطلاعات نشانی تغییر کرده است؛ دوباره آن را وارد کنید.');
+                redirect('/checkout');
             }
 
-            $created = Order::createFromCart($userId, $address);
+            $created = Order::createFromCart($userId, $address, $quote);
+            Checkout::clearShippingPreview();
             redirect('/order/success/' . rawurlencode($created['order_no']));
+        } catch (OrderQuoteChangedException) {
+            flash_set('error', 'مبلغ یا روش ارسال تغییر کرده است؛ لطفاً نشانی را دوباره بررسی و تأیید کنید.');
+            redirect('/checkout');
         } catch (DomainException) {
             flash_set('error', 'سبد خرید تغییر کرده است یا محصولات آن دیگر قابل سفارش نیستند. لطفاً سبد را بررسی کنید.');
             redirect('/checkout');
@@ -121,14 +198,6 @@ final class CheckoutController extends Controller
     /** @param array<string,mixed> $summary @param array<string,mixed> $cardTransfer @param array<string,string> $old @param array<string,string> $errors */
     private function renderCheckout(array $summary, array $cardTransfer, array $old, array $errors, int $status): void
     {
-        $shipping = null;
-        if (trim($old['province'] ?? '') !== '' && trim($old['city'] ?? '') !== '') {
-            try {
-                $shipping = Checkout::shippingFor($old['province'], $old['city']);
-            } catch (Throwable $exception) {
-                $errors['_form'] = 'محاسبه‌ی هزینه‌ی ارسال موقتاً در دسترس نیست.';
-            }
-        }
         $this->render('pages/checkout', [
             'title' => 'تسویه‌حساب | گیسو بیوتی',
             'metaDescription' => 'ثبت سفارش و تکمیل خرید از گیسو بیوتی؛ اطلاعات گیرنده، روش ارسال و پرداخت کارت‌به‌کارت.',
@@ -137,7 +206,6 @@ final class CheckoutController extends Controller
             'cardTransfer' => $cardTransfer,
             'checkoutOld' => $old,
             'checkoutErrors' => $errors,
-            'checkoutShipping' => $shipping,
             'checkoutProvinces' => self::PROVINCES,
         ], $status);
     }

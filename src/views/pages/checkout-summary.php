@@ -13,6 +13,6 @@
         <?php endforeach; ?>
     </div>
     <div class="checkout-total-row"><span>جمع اقلام</span><strong><?= e(toman($subtotal)) ?></strong></div>
-    <div class="checkout-total-row"><span>هزینه‌ی ارسال<?= $hasPlace ? ' (' . e($checkoutShipping['label']) . ')' : '' ?></span><strong><?= $hasPlace ? e(toman($shippingCost)) : (!$ready ? 'در مرحله‌ی ثبت سفارش محاسبه می‌شود' : 'بعد از انتخاب شهر محاسبه می‌شود') ?></strong></div>
-    <div class="checkout-total-row checkout-total-row--grand"><span>مبلغ نهایی<?= $hasPlace ? '' : ' + هزینه ارسال' ?></span><strong><?= $hasPlace ? e(toman($grandTotal)) : e(toman($subtotal)) ?></strong></div>
+    <div class="checkout-total-row"><span>هزینه‌ی ارسال</span><strong>پس از تأیید نشانی محاسبه می‌شود</strong></div>
+    <div class="checkout-total-row checkout-total-row--grand"><span>مبلغ نهایی</span><strong>پس از محاسبه‌ی ارسال نمایش داده می‌شود</strong></div>
 </aside>

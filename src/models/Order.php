@@ -2,13 +2,17 @@
 
 declare(strict_types=1);
 
+final class OrderQuoteChangedException extends RuntimeException
+{
+}
+
 /** Order persistence, including the atomic checkout transaction. */
 final class Order
 {
     /** @param array<string,string|null> $address
      *  @return array{id:int,order_no:string,items:array<int,array<string,mixed>>}
      */
-    public static function createFromCart(int $userId, array $address): array
+    public static function createFromCart(int $userId, array $address, array $expectedQuote): array
     {
         $pdo = Database::connection();
         if ($pdo === null || $userId < 1) {
@@ -65,11 +69,15 @@ final class Order
             $province = trim((string) ($address['province'] ?? ''));
             $city = trim((string) ($address['city'] ?? ''));
             $shipping = Checkout::shippingFor($province, $city);
+            if ((int) ($expectedQuote['subtotal'] ?? -1) !== $subtotal
+                || (string) ($expectedQuote['shipping_method'] ?? '') !== $shipping['method']
+                || (int) ($expectedQuote['shipping_toman'] ?? -1) !== $shipping['cost']) {
+                throw new OrderQuoteChangedException('Order quote changed after preview.');
+            }
             if ($subtotal > PHP_INT_MAX - $shipping['cost']) {
                 throw new RuntimeException('Order amount overflow.');
             }
             $total = $subtotal + $shipping['cost'];
-            $orderNo = self::generateOrderNo($pdo);
 
             $insertOrder = $pdo->prepare(
                 'INSERT INTO `orders` (`order_no`,`user_id`,`status`,`payment_method`,`payment_status`,
@@ -79,8 +87,7 @@ final class Order
                  :subtotal,0,:shipping,:total,:shipping_method,:recipient_name,:recipient_mobile,
                  :province,:city,:address_line,:postal_code,:note)'
             );
-            $insertOrder->execute([
-                ':order_no' => $orderNo,
+            $orderParams = [
                 ':user_id' => $userId,
                 ':subtotal' => $subtotal,
                 ':shipping' => $shipping['cost'],
@@ -93,7 +100,13 @@ final class Order
                 ':address_line' => (string) $address['address_line'],
                 ':postal_code' => $address['postal_code'] !== '' ? (string) $address['postal_code'] : null,
                 ':note' => $address['note'] !== '' ? (string) $address['note'] : null,
-            ]);
+            ];
+            $orderNo = self::insertOrderWithRetry(
+                static fn(): string => self::generateOrderNo($pdo),
+                static function (string $candidate) use ($insertOrder, $orderParams): void {
+                    $insertOrder->execute([':order_no' => $candidate] + $orderParams);
+                }
+            );
             $orderId = (int) $pdo->lastInsertId();
 
             $insertItem = $pdo->prepare(
@@ -159,6 +172,32 @@ final class Order
         $items->execute([':order_id' => (int) $order['id']]);
         $order['items'] = $items->fetchAll();
         return $order;
+    }
+
+    /** Retry only a MySQL duplicate-key violation of uq_orders_order_no. */
+    private static function insertOrderWithRetry(callable $generateOrderNo, callable $insertOrder): string
+    {
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $orderNo = $generateOrderNo();
+            try {
+                $insertOrder($orderNo);
+                return $orderNo;
+            } catch (PDOException $exception) {
+                if (!self::isOrderNoUniqueViolation($exception)) {
+                    throw $exception;
+                }
+            }
+        }
+        throw new RuntimeException('Could not insert order after repeated order-number collisions.');
+    }
+
+    private static function isOrderNoUniqueViolation(PDOException $exception): bool
+    {
+        $info = $exception->errorInfo;
+        if (!is_array($info) || (string) ($info[0] ?? '') !== '23000' || (int) ($info[1] ?? 0) !== 1062) {
+            return false;
+        }
+        return str_contains((string) ($info[2] ?? ''), 'uq_orders_order_no');
     }
 
     private static function generateOrderNo(PDO $pdo): string

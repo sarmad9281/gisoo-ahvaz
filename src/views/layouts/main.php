@@ -55,7 +55,7 @@ if ($requestedOgUrl === false) {
     <?php if (str_ends_with((string) $file, '/pages/cart.php')): ?>
         <link rel="stylesheet" href="<?= e(asset('css/cart.css')) ?>">
     <?php endif; ?>
-    <?php if (str_ends_with((string) $file, '/pages/checkout.php') || str_ends_with((string) $file, '/pages/order-success.php')): ?>
+    <?php if (str_ends_with((string) $file, '/pages/checkout.php') || str_ends_with((string) $file, '/pages/checkout-confirmation.php') || str_ends_with((string) $file, '/pages/order-success.php')): ?>
         <link rel="stylesheet" href="<?= e(asset('css/cart.css')) ?>">
         <link rel="stylesheet" href="<?= e(asset('css/checkout.css')) ?>">
     <?php endif; ?>

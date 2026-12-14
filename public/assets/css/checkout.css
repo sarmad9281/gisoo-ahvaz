@@ -59,6 +59,16 @@
 .order-success__payment { align-self: start; }
 .order-success__amount { display: block; margin: -6px 0 12px; color: #b74b79; font-size: 20px; }
 .order-success__payment p { font-size: 13px; line-height: 1.9; overflow-wrap: anywhere; }
+.checkout-confirmation__details, .checkout-confirmation__payment { min-width: 0; padding: 18px; }
+.checkout-confirmation__details h2, .checkout-confirmation__payment h2 { margin: 0 0 14px; font-size: 17px; }
+.checkout-confirmation__address { display: grid; gap: 7px; margin: 0 0 22px; }
+.checkout-confirmation__address div { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid #f1e9ed; padding: 8px 0; font-size: 12px; }
+.checkout-confirmation__address dt { flex: 0 0 82px; color: #827982; }
+.checkout-confirmation__address dd { min-width: 0; margin: 0; color: #403640; overflow-wrap: anywhere; }
+.checkout-confirmation__payment small { display: block; margin: 12px 0 16px; color: #817780; font-size: 12px; line-height: 1.9; }
+.checkout-confirmation__actions { margin-top: 16px; }
+.checkout-confirmation__actions .btn, .checkout-confirmation__edit { display: flex; width: 100%; min-height: 48px; align-items: center; justify-content: center; text-align: center; text-decoration: none; }
+.checkout-confirmation__edit { margin-top: 10px; padding: 12px 16px; }
 @media (min-width: 640px) {
     .checkout-page { padding-top: 34px; }
     .checkout-field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

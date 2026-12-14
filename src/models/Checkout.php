@@ -34,6 +34,77 @@ final class Checkout
         return ['ready' => true, 'card_number' => fa_num($display), 'card_owner' => $cardOwner, 'reason' => null];
     }
 
+    /** Store a validated address snapshot in the server-side session for the confirmation step. */
+    public static function rememberShippingPreview(array $address, array $quote): string
+    {
+        $token = bin2hex(random_bytes(32));
+        $_SESSION['_checkout_shipping_preview'] = [
+            'token' => $token,
+            'address' => $address,
+            'quote' => [
+                'subtotal' => (int) ($quote['subtotal'] ?? 0),
+                'shipping_method' => (string) ($quote['shipping_method'] ?? ''),
+                'shipping_toman' => (int) ($quote['shipping_toman'] ?? -1),
+            ],
+        ];
+        return $token;
+    }
+
+    /** @return array<string,string>|null */
+    public static function shippingPreviewAddress(mixed $token): ?array
+    {
+        $preview = self::shippingPreview($token);
+        if ($preview === null || !is_array($preview['address'] ?? null)) {
+            return null;
+        }
+        foreach ($preview['address'] as $value) {
+            if (!is_string($value)) {
+                return null;
+            }
+        }
+        return $preview['address'];
+    }
+
+    /** @return array{subtotal:int,shipping_method:string,shipping_toman:int}|null */
+    public static function shippingPreviewQuote(mixed $token): ?array
+    {
+        $preview = self::shippingPreview($token);
+        $quote = $preview['quote'] ?? null;
+        if (!is_array($quote) || !is_int($quote['subtotal'] ?? null)
+            || !is_string($quote['shipping_method'] ?? null) || !is_int($quote['shipping_toman'] ?? null)) {
+            return null;
+        }
+        return $quote;
+    }
+
+    /** Clear the quote while optionally returning its address for the editable form. */
+    public static function clearShippingPreview(): ?array
+    {
+        $preview = $_SESSION['_checkout_shipping_preview'] ?? null;
+        unset($_SESSION['_checkout_shipping_preview']);
+        $address = is_array($preview) && is_array($preview['address'] ?? null) ? $preview['address'] : null;
+        if ($address === null) {
+            return null;
+        }
+        foreach ($address as $value) {
+            if (!is_string($value)) {
+                return null;
+            }
+        }
+        return $address;
+    }
+
+    /** @return array<string,mixed>|null */
+    private static function shippingPreview(mixed $token): ?array
+    {
+        $preview = $_SESSION['_checkout_shipping_preview'] ?? null;
+        if (!is_string($token) || !is_array($preview) || !is_string($preview['token'] ?? null)
+            || !hash_equals($preview['token'], $token)) {
+            return null;
+        }
+        return $preview;
+    }
+
     /** @return array{method:string,cost:int,label:string} */
     public static function shippingFor(string $province, string $city): array
     {
