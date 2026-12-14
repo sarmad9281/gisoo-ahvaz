@@ -29,9 +29,12 @@ $router->get('/category/{slug}', [CategoryController::class, 'show']);
 $router->get('/product/{slug}', [ProductController::class, 'show']);
 
 // سبد / تسویه (فاز ۲)
-$router->get('/cart', [PageController::class, 'cart']);
+$router->get('/cart', [CartController::class, 'index']);
 $router->get('/checkout', [PageController::class, 'checkout']);
-$router->post('/cart/add', [PageController::class, 'cartAdd']);
+$router->post('/cart/add', [CartController::class, 'add']);
+$router->post('/cart/update', [CartController::class, 'update']);
+$router->post('/cart/remove', [CartController::class, 'remove']);
+$router->post('/cart/clear', [CartController::class, 'clear']);
 
 // Customer authentication (mobile + password)
 $router->get('/auth', [AuthController::class, 'show']);
