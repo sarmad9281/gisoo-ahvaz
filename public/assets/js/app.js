@@ -69,6 +69,19 @@
         cards: $$(config.selector, config.rail),
     }));
     const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
+    const announcementBar = $('.announcement-bar');
+    if (announcementBar && !prefersReducedMotion) {
+        const announcementItems = $$('.announcement-bar__item', announcementBar);
+        if (announcementItems.length > 1) {
+            let activeAnnouncement = announcementItems.findIndex((item) => item.classList.contains('is-active'));
+            if (activeAnnouncement < 0) activeAnnouncement = 0;
+            window.setInterval(() => {
+                announcementItems[activeAnnouncement].classList.remove('is-active');
+                activeAnnouncement = (activeAnnouncement + 1) % announcementItems.length;
+                announcementItems[activeAnnouncement].classList.add('is-active');
+            }, 4000);
+        }
+    }
     if (depthRailConfigs.length && !prefersReducedMotion) {
         let depthFrame = 0;
         const updateRailDepth = () => {
