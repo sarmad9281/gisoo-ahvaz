@@ -6,7 +6,7 @@ if ($basePath !== '' && ($tabPath === $basePath || str_starts_with($tabPath, $ba
 }
 $tabPath = '/' . trim($tabPath, '/');
 $tabPath = $tabPath === '/' ? '/' : rtrim($tabPath, '/');
-$cartCount = max(0, (int) ($_SESSION['cart_count'] ?? 0));
+$cartCount = Cart::countForCurrentKey();
 $isHomeTab = $tabPath === '/';
 $isCategoryTab = $tabPath === '/categories' || str_starts_with($tabPath, '/category/');
 $isCartTab = $tabPath === '/cart';

@@ -41,15 +41,12 @@ $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/');
             </div>
         <?php endif; ?>
         <?php if ($stock > 0): ?>
-            <?php if ($isAuthenticated): ?>
-                <form method="post" action="<?= e(url('/cart/add')) ?>" class="home-product-card__action">
-                    <?= csrf_field() ?>
-                    <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
-                    <button class="home-add-button" type="submit">افزودن به سبد</button>
-                </form>
-            <?php else: ?>
-                <button class="home-add-button" type="button" data-login-required data-product-name="<?= e($product['name']) ?>">افزودن به سبد</button>
-            <?php endif; ?>
+            <form method="post" action="<?= e(url('/cart/add')) ?>" class="home-product-card__action">
+                <?= csrf_field() ?>
+                <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
+                <input type="hidden" name="return_to" value="<?= e((string) ($_SERVER['REQUEST_URI'] ?? '/')) ?>">
+                <button class="home-add-button" type="submit">افزودن به سبد</button>
+            </form>
         <?php else: ?>
             <button class="home-add-button" type="button" disabled>ناموجود</button>
         <?php endif; ?>

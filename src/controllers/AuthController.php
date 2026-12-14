@@ -93,10 +93,16 @@ final class AuthController extends Controller
                 password_hash($password, PASSWORD_DEFAULT),
                 password_hash($pin, PASSWORD_DEFAULT)
             );
+            $guestCartSessionId = session_id();
             session_regenerate_id(true);
             unset($_SESSION['_csrf_token']);
             $_SESSION['user_id'] = $userId;
             $_SESSION['user_session_version'] = 1;
+            try {
+                Cart::mergeGuestInto($userId, $guestCartSessionId);
+            } catch (Throwable $cartException) {
+                error_log('Guest cart merge after registration failed: ' . get_class($cartException));
+            }
             flash_set('success', 'حساب کاربری شما ساخته شد. خوش آمدید!');
             redirect($returnTo);
         } catch (UserMobileAlreadyExistsException) {
@@ -160,10 +166,16 @@ final class AuthController extends Controller
             } catch (Throwable $maintenanceException) {
                 error_log('Customer auth maintenance failed: ' . get_class($maintenanceException));
             }
+            $guestCartSessionId = session_id();
             session_regenerate_id(true);
             unset($_SESSION['_csrf_token']);
             $_SESSION['user_id'] = (int) $user['id'];
             $_SESSION['user_session_version'] = (int) $user['session_version'];
+            try {
+                Cart::mergeGuestInto((int) $user['id'], $guestCartSessionId);
+            } catch (Throwable $cartException) {
+                error_log('Guest cart merge after login failed: ' . get_class($cartException));
+            }
             flash_set('success', 'با موفقیت وارد حساب کاربری شدید.');
             redirect($returnTo);
         } catch (Throwable $exception) {
@@ -183,6 +195,7 @@ final class AuthController extends Controller
         }
 
         unset($_SESSION['user_id'], $_SESSION['user_session_version'], $_SESSION['customer_name'], $_SESSION['customer_mobile'], $_SESSION['customer_authenticated']);
+        $_SESSION['cart_count'] = 0;
         session_regenerate_id(true);
         unset($_SESSION['_csrf_token']);
         flash_set('success', 'از حساب کاربری خارج شدید.');

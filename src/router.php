@@ -7,7 +7,7 @@ declare(strict_types=1);
  *
  * مثال:
  *   $router->get('/category/{slug}', [CategoryController::class, 'show']);
- *   $router->post('/cart/add', [PageController::class, 'cartAdd']);
+ *   $router->post('/cart/add', [CartController::class, 'add']);
  */
 
 final class Router
