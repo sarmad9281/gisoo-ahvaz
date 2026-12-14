@@ -79,12 +79,20 @@ function assertWorkerBlocked($parentSocket, PDO $observer): void
     }
     $threadId = (int) $match[1];
     $query = $observer->prepare(
-        'SELECT `trx_state` FROM `information_schema`.`INNODB_TRX` WHERE `trx_mysql_thread_id` = :thread_id'
+        'SELECT `trx_state`, `trx_query`, `trx_wait_started`, `trx_requested_lock_id`
+         FROM `information_schema`.`INNODB_TRX` WHERE `trx_mysql_thread_id` = :thread_id'
     );
+    $lastObserved = 'not registered';
     $deadline = microtime(true) + 8.0;
     do {
         $query->execute([':thread_id' => $threadId]);
-        $state = $query->fetchColumn();
+        $transaction = $query->fetch();
+        $state = is_array($transaction) ? (string) $transaction['trx_state'] : false;
+        $lastObserved = is_array($transaction)
+            ? $state . '; query=' . (string) ($transaction['trx_query'] ?? '')
+                . '; wait_started=' . (string) ($transaction['trx_wait_started'] ?? '')
+                . '; lock_id=' . (string) ($transaction['trx_requested_lock_id'] ?? '')
+            : 'transaction not registered';
         if ($state === 'LOCK WAIT') {
             return;
         }
@@ -102,12 +110,12 @@ function assertWorkerBlocked($parentSocket, PDO $observer): void
         }
         usleep(20000);
     } while (microtime(true) < $deadline);
-    throw new RuntimeException('MySQL did not report the competing transaction waiting on the sentinel lock.');
+    throw new RuntimeException('MySQL did not report the competing transaction waiting on the sentinel lock; last observation: ' . $lastObserved);
 }
 
 function childWrite($socket, string $message): never
 {
-    fwrite($socket, $message . "\n");
+    @fwrite($socket, $message . "\n");
     fflush($socket);
     fclose($socket);
     exit(0);
@@ -157,13 +165,13 @@ function testOrderFirstThenCardGuard(string $dsn, string $user, string $password
             $cardChange = testPdo($dsn, $user, $password, $isolation);
             $cardChange->beginTransaction();
             $snapshotCount = (int) $cardChange->query('SELECT COUNT(*) FROM `orders`')->fetchColumn();
-            fwrite($childSocket, "ready\n");
-            fflush($childSocket);
+            @fwrite($childSocket, "ready\n");
+            @fflush($childSocket);
             if (fgets($childSocket) !== "go\n") {
                 throw new RuntimeException('Parent did not start the competing transaction.');
             }
-            fwrite($childSocket, "attempting:" . (string) $cardChange->query('SELECT CONNECTION_ID()')->fetchColumn() . "\n");
-            fflush($childSocket);
+            @fwrite($childSocket, "attempting:" . (string) $cardChange->query('SELECT CONNECTION_ID()')->fetchColumn() . "\n");
+            @fflush($childSocket);
             SettingsOrderLock::acquire($cardChange);
             $historical = $cardChange->query(
                 "SELECT `id` FROM `orders` WHERE `payment_method` = 'card_transfer' ORDER BY `id` ASC LIMIT 1 FOR UPDATE"
@@ -171,8 +179,8 @@ function testOrderFirstThenCardGuard(string $dsn, string $user, string $password
             $cardChange->commit();
             childWrite($childSocket, 'snapshot=' . $snapshotCount . ';current=' . ($historical === false ? 'none' : (string) $historical));
         } catch (Throwable $exception) {
-            fwrite($childSocket, 'error=' . get_class($exception) . "\n");
-            fflush($childSocket);
+            @fwrite($childSocket, 'error=' . get_class($exception) . "\n");
+            @fflush($childSocket);
             fclose($childSocket);
             exit(1);
         }
@@ -209,13 +217,13 @@ function testCardFirstThenOrderGate(string $dsn, string $user, string $password,
             // Ensure the independent worker has registered its InnoDB transaction before
             // the parent starts observing lock-wait state.
             $order->query('SELECT COUNT(*) FROM `orders`')->fetchColumn();
-            fwrite($childSocket, "ready\n");
-            fflush($childSocket);
+            @fwrite($childSocket, "ready\n");
+            @fflush($childSocket);
             if (fgets($childSocket) !== "go\n") {
                 throw new RuntimeException('Parent did not start the competing transaction.');
             }
-            fwrite($childSocket, "attempting:" . (string) $order->query('SELECT CONNECTION_ID()')->fetchColumn() . "\n");
-            fflush($childSocket);
+            @fwrite($childSocket, "attempting:" . (string) $order->query('SELECT CONNECTION_ID()')->fetchColumn() . "\n");
+            @fflush($childSocket);
             SettingsOrderLock::acquire($order);
             if (Checkout::salesEnabled()) {
                 $order->exec("INSERT INTO `orders` (`payment_method`) VALUES ('card_transfer')");
@@ -224,8 +232,8 @@ function testCardFirstThenOrderGate(string $dsn, string $user, string $password,
             $order->commit();
             childWrite($childSocket, 'closed');
         } catch (Throwable $exception) {
-            fwrite($childSocket, 'error=' . get_class($exception) . "\n");
-            fflush($childSocket);
+            @fwrite($childSocket, 'error=' . get_class($exception) . "\n");
+            @fflush($childSocket);
             fclose($childSocket);
             exit(1);
         }
