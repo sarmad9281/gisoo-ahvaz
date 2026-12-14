@@ -17,12 +17,19 @@ final class SettingsOrderLock
             throw new LogicException('The order/card mutex requires an active transaction.');
         }
 
-        // INSERT IGNORE safely establishes the mutex when absent. A conflicting insert
-        // waits for the creator, then the locking read obtains the current row version.
-        $insert = $pdo->prepare(
-            'INSERT IGNORE INTO `settings` (`key`, `value_json`) VALUES (:key, \'true\')'
-        );
-        $insert->execute([':key' => self::SENTINEL_KEY]);
+        // Avoid making every caller perform a conflicting INSERT against an already
+        // locked sentinel: MySQL 5.7 may wait in INSERT IGNORE's duplicate-key check
+        // before exposing the waiter in INNODB_TRX. A plain read is safe here; the
+        // following locking read serializes existing rows. If absent, INSERT IGNORE
+        // handles concurrent first-time creation, then the locking read gets the row.
+        $exists = $pdo->prepare('SELECT `key` FROM `settings` WHERE `key` = :key LIMIT 1');
+        $exists->execute([':key' => self::SENTINEL_KEY]);
+        if ($exists->fetchColumn() !== self::SENTINEL_KEY) {
+            $insert = $pdo->prepare(
+                'INSERT IGNORE INTO `settings` (`key`, `value_json`) VALUES (:key, \'true\')'
+            );
+            $insert->execute([':key' => self::SENTINEL_KEY]);
+        }
 
         $lock = $pdo->prepare('SELECT `key` FROM `settings` WHERE `key` = :key FOR UPDATE');
         $lock->execute([':key' => self::SENTINEL_KEY]);
