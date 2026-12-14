@@ -91,7 +91,7 @@ body.menu-open, body.viewer-open { overflow: hidden; }
 
 /* Category carousel with subtle perspective/depth on scroll */
 .category-rail { perspective: 1000px; transform-style: preserve-3d; padding-block: 13px 24px; }
-.home-category-card { --depth-rotate: 0deg; --depth-scale: 1; --depth-opacity: 1; position: relative; flex: 0 0 clamp(146px, 31vw, 190px); min-height: 190px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 11px; padding: 19px 13px 17px; border: 1px solid rgba(234,194,211,.72); border-radius: 26px; background: radial-gradient(circle at 30% 10%,#fff 0 10%,transparent 46%),linear-gradient(145deg,#fff 3%,#FFF0F6 65%,#FCE5EC); box-shadow: 0 14px 28px rgba(122,64,88,.10), inset 0 1px 0 #fff; text-align: center; transform: perspective(750px) rotateY(var(--depth-rotate)) scale(var(--depth-scale)); transform-origin: center; opacity: var(--depth-opacity, 1); transition: box-shadow .2s ease; }
+.home-category-card { --depth-rotate: 0deg; --depth-scale: 1; --depth-z: 0px; --depth-opacity: 1; position: relative; flex: 0 0 clamp(146px, 31vw, 190px); min-height: 190px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 11px; padding: 19px 13px 17px; border: 1px solid rgba(234,194,211,.72); border-radius: 26px; background: radial-gradient(circle at 30% 10%,#fff 0 10%,transparent 46%),linear-gradient(145deg,#fff 3%,#FFF0F6 65%,#FCE5EC); box-shadow: 0 14px 28px rgba(122,64,88,.10), inset 0 1px 0 #fff; text-align: center; transform: perspective(750px) translateZ(var(--depth-z)) rotateY(var(--depth-rotate)) scale(var(--depth-scale)); transform-origin: center; opacity: var(--depth-opacity, 1); transition: box-shadow .2s ease; }
 .home-category-card:hover { box-shadow: 0 19px 34px rgba(122,64,88,.17), inset 0 1px 0 #fff; }
 .home-category-card__art { width: 100px; height: 100px; display: grid; place-items: center; border-radius: 31px; background: linear-gradient(145deg,#fff,#FBE3ED); box-shadow: inset 0 4px 8px rgba(255,255,255,.95),0 11px 22px rgba(214,111,154,.15); }
 .home-category-card__art img { width: 78px; height: 78px; object-fit: contain; filter: drop-shadow(0 8px 9px rgba(176,80,125,.2)); }
@@ -114,8 +114,9 @@ body.menu-open, body.viewer-open { overflow: hidden; }
 .deal-rail .home-product-card, .newest-rail .home-product-card {
     --depth-rotate: 0deg;
     --depth-scale: 1;
+    --depth-z: 0px;
     --depth-opacity: 1;
-    transform: perspective(760px) rotateY(var(--depth-rotate)) scale(var(--depth-scale));
+    transform: perspective(760px) translateZ(var(--depth-z)) rotateY(var(--depth-rotate)) scale(var(--depth-scale));
     transform-origin: center;
     opacity: var(--depth-opacity, 1);
 }
