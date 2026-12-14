@@ -88,11 +88,20 @@ function assertWorkerBlocked($parentSocket, PDO $observer): void
         $query->execute([':thread_id' => $threadId]);
         $transaction = $query->fetch();
         $state = is_array($transaction) ? (string) $transaction['trx_state'] : false;
-        $lastObserved = is_array($transaction)
-            ? $state . '; query=' . (string) ($transaction['trx_query'] ?? '')
+        if (is_array($transaction)) {
+            $lastObserved = $state . '; query=' . (string) ($transaction['trx_query'] ?? '')
                 . '; wait_started=' . (string) ($transaction['trx_wait_started'] ?? '')
-                . '; lock_id=' . (string) ($transaction['trx_requested_lock_id'] ?? '')
-            : 'transaction not registered';
+                . '; lock_id=' . (string) ($transaction['trx_requested_lock_id'] ?? '');
+        } else {
+            $process = $observer->prepare(
+                'SELECT `COMMAND`, `STATE`, `INFO` FROM `information_schema`.`PROCESSLIST` WHERE `ID` = :thread_id'
+            );
+            $process->execute([':thread_id' => $threadId]);
+            $processRow = $process->fetch();
+            $lastObserved = is_array($processRow)
+                ? 'not in INNODB_TRX; process=' . json_encode($processRow, JSON_UNESCAPED_SLASHES)
+                : 'thread absent from INNODB_TRX and PROCESSLIST';
+        }
         if ($state === 'LOCK WAIT') {
             return;
         }
