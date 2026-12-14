@@ -260,10 +260,19 @@ try {
     foreach (['READ COMMITTED', 'REPEATABLE READ'] as $isolation) {
         $pdo = testPdo($dsn, $user, $password, $isolation);
         resetTables($pdo);
+        // Exercise absent-sentinel initialization once, then commit it before the race.
+        // Both independent contenders now block specifically on the same existing row's
+        // SELECT ... FOR UPDATE, not on unique-key/gap-lock timing during INSERT IGNORE.
+        $pdo->beginTransaction();
+        SettingsOrderLock::acquire($pdo);
+        $pdo->commit();
         unset($pdo);
         testOrderFirstThenCardGuard($dsn, $user, $password, $isolation);
         $pdo = testPdo($dsn, $user, $password, $isolation);
         resetTables($pdo);
+        $pdo->beginTransaction();
+        SettingsOrderLock::acquire($pdo);
+        $pdo->commit();
         unset($pdo);
         testCardFirstThenOrderGate($dsn, $user, $password, $isolation);
     }
