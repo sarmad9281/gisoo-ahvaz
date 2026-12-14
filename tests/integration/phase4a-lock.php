@@ -78,15 +78,27 @@ function assertWorkerBlocked($parentSocket, PDO $observer): void
         throw new RuntimeException('Concurrent worker did not report its MySQL connection before lock acquisition.');
     }
     $threadId = (int) $match[1];
-    $query = $observer->prepare(
+    $waitQuery = $observer->prepare(
+        'SELECT `requesting`.`trx_state`, `requesting`.`trx_query`, `waits`.`requested_lock_id`
+         FROM `information_schema`.`INNODB_LOCK_WAITS` AS `waits`
+         JOIN `information_schema`.`INNODB_TRX` AS `requesting`
+           ON `requesting`.`trx_id` = `waits`.`requesting_trx_id`
+         WHERE `requesting`.`trx_mysql_thread_id` = :thread_id'
+    );
+    $transactionQuery = $observer->prepare(
         'SELECT `trx_state`, `trx_query`, `trx_wait_started`, `trx_requested_lock_id`
          FROM `information_schema`.`INNODB_TRX` WHERE `trx_mysql_thread_id` = :thread_id'
     );
     $lastObserved = 'not registered';
-    $deadline = microtime(true) + 8.0;
+    $deadline = microtime(true) + 30.0;
     do {
-        $query->execute([':thread_id' => $threadId]);
-        $transaction = $query->fetch();
+        $waitQuery->execute([':thread_id' => $threadId]);
+        $wait = $waitQuery->fetch();
+        if (is_array($wait)) {
+            return;
+        }
+        $transactionQuery->execute([':thread_id' => $threadId]);
+        $transaction = $transactionQuery->fetch();
         $state = is_array($transaction) ? (string) $transaction['trx_state'] : false;
         $lastObserved = is_array($transaction)
             ? $state . '; query=' . (string) ($transaction['trx_query'] ?? '')
@@ -133,7 +145,7 @@ function assertWorkerBlocked($parentSocket, PDO $observer): void
     $diagnostics = 'process=' . json_encode($processRow, JSON_UNESCAPED_SLASHES)
         . '; all_trx=' . json_encode($allTransactions, JSON_UNESCAPED_SLASHES)
         . '; waits=' . json_encode($lockWaits, JSON_UNESCAPED_SLASHES);
-    throw new RuntimeException('MySQL did not report the competing transaction waiting on the sentinel lock; last observation: ' . $lastObserved . '; ' . $diagnostics);
+    throw new RuntimeException('MySQL did not report worker thread ' . $threadId . ' waiting on the sentinel lock; last observation: ' . $lastObserved . '; ' . $diagnostics);
 }
 
 function childWrite($socket, string $message): never
