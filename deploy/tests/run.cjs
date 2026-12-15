@@ -9,8 +9,14 @@
  *   - PHP runs through @php-wasm/node via deploy/tests/support/php-exec.cjs
  *     (no system PHP needed; needs `npm install` of the two dev packages).
  *   - HTTP requests are simulated by driving the installed gate/index.php with
- *     CGI-style superglobals plus the same .htaccess rules the host would apply
- *     (support/router.php) — this is a simulation, not a real Apache/LiteSpeed.
+ *     CGI-style superglobals (support/cgi-bin.php) — that is a simulation.
+ *   - `init`'s fail-closed barrier proof runs against a real HTTP server
+ *     stand-in (support/web-server.cjs) that applies the site's deployed
+ *     .htaccess files the way Apache does (gate/barrier rules, child .htaccess
+ *     overrides, mod_rewrite unavailable, .htaccess ignored).
+ *   - With GISOO_TEST_APACHE_BIN set, support/apache-test.cjs additionally runs
+ *     the same rules against a REAL Apache httpd 2.4 (PHP via a php-wasm CGI
+ *     wrapper, support/php-cgi.cjs). It is skipped otherwise.
  *   - Artifact provenance is verified against a local stand-in of the GitHub
  *     Git Data API (support/provenance-server.cjs + support/git-tree.cjs) via
  *     GISOO_RELEASE_API_BASE. Real git blob/tree SHAs are computed, so the PHP
@@ -39,6 +45,8 @@ const RELEASE_CLI = path.join(REPO, 'deploy', 'release.php');
 const PROVENANCE_SERVER = path.join(__dirname, 'support', 'provenance-server.cjs');
 const MKDB = path.join(__dirname, 'support', 'mkdb.php');
 const SCHEMA = path.join(REPO, 'database', 'schema.sql');
+const WEB_SERVER = path.join(__dirname, 'support', 'web-server.cjs');
+const APACHE_TEST = path.join(__dirname, 'support', 'apache-test.cjs');
 
 let passed = 0;
 let failed = 0;
@@ -223,6 +231,88 @@ async function startProvenanceServer() {
 }
 
 // ---------------------------------------------------------------------------
+// Web server stand-in (real HTTP for init's barrier proof)
+// ---------------------------------------------------------------------------
+
+const webDocrootFile = path.join(tmpBase, 'web-docroot.txt');
+const webModeFile = path.join(tmpBase, 'web-mode.txt');
+const webPortFile = path.join(tmpBase, 'web-port.txt');
+let webServer = null;
+let webBase = '';
+
+async function startWebServer() {
+  fs.writeFileSync(webModeFile, 'normal');
+  webServer = spawn(process.execPath, [WEB_SERVER, tmpBase, webPortFile], {
+    env: {
+      ...process.env,
+      WEB_DOCROOT_FILE: webDocrootFile,
+      WEB_MODE_FILE: webModeFile,
+    },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let stderr = '';
+  webServer.stderr.on('data', (d) => { stderr += d; });
+  const started = Date.now();
+  while (!fs.existsSync(webPortFile) && Date.now() - started < 20000) {
+    await sleep(50);
+  }
+  if (!fs.existsSync(webPortFile)) {
+    throw new Error('test web server did not start: ' + stderr.slice(0, 500));
+  }
+  webBase = 'http://127.0.0.1:' + fs.readFileSync(webPortFile, 'utf8').trim();
+}
+
+/** Point the test web server at a site's public_html (one site at a time). */
+function useSiteWebRoot(root) {
+  fs.writeFileSync(webDocrootFile, path.join(root, 'public_html'));
+}
+
+/** Switch the simulated web server behaviour: normal | no-rewrite | ignore-htaccess. */
+function setWebMode(mode) {
+  fs.writeFileSync(webModeFile, mode);
+}
+
+/**
+ * Real HTTP request through the test web server stand-in (applies the site's
+ * actual .htaccess rules, including the barrier rules that only the web server
+ * enforces). Switches the server's docroot to <root>/public_html first.
+ */
+async function webRequest(root, uri) {
+  useSiteWebRoot(root);
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: '127.0.0.1', port: Number(new URL(webBase).port), path: uri, method: 'GET', timeout: 60000 },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          text: Buffer.concat(chunks).toString('utf8'),
+        }));
+      }
+    );
+    req.on('timeout', () => { req.destroy(); reject(new Error('webRequest timeout for ' + uri)); });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+/**
+ * Every `init` call in this suite goes through the test web server: point it
+ * at the site's public_html and pass --web-url unless the caller set one.
+ */
+function prepareWebArgs(args) {
+  if (args[0] !== 'init') return args;
+  const rootArg = args.find((a) => a.startsWith('--root='));
+  if (rootArg) useSiteWebRoot(rootArg.slice('--root='.length));
+  if (!args.some((a) => a.startsWith('--web-url='))) {
+    args = [...args, '--web-url=' + webBase];
+  }
+  return args;
+}
+
+// ---------------------------------------------------------------------------
 // PHP execution helpers
 // ---------------------------------------------------------------------------
 
@@ -235,6 +325,7 @@ function baseEnv(extra = {}) {
 }
 
 function cli(args, env = {}) {
+  args = prepareWebArgs(args);
   const res = spawnSync(process.execPath, [PHP_EXEC, 'cli', RELEASE_CLI, ...args], {
     env: baseEnv(env),
     encoding: 'utf8',
@@ -247,6 +338,7 @@ function cli(args, env = {}) {
 }
 
 function cliAsync(args, env = {}) {
+  args = prepareWebArgs(args);
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [PHP_EXEC, 'cli', RELEASE_CLI, ...args], { env: baseEnv(env) });
     let stdout = '';
@@ -593,6 +685,120 @@ async function testInitInterruptions(registry) {
     check('recover keeps the gate barrier in place', httpRequest(path.join(root, 'public_html'), '/').status === 503);
     const resumed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=resume after recover', '--json']);
     check('init still resumable after recover', resumed.code === 0 && resumed.json.result === 'initialized', resumed.stdout + resumed.stderr);
+  }
+}
+
+async function testWebServerProof(registry) {
+  console.log('\n[test] init barrier proof through the real web server (unreachable, ignored .htaccess, no mod_rewrite, child overrides, crashes between gate writes)');
+
+  // 1) Web server unreachable: init stops BEFORE touching anything.
+  {
+    const root = createLegacySite({ withWellKnown: true });
+    const before = fs.readFileSync(path.join(root, 'app', 'config', 'config.local.php'), 'utf8');
+    const res = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=unreachable web server', '--web-url=http://127.0.0.1:1', '--json']);
+    check('init refused when the web server cannot be reached', res.code !== 0 && res.json && res.json.result === 'failed' && /web server/i.test(res.json.message || ''), res.stdout + res.stderr);
+    check('unreachable web server: no state/releases/shared created', !fs.existsSync(path.join(root, 'state')) && !fs.existsSync(path.join(root, 'releases')) && !fs.existsSync(path.join(root, 'shared')));
+    check('unreachable web server: legacy index.php/.htaccess untouched', fs.readFileSync(path.join(root, 'public_html', 'index.php'), 'utf8').includes('legacy entrypoint') && fs.readFileSync(path.join(root, 'public_html', '.htaccess'), 'utf8').includes('RewriteEngine On'));
+    check('unreachable web server: legacy config and uploads untouched', fs.readFileSync(path.join(root, 'app', 'config', 'config.local.php'), 'utf8') === before && fs.existsSync(path.join(root, 'public_html', 'uploads', 'real-upload.txt')));
+  }
+
+  // 2) Web server ignores .htaccess (AllowOverride None): the proof fails, no legacy file moves, and the failure message is honest about what is still exposed.
+  {
+    const root = createLegacySite({ withWellKnown: true });
+    setWebMode('ignore-htaccess');
+    try {
+      const res = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=htaccess ignored', '--json']);
+      check('init fails when the web server ignores .htaccess (barrier not proven)', res.code !== 0 && res.json && res.json.result === 'failed' && /through the web server failed/i.test(res.json.message || ''), res.stdout + res.stderr);
+      const state = readState(root);
+      check('ignored .htaccess: state failed, init incomplete, proof recorded as failed', state.status === 'failed' && state.init && state.init.complete === false && state.init.barrier_proof && state.init.barrier_proof.ok === false, JSON.stringify({ s: state.status, p: state.init && state.init.barrier_proof && state.init.barrier_proof.ok }));
+      check('ignored .htaccess: no legacy config/uploads/web-root file moved', fs.existsSync(path.join(root, 'app', 'config', 'config.local.php')) && !fs.existsSync(path.join(root, 'shared', 'config.local.php')) && fs.existsSync(path.join(root, 'public_html', 'uploads', 'real-upload.txt')) && fs.existsSync(path.join(root, 'public_html', 'assets', 'legacy.css')));
+      check('ignored .htaccess: probe files cleaned up from public_html', !fs.readdirSync(path.join(root, 'public_html')).some((f) => f.includes('__gisoo')), JSON.stringify(fs.readdirSync(path.join(root, 'public_html'))));
+      check('ignored .htaccess: error explains the web server must apply .htaccess', /AllowOverride|applies \.htaccess|ignores \.htaccess/i.test(res.json.message || ''), res.json && res.json.message);
+    } finally {
+      setWebMode('normal');
+    }
+    const resumed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=resume after fixing web server', '--json']);
+    check('init resumes and succeeds once the web server applies .htaccess', resumed.code === 0 && resumed.json && resumed.json.result === 'initialized' && resumed.json.resumed === true, resumed.stdout + resumed.stderr);
+    const state = readState(root);
+    check('resumed init records passing barter+gate proofs', state.init && state.init.barrier_proof && state.init.barrier_proof.ok === true && state.init.gate_proof && state.init.gate_proof.ok === true && state.init.barrier_proof.checks.length >= 10, JSON.stringify({ b: state.init.barrier_proof && state.init.barrier_proof.ok, g: state.init.gate_proof && state.init.gate_proof.ok }));
+    check('resumed init complete and closed', state.status === 'closed' && state.init.complete === true);
+  }
+
+  // 3) mod_rewrite unavailable: barrier rules fall back to deny-all (403) which is not the maintenance 503 -> proof fails, nothing moved, then resumes.
+  {
+    const root = createLegacySite({ withWellKnown: true });
+    setWebMode('no-rewrite');
+    try {
+      const res = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=no rewrite', '--json']);
+      check('init fails when mod_rewrite is unavailable (403, not the maintenance 503)', res.code !== 0 && res.json && res.json.result === 'failed' && /home_returns_maintenance/.test(res.json.message || ''), res.stdout + res.stderr);
+      check('no mod_rewrite: no legacy config/uploads/web-root file moved', fs.existsSync(path.join(root, 'app', 'config', 'config.local.php')) && !fs.existsSync(path.join(root, 'shared', 'config.local.php')) && fs.existsSync(path.join(root, 'public_html', 'uploads', 'real-upload.txt')) && fs.existsSync(path.join(root, 'public_html', 'assets', 'legacy.css')));
+      const state = readState(root);
+      check('no mod_rewrite: proof recorded with the failing check', state.init && state.init.barrier_proof && state.init.barrier_proof.ok === false && /home_returns_maintenance/.test(String(state.init.barrier_proof.error || '')), JSON.stringify(state.init && state.init.barrier_proof && state.init.barrier_proof.error));
+    } finally {
+      setWebMode('normal');
+    }
+    const resumed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=resume after enabling rewrite', '--json']);
+    check('init completes after mod_rewrite is back', resumed.code === 0 && resumed.json && resumed.json.result === 'initialized', resumed.stdout + resumed.stderr);
+  }
+
+  // 4) Child .htaccess that disables rewriting: refused before anything is written.
+  for (const [label, content] of [
+    ['RewriteEngine Off', "RewriteEngine Off\n"],
+    ['RewriteOptions IgnoreInherit', "RewriteEngine On\nRewriteOptions IgnoreInherit\n"],
+  ]) {
+    const root = createLegacySite();
+    fs.mkdirSync(path.join(root, 'public_html', 'legacy-dir'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'public_html', 'legacy-dir', '.htaccess'), content);
+    const res = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=child override', '--json']);
+    check('init refused while a child .htaccess has ' + label + ' (nothing changed)', res.code !== 0 && res.json && res.json.result === 'failed' && /child \.htaccess/i.test(res.json.message || '') && /legacy-dir\/\.htaccess/.test(res.json.message || ''), res.stdout + res.stderr);
+    check('child override (' + label + '): no state/releases/shared created and legacy intact', !fs.existsSync(path.join(root, 'state')) && !fs.existsSync(path.join(root, 'releases')) && fs.readFileSync(path.join(root, 'public_html', 'index.php'), 'utf8').includes('legacy entrypoint') && fs.existsSync(path.join(root, 'public_html', 'assets', 'legacy.css')));
+    // Removing the offending file allows init to proceed (the legacy uploads/.htaccess that only denies PHP is fine).
+    fs.unlinkSync(path.join(root, 'public_html', 'legacy-dir', '.htaccess'));
+    const ok = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=after removing override', '--json']);
+    check('init succeeds after the offending child .htaccess (' + label + ') is removed', ok.code === 0 && ok.json && ok.json.result === 'initialized', ok.stdout + ok.stderr);
+  }
+  {
+    // A legacy uploads/.htaccess that only denies PHP and disables indexes is NOT refused.
+    const root = createLegacySite();
+    const res = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=legacy uploads htaccess', '--json']);
+    check('init accepts the legacy uploads/.htaccess that only denies PHP execution', res.code === 0 && res.json && res.json.result === 'initialized', res.stdout + res.stderr);
+  }
+
+  // 5) Crash between the two installGate writes: the barrier keeps the site closed at the web-server level (no PHP runs), and resume completes.
+  {
+    const root = createLegacySite({ withWellKnown: true });
+    const crashed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=crash after barrier htaccess', '--json'], {
+      GISOO_RELEASE_TEST_FAILPOINTS: '1',
+      GISOO_RELEASE_FAILPOINT: 'crash_after_barrier_htaccess',
+    });
+    check('crash after barrier .htaccess write exits abnormally (87)', crashed.code === 87, 'code=' + crashed.code + ' ' + crashed.stderr);
+    check('after that crash: barrier .htaccess installed with mode marker', fs.readFileSync(path.join(root, 'public_html', '.htaccess'), 'utf8').includes('gisoo-gate-mode: barrier'));
+    check('after that crash: legacy index.php still in place (gate not yet written)', fs.readFileSync(path.join(root, 'public_html', 'index.php'), 'utf8').includes('legacy entrypoint'));
+    const after = await webRequest(root, '/');
+    check('after that crash: barrier closes every URL at the web-server level (503, no PHP runs)', after.status === 503 && !after.text.includes('legacy entrypoint'), 'status=' + after.status);
+    const legacyAsset = await webRequest(root, '/assets/legacy.css');
+    check('after that crash: legacy asset not served (503, content not leaked)', legacyAsset.status === 503 && !legacyAsset.text.includes('legacy asset'), 'status=' + legacyAsset.status);
+    const legacyIndex = await webRequest(root, '/index.php');
+    check('after that crash: legacy index.php not executed (web-server 503)', legacyIndex.status === 503, 'status=' + legacyIndex.status);
+    const resumed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=resume after barrier write crash', '--json']);
+    check('init resumes after crash between gate writes', resumed.code === 0 && resumed.json && resumed.json.result === 'initialized' && resumed.json.resumed === true, resumed.stdout + resumed.stderr);
+    const state = readState(root);
+    check('resumed after gate-write crash: complete, closed, gate rules active', state.status === 'closed' && state.init.complete === true && fs.readFileSync(path.join(root, 'public_html', '.htaccess'), 'utf8').includes('gisoo-gate-mode: gate'));
+  }
+  {
+    const root = createLegacySite({ withWellKnown: true });
+    const crashed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=crash between gate writes', '--json'], {
+      GISOO_RELEASE_TEST_FAILPOINTS: '1',
+      GISOO_RELEASE_FAILPOINT: 'crash_between_gate_writes',
+    });
+    check('crash between gate writes exits abnormally (87)', crashed.code === 87, 'code=' + crashed.code + ' ' + crashed.stderr);
+    check('after crash between writes: barrier .htaccess + gate index.php installed', fs.readFileSync(path.join(root, 'public_html', '.htaccess'), 'utf8').includes('gisoo-gate-mode: barrier') && fs.readFileSync(path.join(root, 'public_html', 'index.php'), 'utf8').includes('GISOO_RELEASE_GATE'));
+    const closed = await webRequest(root, '/');
+    check('after crash between writes: site still fails closed (503 via web server)', closed.status === 503 && !closed.text.includes('legacy entrypoint'), 'status=' + closed.status);
+    const resumed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=resume after between-writes crash', '--json']);
+    check('init resumes after crash between the two gate writes', resumed.code === 0 && resumed.json && resumed.json.result === 'initialized' && resumed.json.resumed === true, resumed.stdout + resumed.stderr);
+    const state = readState(root);
+    check('resumed: complete, closed, gate .htaccess applied', state.status === 'closed' && state.init.complete === true && fs.readFileSync(path.join(root, 'public_html', '.htaccess'), 'utf8').includes('gisoo-gate-mode: gate'));
   }
 }
 
@@ -1176,6 +1382,33 @@ async function testRestoreLegacyAndExtras(registry) {
   check('site closed again after re-init', httpRequest(path.join(root, 'public_html'), '/').status === 503);
 }
 
+async function testRealApacheRules() {
+  console.log('\n[test] real Apache httpd: gate/barrier .htaccess rules (dynamic route, static file, direct PHP, child rules, no mod_rewrite, .htaccess ignored)');
+  if (!process.env.GISOO_TEST_APACHE_BIN) {
+    console.log('  SKIP real Apache test (set GISOO_TEST_APACHE_BIN=/path/to/httpd to enable; support/apache-test.cjs)');
+    return;
+  }
+  const res = spawnSync(process.execPath, [APACHE_TEST], {
+    env: process.env,
+    encoding: 'utf8',
+    timeout: 300000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const lines = String(res.stdout || '').split(/\r?\n/);
+  let sawAny = false;
+  for (const line of lines) {
+    const m = line.match(/^\s+(PASS|FAIL) apache: (.*)$/);
+    if (!m) continue;
+    sawAny = true;
+    check('apache: ' + m[2], m[1] === 'PASS');
+  }
+  if (!sawAny) {
+    check('real Apache test produced results', false, (res.stdout || '').slice(0, 600) + (res.stderr || '').slice(0, 600));
+  }
+  const summary = lines.find((l) => l.startsWith('APACHE TESTS:'));
+  check('real Apache test suite exited cleanly', res.status === 0, 'exit=' + res.status + ' ' + (summary || '') + ' ' + String(res.stderr || '').slice(0, 400));
+}
+
 async function testSmokeCommand(registry, site, sha) {
   console.log('\n[test] smoke command over HTTP (CLI-only check)');
   const { root, docroot } = site;
@@ -1216,8 +1449,10 @@ async function testSmokeCommand(registry, site, sha) {
   const registry = { commits: {}, trees: {} };
   try {
     await startProvenanceServer();
+    await startWebServer();
     const site = await testInitBarrierFirst(registry);
     await testInitInterruptions(registry);
+    await testWebServerProof(registry);
     const { shaA } = await testSuccessfulDeploy(registry, site);
     await testProvenanceRejections(registry, site);
     const { shaAct } = await testHealthGate(registry, site, shaA);
@@ -1226,6 +1461,7 @@ async function testSmokeCommand(registry, site, sha) {
     await testFailedAndInterruptedDeploy(registry, site, shaC);
     await testArtifactSafety(registry);
     await testRestoreLegacyAndExtras(registry);
+    await testRealApacheRules();
     await testSmokeCommand(registry, site, shaC);
   } catch (e) {
     failed++;
@@ -1234,6 +1470,9 @@ async function testSmokeCommand(registry, site, sha) {
   } finally {
     if (provenanceServer) {
       try { provenanceServer.kill('SIGTERM'); } catch (e) { /* ignore */ }
+    }
+    if (webServer) {
+      try { webServer.kill('SIGTERM'); } catch (e) { /* ignore */ }
     }
     try { fs.rmSync(tmpBase, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   }

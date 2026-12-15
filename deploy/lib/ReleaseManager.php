@@ -14,15 +14,33 @@ final class ReleaseManager
     }
 
     /**
-     * One-time migration: install an effective fail-closed barrier FIRST, then
-     * migrate real config and uploads, then move the remaining legacy web root
-     * out of public_html, verify the barrier, and only then complete.
+     * One-time migration: install an effective fail-closed barrier FIRST, prove
+     * it through the real web server, then migrate real config and uploads,
+     * then move the remaining legacy web root out of public_html, prove the
+     * gate again, and only then complete.
      *
-     * The barrier is the gate itself: its index.php returns 503 for everything
-     * except /deploy-status.json (unless a verified release is active) and the
-     * installed .htaccess blocks dotfiles and any other PHP/CGI file. Until
-     * step 1 completes nothing on disk has been touched, so a failure or
-     * interruption before the barrier is in place changes nothing at all.
+     * The barrier is installed in three atomic steps so there is no open
+     * window even if the process dies between them:
+     *   1. public_html/.htaccess -> barrier rules (503 for everything except
+     *      existing ACME files under .well-known; 403 when mod_rewrite is off)
+     *   2. public_html/index.php -> the release gate
+     *   3. public_html/.htaccess -> gate rules (route to index.php, deny
+     *      dotfiles and every PHP/CGI path except the gate itself)
+     * A crash after 1 or 2 leaves the site closed (barrier .htaccess); a
+     * resumed init re-runs the installation idempotently.
+     *
+     * The proof is an HTTP request through the real web server of this domain
+     * (see WebProbe): the maintenance response on /, an honest
+     * /deploy-status.json, a dynamic route rewritten to the gate, an existing
+     * static file NOT served directly, a direct PHP path NOT executed, a
+     * dotfile and .htaccess denied. If any of that fails, init stops BEFORE
+     * moving or deleting any legacy file, and the installed barrier is left in
+     * place so the site stays closed.
+     *
+     * A child-directory .htaccess that turns rewriting off (RewriteEngine Off /
+     * RewriteOptions IgnoreInherit) would let the web server serve that
+     * directory directly, bypassing the gate; init refuses to start while any
+     * such file exists in public_html.
      *
      * After the barrier is in place, every failure or interruption leaves the
      * site closed (503) and `init` resumes idempotently by inspecting the
@@ -71,6 +89,54 @@ final class ReleaseManager
             );
         }
 
+        // Pre-flight checks that need no lock and touch nothing on disk: a
+        // refused init must leave the domain directory exactly as it was.
+        // Gate source must be readable before anything is touched.
+        $gateSource = dirname(__DIR__) . '/gate/index.php';
+        $barrierSource = dirname(__DIR__) . '/gate/barrier.htaccess';
+        $htaccessSource = dirname(__DIR__) . '/gate/.htaccess';
+        $gateCode = @file_get_contents($gateSource);
+        $barrierCode = @file_get_contents($barrierSource);
+        $htaccessCode = @file_get_contents($htaccessSource);
+        if (!is_string($gateCode) || $gateCode === ''
+            || !is_string($barrierCode) || $barrierCode === ''
+            || !is_string($htaccessCode) || $htaccessCode === '') {
+            throw new ReleaseException('Gate source files are missing from the deploy toolkit; nothing was changed.');
+        }
+
+        // Refuse BEFORE writing anything if any child .htaccess under
+        // public_html could disable the gate's rewrite rules (RewriteEngine
+        // Off / RewriteOptions IgnoreInherit) or re-enable PHP/CGI
+        // execution. Such a file lets the web server serve that directory
+        // directly, bypassing the gate; it cannot be fixed from the root
+        // .htaccess alone.
+        $dangerous = $this->scanDangerousChildHtaccess($layout);
+        if ($dangerous !== []) {
+            throw new ReleaseException(
+                'Refusing to run init: child .htaccess file(s) under public_html could bypass the release gate: '
+                . implode('; ', $dangerous)
+                . '. Remove or fix these files (they are legacy leftovers) and re-run init. Nothing was changed.'
+            );
+        }
+
+        // Resolve the web server that serves this domain and make sure it
+        // answers at all BEFORE touching the filesystem. The barrier is
+        // only accepted after real HTTP requests through this server prove
+        // it (see proveThroughWebServer); if the server is
+        // unreachable, init stops here without changing anything.
+        $webUrl = isset($opts['web_url']) && is_string($opts['web_url']) && trim($opts['web_url']) !== ''
+            ? trim($opts['web_url'])
+            : null;
+        $web = new WebProbe($layout, $webUrl);
+        $reach = $web->get('/', 15);
+        if (!$reach['ok']) {
+            throw new ReleaseException(
+                'Cannot reach the web server of this domain, so the fail-closed barrier cannot be proven; nothing was changed. '
+                . 'Tried: ' . $web->describe() . ' — ' . Util::sanitizeError($reach['error'])
+                . '. Pass --web-url=http://<host> or set GISOO_WEB_URL and re-run init.'
+            );
+        }
+
         $lock = State::acquireLock($layout, 'init');
         try {
             $state = State::load($layout);
@@ -81,15 +147,6 @@ final class ReleaseManager
                 throw new ReleaseException('Release layout is already initialized (state file exists).');
             }
             $inProgress = $state !== null && !State::initComplete($state);
-
-            // Gate source must be readable before anything is touched.
-            $gateSource = dirname(__DIR__) . '/gate/index.php';
-            $htaccessSource = dirname(__DIR__) . '/gate/.htaccess';
-            $gateCode = @file_get_contents($gateSource);
-            $htaccessCode = @file_get_contents($htaccessSource);
-            if (!is_string($gateCode) || $gateCode === '' || !is_string($htaccessCode) || $htaccessCode === '') {
-                throw new ReleaseException('Gate source files are missing from the deploy toolkit; nothing was changed.');
-            }
 
             if (!$inProgress) {
                 $problems = Capabilities::problems($layout, false, true);
@@ -143,6 +200,7 @@ final class ReleaseManager
                 State::save($layout, $state);
                 Util::testHold('init_barrier');
                 testFailpointThrow('init_before_barrier');
+                $this->cleanStaleProbeFiles($layout);
                 $this->snapshotLegacyEntryFiles($state);
                 State::save($layout, $state);
                 $this->installGate();
@@ -152,22 +210,31 @@ final class ReleaseManager
                 testFailpointThrow('init_after_barrier');
                 Util::testHold('init_barrier_done');
 
-                // ---- Step 1b: PROVE the barrier is effective before any legacy
-                //      file is moved or removed. Nothing else is touched if this fails.
+                // ---- Step 1b: PROVE the barrier is effective through the REAL
+                //      web server before any legacy file is moved or removed.
+                //      Nothing else is touched if this fails.
                 $state['stage'] = 'init_barrier_verify';
                 State::save($layout, $state);
-                $barrierProbe = $this->probeGate($layout, '/');
-                if (!$barrierProbe['ok']) {
+                $proof = $this->proveThroughWebServer($layout, $web);
+                $state['init']['barrier_proof'] = [
+                    'at' => Util::now(),
+                    'endpoint' => $web->describe(),
+                    'ok' => $proof['ok'],
+                    'checks' => $proof['checks'],
+                    'error' => $proof['error'] === '' ? null : Util::sanitizeError($proof['error']),
+                ];
+                State::save($layout, $state);
+                $this->event('init_barrier_proved', [
+                    'ok' => $proof['ok'],
+                    'checks' => count($proof['checks']),
+                    'error' => $proof['ok'] ? null : Util::sanitizeError($proof['error']),
+                ]);
+                if (!$proof['ok']) {
                     throw new ReleaseException(
-                        'Barrier verification failed before migrating any legacy file: the installed gate did not return the closed maintenance response ('
-                        . $barrierProbe['error'] . '). No legacy config, upload or web-root file has been moved. Fix the cause and re-run init.'
-                    );
-                }
-                $barrierStatus = $this->probeGate($layout, '/deploy-status.json');
-                if (!$barrierStatus['ok']) {
-                    throw new ReleaseException(
-                        'Barrier verification failed before migrating any legacy file: /deploy-status.json was not served honestly ('
-                        . $barrierStatus['error'] . '). No legacy config, upload or web-root file has been moved. Fix the cause and re-run init.'
+                        'Barrier verification through the web server failed before migrating any legacy file ('
+                        . $proof['error'] . '). No legacy config, upload or web-root file has been moved. '
+                        . 'The barrier files are installed in public_html, but they only close the site if the web server actually applies .htaccess and mod_rewrite. '
+                        . 'If the server ignores .htaccess (AllowOverride None) or rewrites are unavailable, the legacy web root is still exposed — fix the server configuration and re-run init.'
                     );
                 }
                 if (Util::testFailpoint('fail_barrier_probe')) {
@@ -324,18 +391,25 @@ final class ReleaseManager
                 $state['stage'] = 'init_verify';
                 State::save($layout, $state);
                 Util::testHold('init_verify');
-                $probe = $this->probeGate($layout, '/');
-                if (!$probe['ok']) {
+                $proof2 = $this->proveThroughWebServer($layout, $web);
+                $state['init']['gate_proof'] = [
+                    'at' => Util::now(),
+                    'endpoint' => $web->describe(),
+                    'ok' => $proof2['ok'],
+                    'checks' => $proof2['checks'],
+                    'error' => $proof2['error'] === '' ? null : Util::sanitizeError($proof2['error']),
+                ];
+                State::save($layout, $state);
+                $this->event('init_gate_proved', [
+                    'ok' => $proof2['ok'],
+                    'checks' => count($proof2['checks']),
+                    'error' => $proof2['ok'] ? null : Util::sanitizeError($proof2['error']),
+                ]);
+                if (!$proof2['ok']) {
                     throw new ReleaseException(
-                        'Gate verification failed: the installed barrier did not return the closed maintenance response ('
-                        . $probe['error'] . '). The site stays closed; fix the cause and re-run init.'
-                    );
-                }
-                $statusProbe = $this->probeGate($layout, '/deploy-status.json');
-                if (!$statusProbe['ok']) {
-                    throw new ReleaseException(
-                        'Gate verification failed: /deploy-status.json was not served honestly ('
-                        . $statusProbe['error'] . '). The site stays closed; fix the cause and re-run init.'
+                        'Gate verification through the web server failed ('
+                        . $proof2['error'] . '). The legacy web root has already been moved into backup/ and the gate files are installed; '
+                        . 'the site is closed only if the web server applies .htaccess. Fix the cause and re-run init to finish.'
                     );
                 }
                 $webroot = array_values(array_diff(scandir($layout->publicHtml()) ?: [], ['.', '..']));
@@ -416,6 +490,34 @@ final class ReleaseManager
             }
         }
         return true;
+    }
+
+    /**
+     * Remove probe files left in public_html by a proof run that was killed
+     * mid-flight (they must never survive into the initialized web root).
+     */
+    private function cleanStaleProbeFiles(Layout $layout): void
+    {
+        $docroot = $layout->publicHtml();
+        if (!is_dir($docroot)) {
+            return;
+        }
+        foreach (@scandir($docroot) ?: [] as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+            $path = $docroot . '/' . $item;
+            $isProbe = preg_match('/\A__gisoo-(static|php)-[0-9a-f]+\.(txt|php)\z/', $item) === 1
+                || preg_match('/\A__gisoo-executed-[0-9a-f]+\.flag\z/', $item) === 1
+                || preg_match('/\A__gisoo-probe-[0-9a-f]+\z/', $item) === 1;
+            if (!$isProbe) {
+                continue;
+            }
+            try {
+                Util::rrmdir($path);
+            } catch (\Throwable $ignored) {
+            }
+        }
     }
 
     /**
@@ -578,44 +680,263 @@ final class ReleaseManager
     }
 
     /**
-     * Run the installed gate in a PHP CLI child process (same code path as a
-     * web request, no web server or public endpoint involved).
+     * Find child .htaccess files under public_html that would let the web
+     * server bypass the release gate: turning the rewrite engine off
+     * (RewriteEngine Off) or ignoring inherited rules (RewriteOptions
+     * IgnoreInherit) makes Apache serve that directory directly (static files
+     * raw; PHP again executable when a FilesMatch grant is also present).
+     * Those files cannot be neutralised from the root .htaccess, so init
+     * refuses to start while any exists.
      *
-     * @return array{ok: bool, error: string, http_code: int, details: array<string, mixed>}
+     * @return array<int, string> relative path + reason for each offending file
      */
-    private function probeGate(Layout $layout, string $uri): array
+    private function scanDangerousChildHtaccess(Layout $layout): array
     {
-        $probe = dirname(__DIR__) . '/probe/health.php';
-        if (!is_file($probe)) {
-            return ['ok' => false, 'error' => 'gate probe script missing from the deploy toolkit', 'http_code' => 0, 'details' => []];
+        $docroot = $layout->publicHtml();
+        if (!is_dir($docroot)) {
+            return [];
         }
-        $run = PhpProcess::runPhp([$probe, 'gate', $layout->root(), $uri], [], 30);
-        if (!$run['ok']) {
-            $reason = $run['timed_out']
-                ? 'gate probe timed out'
-                : 'gate probe process failed (exit ' . var_export($run['exit'], true) . '): '
-                    . Util::sanitizeError(trim($run['stderr'] . ' ' . $run['error']));
-            return ['ok' => false, 'error' => $reason, 'http_code' => 0, 'details' => []];
+        $dangerous = [];
+        $walk = static function (string $dir, string $prefix) use (&$walk, &$dangerous): void {
+            foreach (@scandir($dir) ?: [] as $item) {
+                if ($item === '.' || $item === '..') {
+                    continue;
+                }
+                $path = $dir . '/' . $item;
+                $rel = $prefix === '' ? $item : $prefix . '/' . $item;
+                if (is_dir($path) && !is_link($path)) {
+                    $walk($path, $rel);
+                    continue;
+                }
+                if ($item !== '.htaccess' || $rel === '.htaccess') {
+                    continue;
+                }
+                $contents = @file_get_contents($path);
+                if (!is_string($contents)) {
+                    continue;
+                }
+                $clean = preg_replace('/^\s*#.*$/m', '', $contents);
+                if (!is_string($clean)) {
+                    $clean = $contents;
+                }
+                if (preg_match('/\bRewriteEngine\s+Off\b/i', $clean) === 1) {
+                    $dangerous[] = $rel . ' (RewriteEngine Off disables the gate rules in that directory)';
+                } elseif (preg_match('/\bRewriteOptions\b[^\r\n]*\bIgnoreInherit\b/i', $clean) === 1) {
+                    $dangerous[] = $rel . ' (RewriteOptions IgnoreInherit disables the gate rules in that directory)';
+                }
+            }
+        };
+        $walk($docroot, '');
+        sort($dangerous, SORT_STRING);
+        return $dangerous;
+    }
+
+    /**
+     * Prove, through REAL HTTP requests to the web server of this domain, that
+     * the installed gate fails closed:
+     *   - / (and /index.php) return 503 with the maintenance page;
+     *   - a dynamic route is rewritten to the gate and returns 503;
+     *   - /deploy-status.json returns 200 with honest JSON (not serving);
+     *   - an existing static probe file is NOT served (no token leak);
+     *   - a direct PHP probe is NOT executed (no token, no side-effect file);
+     *   - /.htaccess is denied and its contents are not disclosed;
+     *   - the same holds inside a child directory that has its own .htaccess
+     *     with rewrite rules (legacy leftovers cannot take over the request);
+     *   - an existing ACME file under .well-known is still served directly.
+     *
+     * The probe files are created under public_html and always removed again.
+     * Stops at the first failed check.
+     *
+     * @return array{ok: bool, error: string, checks: array<int, array<string, mixed>>}
+     */
+    private function proveThroughWebServer(Layout $layout, WebProbe $web): array
+    {
+        $docroot = $layout->publicHtml();
+        $nonce = bin2hex(random_bytes(6));
+        $probeDirName = '__gisoo-probe-' . $nonce;
+        $probeDir = $docroot . '/' . $probeDirName;
+        $staticName = '__gisoo-static-' . $nonce . '.txt';
+        $phpName = '__gisoo-php-' . $nonce . '.php';
+        $sideEffect = '__gisoo-executed-' . $nonce . '.flag';
+        $childStaticName = 'static-' . $nonce . '.txt';
+        $childPhpName = 'exec-' . $nonce . '.php';
+        $staticToken = 'GISOO-STATIC-PROBE:' . $nonce;
+        $childStaticToken = 'GISOO-CHILD-STATIC-PROBE:' . $nonce;
+        $phpToken = 'GISOO-PHP-PROBE-EXECUTED:' . $nonce;
+        $childPhpToken = 'GISOO-CHILD-PHP-PROBE-EXECUTED:' . $nonce;
+        $maintenance = 'فروشگاه موقتاً در دسترس نیست';
+        $titleMarker = 'به‌زودی';
+        $acmeFile = null;
+        if (is_dir($docroot . '/.well-known')) {
+            $files = $this->walkAllFiles($docroot . '/.well-known');
+            if ($files !== []) {
+                $acmeFile = '/.well-known/' . $files[0];
+            }
         }
-        $position = strrpos($run['stdout'], 'GISOO_GATE_RESULT:');
-        if ($position === false) {
-            return ['ok' => false, 'error' => 'gate probe produced no result', 'http_code' => 0, 'details' => []];
+
+        $checks = [];
+        $failure = '';
+        $record = static function (string $name, string $uri, int $status, bool $pass, string $reason) use (&$checks, &$failure): bool {
+            $checks[] = ['check' => $name, 'uri' => $uri, 'status' => $status, 'pass' => $pass];
+            if (!$pass && $failure === '') {
+                $failure = $name . ': ' . $reason;
+            }
+            return $pass;
+        };
+
+        try {
+            Util::writeFileAtomic($docroot . '/' . $staticName, $staticToken . "\n", 0644);
+            Util::writeFileAtomic(
+                $docroot . '/' . $phpName,
+                "<?php header('Content-Type: text/plain'); @file_put_contents(__DIR__ . '/" . $sideEffect . "', '1'); echo '" . $phpToken . "';\n",
+                0644
+            );
+            Util::ensureDir($probeDir, 0755);
+            Util::writeFileAtomic(
+                $probeDir . '/.htaccess',
+                "RewriteEngine On\nRewriteRule ^(.*)$ index.php [QSA,L]\n",
+                0644
+            );
+            Util::writeFileAtomic($probeDir . '/' . $childStaticName, $childStaticToken . "\n", 0644);
+            Util::writeFileAtomic(
+                $probeDir . '/' . $childPhpName,
+                "<?php header('Content-Type: text/plain'); @file_put_contents(__DIR__ . '/" . $sideEffect . "', '1'); echo '" . $childPhpToken . "';\n",
+                0644
+            );
+
+            $ok = true;
+            $maintenanceUri = static function (string $name, string $uri) use ($web, $record, $maintenance, $titleMarker, &$ok): void {
+                if (!$ok) {
+                    return;
+                }
+                $res = $web->get($uri, 20);
+                if (!$res['ok']) {
+                    $ok = $record($name, $uri, 0, false, 'request failed: ' . $res['error']);
+                    return;
+                }
+                $pass = $res['status'] === 503
+                    && strpos($res['body'], $maintenance) !== false
+                    && strpos($res['body'], $titleMarker) !== false;
+                $ok = $record(
+                    $name,
+                    $uri,
+                    $res['status'],
+                    $pass,
+                    $pass ? '' : ('expected HTTP 503 with the maintenance page, got HTTP ' . $res['status'] . ' at ' . $res['url'])
+                );
+            };
+            $notServed = static function (string $name, string $uri, string $token, ?string $flagPath) use ($web, $record, &$ok): void {
+                if (!$ok) {
+                    return;
+                }
+                $res = $web->get($uri, 20);
+                if (!$res['ok']) {
+                    $ok = $record($name, $uri, 0, false, 'request failed: ' . $res['error']);
+                    return;
+                }
+                $leaked = strpos($res['body'], $token) !== false;
+                $executed = $flagPath !== null && is_file($flagPath);
+                $pass = !$leaked && !$executed && $res['status'] !== 200;
+                $ok = $record(
+                    $name,
+                    $uri,
+                    $res['status'],
+                    $pass,
+                    $pass ? '' : ('probe was served or executed (HTTP ' . $res['status'] . ', leaked=' . var_export($leaked, true) . ', executed=' . var_export($executed, true) . ') at ' . $res['url'])
+                );
+            };
+
+            $maintenanceUri('home_returns_maintenance', '/');
+            if ($ok) {
+                $maintenanceUri('index_php_returns_maintenance', '/index.php');
+            }
+            if ($ok) {
+                $maintenanceUri('dynamic_route_rewritten_to_gate', '/__gisoo-route-' . $nonce);
+            }
+            if ($ok) {
+                $res = $web->get('/deploy-status.json', 20);
+                if (!$res['ok']) {
+                    $ok = $record('status_json_honest', '/deploy-status.json', 0, false, 'request failed: ' . $res['error']);
+                } else {
+                    $decoded = json_decode($res['body'], true);
+                    $allowed = ['closed', 'active', 'staged', 'deploying', 'activating', 'initializing', 'failed', 'interrupted', 'invalid'];
+                    $pass = $res['status'] === 200
+                        && is_array($decoded)
+                        && in_array($decoded['status'] ?? null, $allowed, true)
+                        && ($decoded['serving'] ?? null) === false
+                        && ($decoded['active_sha'] ?? null) === null
+                        && is_string($decoded['generated_at'] ?? null);
+                    $ok = $record(
+                        'status_json_honest',
+                        '/deploy-status.json',
+                        $res['status'],
+                        $pass,
+                        $pass ? '' : ('expected HTTP 200 honest closed JSON, got HTTP ' . $res['status'] . ' ' . Util::sanitizeError(substr($res['body'], 0, 160)))
+                    );
+                }
+            }
+            if ($ok) {
+                $notServed('existing_static_file_not_served_directly', '/' . $staticName, $staticToken, null);
+            }
+            if ($ok) {
+                $notServed('direct_php_probe_not_executed', '/' . $phpName, $phpToken, $docroot . '/' . $sideEffect);
+            }
+            if ($ok) {
+                $res = $web->get('/.htaccess', 20);
+                if (!$res['ok']) {
+                    $ok = $record('dotfile_htaccess_denied', '/.htaccess', 0, false, 'request failed: ' . $res['error']);
+                } else {
+                    $pass = in_array($res['status'], [403, 404], true)
+                        && strpos($res['body'], 'GISOO_RELEASE_GATE_HTACCESS') === false;
+                    $ok = $record(
+                        'dotfile_htaccess_denied',
+                        '/.htaccess',
+                        $res['status'],
+                        $pass,
+                        $pass ? '' : ('expected 403/404 without file contents, got HTTP ' . $res['status'] . ' at ' . $res['url'])
+                    );
+                }
+            }
+            if ($ok && $acmeFile !== null) {
+                $expected = (string) @file_get_contents($docroot . $acmeFile);
+                $res = $web->get($acmeFile, 20);
+                if (!$res['ok']) {
+                    $ok = $record('acme_wellknown_served', $acmeFile, 0, false, 'request failed: ' . $res['error']);
+                } else {
+                    $pass = $res['status'] === 200 && $expected !== '' && $res['body'] === $expected;
+                    $ok = $record(
+                        'acme_wellknown_served',
+                        $acmeFile,
+                        $res['status'],
+                        $pass,
+                        $pass ? '' : ('expected HTTP 200 with the ACME file contents, got HTTP ' . $res['status'] . ' at ' . $res['url'])
+                    );
+                }
+            }
+            if ($ok) {
+                $maintenanceUri('child_dir_dynamic_route_rewritten_to_gate', '/' . $probeDirName . '/__gisoo-child-route-' . $nonce);
+            }
+            if ($ok) {
+                $notServed('child_dir_static_file_not_served_directly', '/' . $probeDirName . '/' . $childStaticName, $childStaticToken, null);
+            }
+            if ($ok) {
+                $notServed('child_dir_php_probe_not_executed', '/' . $probeDirName . '/' . $childPhpName, $childPhpToken, $probeDir . '/' . $sideEffect);
+            }
+        } finally {
+            foreach ([$docroot . '/' . $staticName, $docroot . '/' . $phpName, $docroot . '/' . $sideEffect] as $file) {
+                if (is_file($file) || is_link($file)) {
+                    @unlink($file);
+                }
+            }
+            if (is_dir($probeDir)) {
+                try {
+                    Util::rrmdir($probeDir);
+                } catch (\Throwable $ignored) {
+                }
+            }
         }
-        $tail = substr($run['stdout'], $position + strlen('GISOO_GATE_RESULT:'));
-        $newline = strpos($tail, "\n");
-        $json = $newline === false ? $tail : substr($tail, 0, $newline);
-        $decoded = json_decode(trim($json), true);
-        if (!is_array($decoded)) {
-            return ['ok' => false, 'error' => 'gate probe returned invalid JSON', 'http_code' => 0, 'details' => []];
-        }
-        return [
-            'ok' => ($decoded['ok'] ?? false) === true,
-            'error' => is_string($decoded['error'] ?? null) && $decoded['error'] !== ''
-                ? $decoded['error']
-                : (($decoded['ok'] ?? false) === true ? '' : 'gate probe reported failure'),
-            'http_code' => (int) ($decoded['http_code'] ?? 0),
-            'details' => $decoded,
-        ];
+
+        return ['ok' => $failure === '', 'error' => $failure, 'checks' => $checks];
     }
 
     /**
@@ -1652,23 +1973,50 @@ final class ReleaseManager
         @chmod($target, 0755);
     }
 
+    /**
+     * Install the release gate in three atomic writes so there is never an
+     * open window, even if the process dies between two of them:
+     *
+     *   1. public_html/.htaccess  -> barrier rules (503 for everything except
+     *      existing ACME files; 403 when mod_rewrite is unavailable). Every
+     *      request is closed at the web-server level from this moment on.
+     *   2. public_html/index.php  -> the release gate (fails closed: 503 while
+     *      state is initializing/closed; never serves the legacy site).
+     *   3. public_html/.htaccess  -> gate rules (route everything to index.php,
+     *      deny dotfiles and every PHP/CGI path except the gate itself).
+     *
+     * A crash after step 1 leaves barrier .htaccess + legacy index.php: all
+     * requests return 503 at the web-server level (no PHP runs). A crash after
+     * step 2 leaves barrier .htaccess + gate index.php: still all 503. Resumed
+     * init re-runs this method idempotently.
+     */
     private function installGate(): void
     {
         $layout = $this->layout;
         $gateSource = dirname(__DIR__) . '/gate/index.php';
+        $barrierSource = dirname(__DIR__) . '/gate/barrier.htaccess';
         $htaccessSource = dirname(__DIR__) . '/gate/.htaccess';
-        if (!is_file($gateSource) || !is_file($htaccessSource)) {
+        if (!is_file($gateSource) || !is_file($barrierSource) || !is_file($htaccessSource)) {
             throw new ReleaseException('Gate source files are missing from the deploy toolkit.');
         }
         $gate = @file_get_contents($gateSource);
-        if (!is_string($gate) || $gate === '') {
-            throw new ReleaseException('Cannot read gate source.');
-        }
-        Util::writeFileAtomic($layout->gateFile(), $gate, 0644);
+        $barrier = @file_get_contents($barrierSource);
         $htaccess = @file_get_contents($htaccessSource);
-        if (!is_string($htaccess) || $htaccess === '') {
-            throw new ReleaseException('Cannot read gate .htaccess source.');
+        if (!is_string($gate) || $gate === '' || !is_string($barrier) || $barrier === '' || !is_string($htaccess) || $htaccess === '') {
+            throw new ReleaseException('Cannot read gate source files.');
         }
+        // 1) Barrier rules first: the web server itself stops serving anything
+        //    (503) before index.php is replaced.
+        Util::writeFileAtomic($layout->publicHtaccess(), $barrier, 0644);
+        if (Util::testFailpoint('crash_after_barrier_htaccess')) {
+            exit(87);
+        }
+        // 2) Replace the legacy front controller with the release gate.
+        Util::writeFileAtomic($layout->gateFile(), $gate, 0644);
+        if (Util::testFailpoint('crash_between_gate_writes')) {
+            exit(87);
+        }
+        // 3) Install the gate rules (routing + denials).
         Util::writeFileAtomic($layout->publicHtaccess(), $htaccess, 0644);
     }
 

@@ -48,24 +48,65 @@
 ```bash
 php deploy/release.php init --root=$ROOT \
   --legacy-drained-confirmed \
-  --drain-note="چطور مطمئن شدید کارگرهای قدیمی تمام شده‌اند (مثلاً توقف ترافیک + restart PHP-FPM)"
+  --drain-note="چطور مطمئن شدید کارگرهای قدیمی تمام شده‌اند (مثلاً توقف ترافیک + restart PHP-FPM)" \
+  [--web-url=https://gisooahvaz.ir]
 ```
+
+- **اثبات سد از طریق وب‌سرور واقعی همین دامنه** (نه شبیه‌سازی CLI): `init` با درخواست‌های HTTP واقعی (تابع `WebProbe` روی `Http::get`؛ curl یا `allow_url_fopen`) به وب‌سروری که این دامنه را سرو می‌کند ثابت می‌کند سد بسته است. نشانی وب‌سرور به این ترتیب انتخاب می‌شود: `--web-url=...` ← متغیر محیطی `GISOO_WEB_URL` ← `http://127.0.0.1` با هدر `Host: <نام دامنه>` (نام پوشهٔ دامنه) ← `https://<دامنه>` ← `http://<دامنه>`. اگر هیچ کاندیدی جواب ندهد، `init` **پیش از هر تغییری** متوقف می‌شود (بدون ساخت `state/`). چون روی همان هاست، `Host` درست باعث می‌شود Apache/LiteSpeed به vhost همین دامنه برسد.
+- **پیش‌بررسی `.htaccess`های فرزند**: اگر زیر `public_html` هر `.htaccess` فرزندی `RewriteEngine Off` یا `RewriteOptions IgnoreInherit` داشته باشد، `init` **پیش از هر نوشتنی** رد می‌شود؛ چون چنین فایلی باعث می‌شود وب‌سرور آن پوشه را مستقیم سرو کند و قواعد gate را دور بزند (روی Apache 2.4 تست شده؛ بخش «ریسک‌های وب‌سرور»). پیام خطا مسیر نسبی فایل(ها) را می‌گوید. `public_html/uploads/.htaccess` قدیمی که فقط PHP را منع می‌کند و `Options -Indexes` دارد مشکل‌ساز نیست و رد نمی‌شود.
 
 - بدون `--legacy-drained-confirmed` یا بدون `--drain-note` غیرخالی، `init` **پیش از هر تغییری** رد می‌شود (حتی پوشهٔ `state/` ساخته نمی‌شود). دلیل اجباری‌بودن این تأیید: کد جدید نمی‌تواند ثابت کند workerهای قدیمی تمام شده‌اند و خاموش‌بودن cron یا انتظار ثابت مدرک drain نیست (بخش محدودیت‌ها).
 - ترتیب مراحل (هر مرحله در `state.json` ثبت می‌شود و `init` قابل ادامه/تکرار است):
-  1. `init_barrier`: فایل‌های ورودی قدیمی (`index.php`/`.htaccess`) **ابتدا فقط کپی** می‌شوند به `backup/legacy-public_html-<ts>/` (با hash برابر)، سپس gate و `.htaccess` gate با نوشتن atomic جای آن‌ها را می‌گیرند. هیچ حذف/جابه‌جایی دیگری انجام نمی‌شود.
-  2. `init_barrier_verify`: **اثبات اثربخشی سد پیش از هر مهاجرت** — با یک پردازهٔ فرزند PHP (`deploy/probe/health.php gate <root> /` و `/deploy-status.json`) مسیر واقعی gate اجرا می‌شود و باید 503 صفحهٔ نگهداری و JSON وضعیت صادق برگرداند. اگر این اثبات شکست بخورد، `init` با خطا متوقف می‌شود و **هیچ فایل config/uploads/web-root قدیمی جابه‌جا نشده است** (تست شده).
+  1. `init_barrier`: فایل‌های ورودی قدیمی (`index.php`/`.htaccess`) **ابتدا فقط کپی** می‌شوند به `backup/legacy-public_html-<ts>/` (با hash برابر). سپس gate در **سه نوشتن atomic** نصب می‌شود تا هیچ پنجرهٔ بازی نماند:
+     1. `public_html/.htaccess` ← قواعد **barrier** (`deploy/gate/barrier.htaccess`، نشانگر `gisoo-gate-mode: barrier`): همهٔ URLها 503 در سطح وب‌سرور (بدون اجرای PHP)، به‌جز فایل‌های ACME موجود زیر `.well-known`؛ اگر mod_rewrite نباشد 403 (fail closed).
+     2. `public_html/index.php` ← خود gate (fail closed: در statusهای `initializing/closed/...` همیشه 503).
+     3. `public_html/.htaccess` ← قواعد **gate** (`deploy/gate/.htaccess`، نشانگر `gisoo-gate-mode: gate`): همه به `/index.php`، منع dotfile و هر PHP/CGI جز خود gate.
+     قطع پردازه بین این نوشتن‌ها سایت را **بسته** نگه می‌دارد (بارrier .htaccess + هر index.php قدیمی یا gate = همه 503 در سطح وب‌سرور، PHP اجرا نمی‌شود)؛ `init` در اجرای بعدی نصب را idempotent تکرار می‌کند. تست‌های `crash_after_barrier_htaccess` و `crash_between_gate_writes` این را می‌سنجند (روی Apache واقعی نیز تأیید شد).
+  2. `init_barrier_verify`: **اثبات اثربخشی سد با HTTP واقعی پیش از هر مهاجرت** — بررسی‌های `proveThroughWebServer()` روی وب‌سرور واقعی (فایل‌های probe با nonce یکتا زیر `public_html` ساخته و همیشه پاک می‌شوند):
+     - `/` و `/index.php` و یک مسیر پویا (`/__gisoo-route-<nonce>`) ← **503 با صفحهٔ نگهداری** (یعنی rewrite به gate کار می‌کند و `REQUEST_URI` حفظ می‌شود)؛
+     - `/deploy-status.json` ← **200 با JSON صادق** (`serving:false`, `active_sha:null`, `status` مجاز, `generated_at`)؛
+     - فایل استاتیک موجود در web root (`/__gisoo-static-<nonce>.txt`) ← **مستقیم سرو نمی‌شود** (توکن در پاسخ نیست و 200 نیست)؛
+     - فایل PHP مستقیم در web root (`/__gisoo-php-<nonce>.php`) ← **اجرا نمی‌شود** (توکن و فایل side-effect نیست)؛
+     - `/.htaccess` ← 403/404 و محتوایش افشا نمی‌شود؛
+     - فایل ACME موجود زیر `.well-known/...` ← مستقیم با محتوای کامل سرو می‌شود (تجدید گواهی خراب نشود)؛
+     - یک پوشهٔ probe با `.htaccess` فرزند (rewrite پویا) — مسیر پویا و استاتیک و PHP آن هم به gate می‌رسد و سرو/اجرا نمی‌شود (قواعد ریشه قبل از قواعد فرزند اعمال می‌شوند).
+     نتیجهٔ هر مرحله در `state.init.barrier_proof` / `state.init.gate_proof` (`ok`, `endpoint`, `checks`, `error`) و `events.log` ثبت می‌شود. اگر این اثبات شکست بخورد، `init` با خطا متوقف می‌شود و **هیچ فایل config/uploads/web-root قدیمی جابه‌جا نشده است**؛ پیام خطا صریح می‌گوید اگر سرور `.htaccess` را اعمال نکند (مثلاً `AllowOverride None`) یا mod_rewrite نباشد، web root قدیمی هنوز باز است و باید تنظیم وب‌سرور اصلاح و `init` دوباره اجرا شود (تست‌شده با سرور شبیه‌سازی‌شده در حالت‌های `ignore-htaccess` و `no-rewrite` و با Apache واقعی).
   3. `init_config`: کپی اتمیک `app/config/config.local.php` به `shared/config.local.php` و بررسی بایت‌به‌بایت. نسخهٔ قدیمی هنوز حذف نمی‌شود.
   4. `init_uploads`: انتقال فایل‌های واقعی `public_html/uploads/*` به `shared/uploads/` (rename، در صورت شکست copy + hash، تعارض → خطا؛ symlink رد می‌شود). شمارندهٔ انتقال در state ذخیره می‌شود تا ادامه پس از قطع، دوباره‌شماری نکند.
   5. `init_legacy_webroot`: بقیهٔ محتوای قدیمی `public_html` (assets، uploads خالی، ...) **کپی** به backup می‌شود، با `backupCovers()` (هر فایل مبدأ باید در backup با همان sha256 باشد) تأیید می‌شود و سپس اصل حذف می‌شود. `.well-known` (ACME/گواهی TLS) حفظ می‌شود. کپی/حذف برای هر ورودی طوری است که اجرای مجدد پس از قطع، backup را کامل می‌کند (superset مجاز است).
-  6. `init_verify`: اثبات دوبارهٔ gate و بررسی اینکه web root فقط `index.php` + `.htaccess` (+ `.well-known`) دارد. **فقط در این نقطه** نسخهٔ قدیمی `config.local.php` (اگر با shared یکسان باشد) حذف می‌شود.
+  6. `init_verify`: اثبات دوبارهٔ gate با HTTP واقعی (همان مجموعهٔ بررسی‌ها → `state.init.gate_proof`) و بررسی اینکه web root فقط `index.php` + `.htaccess` (+ `.well-known`) دارد. **فقط در این نقطه** نسخهٔ قدیمی `config.local.php` (اگر با shared یکسان باشد) حذف می‌شود.
   7. ثبت نهایی: `status=closed`, `stage=initialized`, `init.complete=true`, `init.completed_at`.
 - در هر خطا/قطع در هر مرحله از `init`، وضعیت `failed` (یا `interrupted` اگر قفل آزاد باشد و state روی `initializing` مانده باشد)记录下来 و سایت **503** می‌ماند؛ `init` هرگز نسخه‌ای را فعال نمی‌کند.
 - `init` نیمه‌کاره با اجرای دوبارهٔ همان دستور (با تأیید drain) **از همان‌جا ادامه می‌یابد**؛ `resumed: true` در خروجی. `recover` هم وضعیت را `failed` می‌کند ولی gate را برنمی‌دارد و `init` همچنان قابل ادامه است.
 - `deploy`/`prepare`/`activate` تا وقتی `init.complete=true` نشده باشد رد می‌شوند.
-- فایل‌های موقت `state`/`shared` (باقی‌ماندهٔ نوشتن atomic پس از قطع) در شروع `init` پاک‌سازی می‌شوند.
+- فایل‌های موقت `state`/`shared` (باقی‌ماندهٔ نوشتن atomic پس از قطع) و فایل‌های probe باقی‌ماندهٔ `__gisoo-*` در `public_html` در شروع `init` پاک‌سازی می‌شوند.
 
 > اگر هاست نتواند این تضمین‌ها را فراهم کند (مثلاً `proc_open` یا PHP CLI برای اثبات سد/سلامت موجود نباشد یا `flock`/atomic rename کار نکند)، `init`/`deploy`/`activate` **رد می‌شوند** و چیزی تغییر نمی‌کند. این رفتار عمدی است: بدون سد قابل اثبات، عملیات انجام نمی‌شود.
+
+## ۱.۵) قواعد `.htaccess` و ریسک‌های وب‌سرور (Apache/LiteSpeed)
+
+دو فایل قواعد در `deploy/gate/` هست و `init` آن‌ها را (با نوشتن atomic) در `public_html/.htaccess` می‌نشاند؛ خط نشانگر `gisoo-gate-mode: barrier|gate` مشخص می‌کند کدام فعال است:
+
+- **`barrier.htaccess`** (فقط در حین `init`، پیش از جایگزینی index.php): `Options -Indexes`؛ اگر mod_rewrite باشد: `RewriteEngine On`, `RewriteOptions InheritDownBefore`, فایل‌های موجود زیر `.well-known/` مستقیم سرو، **بقیه 503** (`RewriteRule ^ - [R=503,L]`)؛ اگر mod_rewrite نباشد: `<IfModule !mod_rewrite.c>` → `Require all denied` (403 fail closed).
+- **`.htaccess` (gate)**: `Options -Indexes`؛ داخل `mod_rewrite`: `RewriteOptions InheritDownBefore`، منع dotfile/dot-directory جز `.well-known`، `^index\.php$ - [L]`، منع هر PHP/CGI جز gate (`\.(php[0-9]?|phtml|phar|cgi|pl|py|sh)$ - [F,NC,L]`)، سرو مستقیم فایل موجود زیر `.well-known/`، و در آخر **همه به `/index.php`** (`RewriteRule ^(.*)$ /index.php [QSA,L]`؛ `REQUEST_URI` اصلی حفظ می‌شود). بیرون `mod_rewrite`: هم `Require all denied` (بدون mod_rewrite) و هم `<FilesMatch "(?i)^(?!index\.php$).*\.(php…)$"> Require all denied` به‌عنوان لایهٔ دفاعی مستقل از rewrite. `mod_expires` (کش ۳۰ روزهٔ assetها) هم هست.
+
+یافته‌های آزمون روی **Apache httpd 2.4.62 واقعی** (mod_rewrite + mod_authz_core + mod_actions با CGI wrapper):
+
+| درخواست | نتیجه در حالت gate | توضیح |
+|---|---|---|
+| `/` , `/index.php`, `/category/perfume`, `/__dyn` | 503 از gate | rewrite به `/index.php`؛ `REQUEST_URI` و query حفظ می‌شوند |
+| `/assets/legacy.css` (فایل موجود در web root) | 503 از gate | در چیدمان جدید استاتیک از web root سرو نمی‌شود؛ از `/assets/<sha>/` توسط gate |
+| `/uploads/evil.php`, `/evil.php` | 403 | هرگز اجرا نمی‌شود (rewrite و FilesMatch) |
+| `/.htaccess` | 403 | محتوا افشا نمی‌شود |
+| `/.well-known/acme-challenge/token.txt` | 200 مستقیم | برای تجدید گواهی TLS |
+| پوشهٔ فرزند با `.htaccess` خودش (`RewriteEngine On` + rewrite پویا) | 503 از gate | `InheritDownBefore` + هدف مطلق `/index.php` باعث می‌شود قواعد ریشه اول اعمال شوند |
+| **Apache با `AllowOverride None`** (`.htaccess` نادیده) | **Fileها مستقیم، PHP اجرا** | اثبات HTTP در `init` این را می‌گیرد (فایل probe مستقیم سرو/اجرا می‌شود → شکست) |
+| **mod_rewrite نباشد** | 403 (fail closed) | اثبات HTTP انتظار 503 دارد → شکست و init متوقف می‌شود |
+
+**ریسک باقی‌ماندهٔ شناخته‌شده (قابل رفع فقط با حذف فایل):** یک `.htaccess` **فرزند** که rewrite را خاموش کند (`RewriteEngine Off`) یا وراثت را نادیده بگیرد (`RewriteOptions IgnoreInherit`) باعث می‌شود Apache آن پوشه را مستقیم سرو کند؛ اگر آن فایل `<FilesMatch ...> Require all granted` هم داشته باشد، PHP آن پوشه دوباره اجرا می‌شود (روی Apache واقعی تست شد: `200 EXEC`). قواعد ریشه نمی‌توانند این را خنثی کنند، بنابراین:
+- `init` **پیش از هر نوشتنی** کل `public_html` را اسکن می‌کند و اگر چنین فایلی باشد رد می‌شود (مسیر نسبی را می‌گوید)؛
+- حتی اگر چنین فایلی بعداً (پس از init) ساخته شود، درخواست‌های همان پوشه به gate نمی‌رسند (به‌جای 503، استاتیک مستقیم/404). `init_verify` فقط پوشهٔ probe خودش را می‌آزماید؛ برای اطمینان کامل، هر `.htaccess` فرزند باقی‌مانده در `public_html` را حذف کنید (چیدمان جدید فقط `index.php`، `.htaccess` و `.well-known` را در web root نگه می‌دارد؛ `init` بقیه را به backup منتقل می‌کند — پس عملاً بعد از init هیچ `.htaccess` فرزندی نمی‌ماند).
+- **LiteSpeed**: `RewriteOptions InheritDown*` را به‌طور قابل‌اعتماد پیاده نمی‌کند (گزارش‌های پشتیبانی). برای همین `init` نتیجه را با HTTP واقعی اثبات می‌کند و به رفتار Apache تکیه نمی‌کند؛ اگر سرور LiteSpeed قواعد ریشه را قبل از فرزند اعمال نکند، اثبات پوشهٔ probe در `init` شکست می‌خورد و init متوقف می‌شود (fail closed).
 
 ## ۲) منشأ artifact (provenance) — اثبات مستقل از نام فایل و manifest خودساخته
 
@@ -291,7 +332,11 @@ $PHP $TOOL restore-legacy --root=$ROOT --json
 
 ## تست‌ها
 
-`deploy/tests/run.cjs` یک مجموعهٔ خودکار است (**۲۴۴ بررسی**) که روی دامنه‌های موقت واقعی اجرا می‌شود. برای اجرای واقعی PHP از `@php-wasm/node` استفاده می‌شود (بدون نیاز به PHP سیستمی) و برای provenance یک سرور محلی سازگار با Git Data API (`support/provenance-server.cjs` + `support/git-tree.cjs` با محاسبهٔ واقعی git blob/tree SHA) به‌کار می‌رود. برای health check، دیتابیس با یک fixture SQLite از روی `database/schema.sql` ساخته می‌شود (`support/mkdb.php`) چون MySQL در این محیط نیست.
+`deploy/tests/run.cjs` یک مجموعهٔ خودکار است (**۲۸۰ بررسی**؛ با Apache واقعی ۳۰ بررسی بیشتر) که روی دامنه‌های موقت واقعی اجرا می‌شود. برای اجرای واقعی PHP از `@php-wasm/node` استفاده می‌شود (بدون نیاز به PHP سیستمی) و برای provenance یک سرور محلی سازگار با Git Data API (`support/provenance-server.cjs` + `support/git-tree.cjs` با محاسبهٔ واقعی git blob/tree SHA) به‌کار می‌رود. برای health check، دیتابیس با یک fixture SQLite از روی `database/schema.sql` ساخته می‌شود (`support/mkdb.php`) چون MySQL در این محیط نیست.
+
+برای **اثبات سد با HTTP واقعی** در همهٔ `init`های تست، یک وب‌سرور جایگزین (`support/web-server.cjs`، Node HTTP با اجرای PHP از طریق `@php-wasm/node`) در طول تست‌ها بالا می‌ماند، `public_html/.htaccess` و `.htaccess`های فرزند سایت را در هر درخواست می‌خواند و همان تصمیم‌های Apache را برای قواعد تزریق‌شده می‌گیرد (gate/barrier/legacy، `no-rewrite`، `ignore-htaccess`). `init` در تست‌ها با `--web-url=http://127.0.0.1:<port>` به همین سرور اشاره می‌کند. **این یک شبیه‌سازی وفادار از Apache است، نه خود Apache.**
+
+`deploy/tests/support/apache-test.cjs` همان قواعد را روی **Apache httpd 2.4 واقعی** می‌آزماید و فقط وقتی اجرا می‌شود که `GISOO_TEST_APACHE_BIN=/path/to/httpd` تنظیم شود (در این محیط ساخته و اجرا شد: ۳۰/۳۰ PASS). Apache در این تست PHP را از طریق یک CGI wrapper با `@php-wasm/node` اجرا می‌کند (`support/php-cgi.cjs`، با `Action`/`AddType` روی mod_actions)؛ به PHP سیستمی نیاز ندارد.
 
 پوشش تست‌ها:
 
@@ -307,6 +352,9 @@ $PHP $TOOL restore-legacy --root=$ROOT --json
 - **rollback/بازیابی**: rollback بررسی‌شده، رد rollback به نسخهٔ ناقص، operator close، restore-legacy round-trip و re-init.
 - **مسیرهای پویا و استاتیک**: `/`, `/category/perfume`, `/malek/login`, `/does-not-exist`, `/health` (404), `/assets/<sha>/...`, `/uploads/...`, `/deploy-status.json`.
 - **smoke**: بررسی HTTP روی سرور محلی (active + سنجاق asset + `local_serving`) و حالت closed.
+- **اثبات سد از طریق وب‌سرور واقعی (شبیه‌سازی Apache)**: وب‌سرور در دسترس نیست → init پیش از هر تغییری رد می‌شود؛ `AllowOverride None` (`.htaccess` نادیده گرفته شود) → اثبات شکست می‌خورد، هیچ فایل قدیمی جابه‌جا نمی‌شود، فایل‌های probe پاک می‌شوند، پیام خطا صریح است، و بعد از اصلاح سرور init ادامه می‌دهد؛ `mod_rewrite` نبودن → 403 به‌جای 503 و شکست اثبات (`home_returns_maintenance`)، سپس ادامه؛ `.htaccess` فرزند با `RewriteEngine Off` یا `RewriteOptions IgnoreInherit` → رد پیش از هر نوشتن؛ `.htaccess` قدیمی uploads که فقط PHP را منع می‌کند قبول می‌شود.
+- **قطع بین نوشتن‌های نصب gate**: `crash_after_barrier_htaccess` (فقط barrier .htaccess + index.php قدیمی) و `crash_between_gate_writes` (barrier .htaccess + gate index.php) — در هر دو، وب‌سرور همهٔ URLها را 503 می‌دهد و هیچ محتوای قدیمی سرو نمی‌شود؛ init ادامه می‌دهد و کامل می‌شود.
+- **Apache واقعی (`support/apache-test.cjs`، با `GISOO_TEST_APACHE_BIN`)**: قواعد gate (مسیر پویا → gate، استاتیک موجود مستقیم سرو نمی‌شود، PHP مستقیم 403، `/.htaccess` 403، `.well-known` مستقیم 200، پوشهٔ فرزند با .htaccess rewrite خودش نمی‌تواند gate را دور بزند)، قواعد barrier (همه 503 در سطح وب‌سرور بدون اجرای PHP، ACME 200)، ریسک‌های `.htaccess` فرزند (`RewriteEngine Off` + `Require all granted` → PHP اجرا می‌شود؛ `IgnoreInherit` → استاتیک مستقیم — دلیل رد شدن در scan)، نبودن mod_rewrite (403 fail closed برای gate و barrier)، و `AllowOverride None` (استاتیک مستقیم و PHP اجرا می‌شود — همان چیزی که اثبات HTTP تشخیص می‌دهد).
 
 اجرا:
 
@@ -314,13 +362,18 @@ $PHP $TOOL restore-legacy --root=$ROOT --json
 cd deploy/tests
 npm install          # فقط ابزار توسعه: @php-wasm/node برای اجرای PHP بدون نصب سیستمی
 node run.cjs         # یا: npm test
+
+# اختیاری: همین قواعد روی Apache واقعی (اگر httpd 2.4 در دسترس است)
+GISOO_TEST_APACHE_BIN=/usr/sbin/httpd node run.cjs
+# یا فقط تست Apache:
+GISOO_TEST_APACHE_BIN=/usr/sbin/httpd node support/apache-test.cjs
 ```
 
-نتیجهٔ اجرای اخیر روی همین شاخه: `TOTAL: 244 checks | PASS: 244 | FAIL: 0` (حدود ۳ دقیقه).
+نتیجهٔ اجرای اخیر روی همین شاخه: `TOTAL: 280 checks | PASS: 280 | FAIL: 0` (حدود ۳.۵ دقیقه) و با Apache 2.4.62 واقعی: `APACHE TESTS: 30 passed, 0 failed`.
 
 > **محدودیت‌های صریح تست‌های خودکار:**
 > - PHP از طریق `@php-wasm/node` (PHP 8.3 CLI در WebAssembly) اجرا می‌شود؛ نسخه/SAPI وب‌سرور واقعی و رفتار Apache/LiteSpeed/DirectAdmin بررسی نشده است.
-> - درخواست‌های HTTP با صدا زدن مستقیم `public_html/index.php` و شبیه‌سازی قواعد `.htaccess` (`support/router.php`) انجام می‌شوند، نه از طریق وب‌سرور واقعی. قواعد `.htaccess` (rewrite، منع dotfile/PHP، `.well-known`) باید روی هاست واقعی با `smoke` و چند درخواست دستی تأیید شوند.
+> - بیشتر درخواست‌های تست هنوز با صدا زدن مستقیم `public_html/index.php` (شبیه‌سازی superglobalها در `support/cgi-bin.php`) انجام می‌شوند. اثبات سد در `init` از طریق یک وب‌سرور HTTP واقعی اما **شبیه‌سازی‌شده** (`support/web-server.cjs` با مدل Apache) است؛ قواعد `.htaccess` روی **Apache 2.4.62 واقعی** هم آزموده شد (`support/apache-test.cjs`: ۳۰/۳۰ PASS، شامل rewrite خاموش، `.htaccess` نادیده گرفته‌شده، و قواعد پوشهٔ فرزند) ولی روی **LiteSpeed/DirectAdmin خود هاست** اجرا نشده؛ آنجا باید بعد از `init` (که خودش اثبات HTTP دارد) با `smoke` و چند درخواست دستی تأیید شود.
 > - provenance با یک سرور محلی سازگار با Git Data API آزمایش شده است، نه با `api.github.com` واقعی؛ مسیر کد PHP یکی است ولی اتصال واقعی شبکه/rate limit هاست باید یک بار با `prepare` روی هاست بررسی شود.
 > - دیتابیس تست SQLite است (fixture از schema)؛ رفتار MySQL/MariaDB (PDO، جدول‌ها، حذف `UNIX_TIMESTAMP` در sqlite) باید روی هاست با دیتابیس واقعی تأیید شود. health probe در MySQL باید همان `ok:true` را بدهد.
 > - `proc_open`/پردازهٔ فرزند در wasm با یک spawn handler شبیه‌سازی می‌شود؛ روی هاست واقعی `capabilities` باید `child_php.ok=true` و نسخهٔ درست را نشان دهد.
@@ -328,7 +381,7 @@ node run.cjs         # یا: npm test
 
 ## محدودیت انتقال نخست (باید صریح خوانده شود)
 
-1. **کد جدید نمی‌تواند ثابت کند که workerهای قدیمی تمام شده‌اند.** بین لحظه‌ای که `init` فایل `public_html/index.php` قدیمی را با gate جایگزین می‌کند و لحظه‌ای که اولین درخواست با gate پردازش می‌شود، ممکن است درخواست‌های PHP قدیمی (که قبلاً `public/index.php`/`app/src/bootstrap.php` قدیمی را load کرده‌اند) هنوز در حال اجرا باشند. آن‌ها کد قدیمی را از مسیرهای قدیمی (`public_html/`/`app/`) می‌خوانند. `init` پوشهٔ `public_html` قدیمی را پشتیبان می‌گیرد و gate را می‌نشاند و **اثربخشی gate را برای درخواست‌های جدید با پرچم می‌سنجد**، اما **نمی‌تواند** با اطمینان ثابت کند هیچ پردازهٔ PHP قدیمی در حال اجرا نیست.
+1. **کد جدید نمی‌تواند ثابت کند که workerهای قدیمی تمام شده‌اند.** بین لحظه‌ای که `init` فایل `public_html/index.php` قدیمی را با gate جایگزین می‌کند و لحظه‌ای که اولین درخواست با gate پردازش می‌شود، ممکن است درخواست‌های PHP قدیمی (که قبلاً `public/index.php`/`app/src/bootstrap.php` قدیمی را load کرده‌اند) هنوز در حال اجرا باشند. آن‌ها کد قدیمی را از مسیرهای قدیمی (`public_html/`/`app/`) می‌خوانند. `init` پوشهٔ `public_html` قدیمی را پشتیبان می‌گیرد، سد را می‌نشاند و **اثربخشی آن را با HTTP واقعی برای درخواست‌های جدید می‌سنجد**، اما **نمی‌تواند** با اطمینان ثابت کند هیچ پردازهٔ PHP قدیمی در حال اجرا نیست.
    - به همین دلیل `init` بدون `--legacy-drained-confirmed --drain-note="..."` اجرا نمی‌شود و اگر هاست نتواند سد را اثبات کند (مثلاً `proc_open`/PHP CLI نباشد)، `init` به‌طور صریح **مسدود** می‌شود.
    - **انتظار ثابت یا خاموش بودن cron مدرک drain نیست.** خاموش‌بودن cron فقط یعنی دیگر deploy قدیمی زمان‌بندی نمی‌شود؛ دربارهٔ درخواست‌های وب در حال اجرا یا پردازه‌های PHP-FPM چیزی اثبات نمی‌کند.
    - برای انتقال نخست، یکی از این‌ها را انجام دهید: (الف) در پنجرهٔ کم‌ترافیک `init` کنید و چند ثانیه/دقیقه بر اساس `max_execution_time` و ترافیک واقعی صبر کنید، یا (ب) اگر دسترسی دارید، بعد از `init` سرویس PHP را restart/graceful reload کنید یا در صورت پشتیبانی هاست، workerها را drain کنید. **ما این دسترسی‌ها را فرض نمی‌کنیم.** اگر نمی‌دانید چه مدت طول می‌کشد، پیش از `init` سایت را از طریق close/نگهداری متوقف کنید و مطمئن شوید ترافیک وب قطع است.
@@ -336,7 +389,7 @@ node run.cjs         # یا: npm test
 2. **`init` خودش نسخه‌ای را فعال نمی‌کند**؛ تا اولین `deploy` موفق (با provenance و health) سایت 503 است. این پنجرهٔ قطعی عمدی است تا هیچ درخواستی با ترکیب قدیم/جدید سرو نشود.
 3. **پشتیبان‌گیری از `public_html` قدیمی** فقط یک snapshot در `backup/legacy-public_html-<ts>` است؛ restore-legacy آن را برمی‌گرداند، ولی خودکار انجام نمی‌شود.
 4. **اولین artifact باید از commit شما باشد** که gate و `deploy/` را دارد. اگر هنوز چیزی در GitHub با این تغییرات نیست، اول این شاخه باید بازبینی/ادغام شود و سپس SHA آن commit را deploy کنید. (تست‌ها artifact را از فایل‌های همین شاخه می‌سازند.)
-5. **سلامت با CLI SAPI سنجیده می‌شود، نه با PHP-FPM/Apache**: probe همان کد برنامه را در PHP CLI اجرا می‌کند. این برنامه+DB+SHA را پیش از بازکردن اثبات می‌کند، ولی اثبات نمی‌کند که وب‌سرور واقعی gate را درست اجرا می‌کند؛ برای آن `smoke` و بررسی دستی بعد از بازشدن لازم است. همچنین اگر PHP CLI هاست نسخه‌ای متفاوت از PHP وب داشته باشد (DirectAdmin چند نسخه دارد)، `capabilities` نسخهٔ child را نشان می‌دهد و باید با نسخهٔ وب یکی باشد؛ در غیر این صورت `GISOO_PHP_BIN` را روی همان نسخه تنظیم کنید.
+5. **سلامت برنامه با CLI SAPI سنجیده می‌شود، نه با PHP-FPM/Apache**: probe همان کد برنامه را در PHP CLI اجرا می‌کند. این برنامه+DB+SHA را پیش از بازکردن اثبات می‌کند. (اثبات اینکه وب‌سرور واقعی سد/gate را درست اجرا می‌کند در `init` با HTTP واقعی انجام می‌شود، ولی رندر برنامهٔ فعال از طریق وب‌سرور واقعی فقط با `smoke` و بررسی دستی بعد از بازشدن تأیید می‌شود.) همچنین اگر PHP CLI هاست نسخه‌ای متفاوت از PHP وب داشته باشد (DirectAdmin چند نسخه دارد)، `capabilities` نسخهٔ child را نشان می‌دهد و باید با نسخهٔ وب یکی باشد؛ در غیر این صورت `GISOO_PHP_BIN` را روی همان نسخه تنظیم کنید.
 
 ## محدودیت‌های حل‌نشده / نیازمند تصمیم یا بررسی روی هاست
 
@@ -355,12 +408,12 @@ node run.cjs         # یا: npm test
 ## فایل‌های این تغییر
 
 - `deploy/release.php` — CLI اصلی (init/prepare/deploy/activate/rollback/close/recover/status/releases/verify/smoke/events/restore-legacy/capabilities)
-- `deploy/gate/index.php` و `deploy/gate/.htaccess` — gate ثابت web root (با شرط سلامت برای سرو، و استثنای `.well-known` برای ACME)
-- `deploy/probe/health.php` — probe فقط-CLI: اثبات سد gate (`gate`) و بررسی سلامت انتشار (`release`: app+DB+SHA) و `ping` قابلیت پردازهٔ فرزند
-- `deploy/lib/{Util,Layout,State,Capabilities,Http,PhpProcess,Provenance,Artifact,ReleaseManager}.php` — منطق انتشار (شامل provenance و health gate)
+- `deploy/gate/index.php`، `deploy/gate/.htaccess` (قواعد gate، `gisoo-gate-mode: gate`) و `deploy/gate/barrier.htaccess` (قواعد سد موقت، `gisoo-gate-mode: barrier`) — gate ثابت web root (با شرط سلامت برای سرو، و استثنای `.well-known` برای ACME)
+- `deploy/probe/health.php` — probe فقط-CLI: بررسی سلامت انتشار (`release`: app+DB+SHA) و `ping` قابلیت پردازهٔ فرزند (اثبات سد دیگر از این‌جا نیست؛ با HTTP واقعی در `WebProbe`/`proveThroughWebServer` انجام می‌شود)
+- `deploy/lib/{Util,Layout,State,Capabilities,Http,WebProbe,PhpProcess,Provenance,Artifact,ReleaseManager}.php` — منطق انتشار (شامل provenance، health gate و اثبات سد از طریق وب‌سرور واقعی)
 - `src/config.php` — خواندن `shared/config.local.php` (ثابت `GISOO_SHARED_CONFIG`) با حفظ رفتار قبلی + `sourceFile()`
 - `src/db.php` — امکان `db.dsn` (برای تست/توسعه) و timeout اتصال MySQL
 - `src/helpers.php` — `asset()` در چیدمان انتشار، URL سنجاق‌شده به `/assets/<sha>/...`
 - `deploy/deploy_pull.php`, `deploy/deploy.sh` — guard رد اجرای deploy قدیمی وقتی چیدمان انتشار فعال است
-- `deploy/tests/` — تست‌های خودکار و ابزار توسعه (وارد artifact نمی‌شوند): `run.cjs`, `support/{php-exec.cjs,router.php,cgi-bin.php,mkdb.php,provenance-server.cjs,git-tree.cjs}`
+- `deploy/tests/` — تست‌های خودکار و ابزار توسعه (وارد artifact نمی‌شوند): `run.cjs`, `support/{php-exec.cjs,web-server.cjs,apache-test.cjs,php-cgi.cjs,router.php,cgi-bin.php,mkdb.php,provenance-server.cjs,git-tree.cjs}`
 - `.gitignore` — نادیده‌گرفتن `node_modules` ابزار تست

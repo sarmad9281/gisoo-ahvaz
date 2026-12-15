@@ -20,11 +20,6 @@
  *         - the database connection works and its core tables are readable
  *       Prints one line: GISOO_HEALTH_RESULT:{json}
  *
- *   php health.php gate <root> <uri>
- *       Loads <root>/public_html/index.php (the installed gate) as a request
- *       and reports its HTTP status and body checks. Used by `init` to prove
- *       the gate is effective before finishing. Prints one line:
- *       GISOO_GATE_RESULT:{json}
  */
 
 declare(strict_types=1);
@@ -37,7 +32,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 $mode = $argv[1] ?? '';
-$RESULT_PREFIX = $mode === 'gate' ? 'GISOO_GATE_RESULT:' : 'GISOO_HEALTH_RESULT:';
+$RESULT_PREFIX = 'GISOO_HEALTH_RESULT:';
 
 if ($mode === 'ping') {
     echo 'GISOO_PHP_OK:' . PHP_VERSION . ':' . PHP_SAPI . "\n";
@@ -58,84 +53,6 @@ $emit = static function (array $result) use (&$emitted, $RESULT_PREFIX): void {
     $json = json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     fwrite(STDOUT, "\n" . $RESULT_PREFIX . (is_string($json) ? $json : '{"ok":false,"error":"encode_failed"}') . "\n");
 };
-
-if ($mode === 'gate') {
-    $root = rtrim((string) ($argv[2] ?? ''), '/');
-    $uri = (string) ($argv[3] ?? '/');
-    $gateFile = $root . '/public_html/index.php';
-    $captured = '';
-    $result = ['ok' => false, 'uri' => $uri, 'http_code' => 0, 'body_len' => 0, 'markers' => [], 'error' => null];
-
-    register_shutdown_function(static function () use (&$result, &$captured, $emit, $uri): void {
-        // Flush capture buffers so everything the gate echoed is counted, even
-        // when it exited (exit() during a request is the normal gate path).
-        while (ob_get_level() > 0) {
-            @ob_end_flush();
-        }
-        if ($result['http_code'] === 0) {
-            $code = http_response_code();
-            $result['http_code'] = is_int($code) ? $code : 0;
-        }
-        $result['body_len'] = strlen($captured);
-        $result['markers'] = [
-            'maintenance' => str_contains($captured, 'فروشگاه موقتاً در دسترس نیست'),
-            'maintenance_title' => str_contains($captured, 'به‌زودی'),
-            'json' => $captured !== '' && is_array(json_decode($captured, true)),
-        ];
-        if ($uri === '/deploy-status.json') {
-            $decoded = json_decode($captured, true);
-            $result['status_json'] = is_array($decoded) ? $decoded : null;
-            $result['ok'] = $result['error'] === null
-                && $result['http_code'] === 200
-                && $result['markers']['json'] === true
-                && is_array($decoded)
-                && in_array($decoded['status'] ?? null, ['closed', 'active', 'staged', 'deploying', 'activating', 'initializing', 'failed', 'interrupted', 'invalid'], true)
-                && ($decoded['generated_at'] ?? null) !== null;
-        } else {
-            $result['ok'] = $result['error'] === null
-                && $result['http_code'] === 503
-                && $result['markers']['maintenance'] === true;
-        }
-        $emit($result);
-    });
-
-    if (!is_file($gateFile)) {
-        $result['error'] = 'gate_missing';
-        $emit($result);
-        exit(0);
-    }
-
-    $_SERVER['REQUEST_METHOD'] = 'GET';
-    $_SERVER['REQUEST_URI'] = $uri;
-    $_SERVER['HTTP_HOST'] = 'localhost';
-    $_SERVER['SERVER_PROTOCOL'] = 'HTTP/1.1';
-    $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
-    $_SERVER['SCRIPT_NAME'] = '/index.php';
-    $_SERVER['PHP_SELF'] = '/index.php';
-    $_SERVER['DOCUMENT_ROOT'] = $root . '/public_html';
-    $_GET = [];
-    $_POST = [];
-    $_COOKIE = [];
-
-    // Capture output through a callback so buffers flushed by exit() are kept.
-    ob_start(static function (string $chunk) use (&$captured): string {
-        $captured .= $chunk;
-        return '';
-    }, 4096);
-
-    try {
-        require $gateFile;
-    } catch (\Throwable $e) {
-        $result['error'] = get_class($e) . ': ' . substr($e->getMessage(), 0, 200);
-        $captured .= '';
-    }
-    // If the gate returned normally (it should exit), flush the buffer.
-    while (ob_get_level() > 0) {
-        ob_end_flush();
-    }
-    $result['http_code'] = (int) http_response_code();
-    exit(0);
-}
 
 if ($mode === 'release') {
     $sha = (string) ($argv[2] ?? '');

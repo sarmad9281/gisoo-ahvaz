@@ -153,10 +153,30 @@ final class Layout
         return is_string($gate) && strpos($gate, 'GISOO_RELEASE_GATE') !== false;
     }
 
-    public function gateHtaccessInstalled(): bool
+    /**
+     * Mode of the installed gate .htaccess:
+     *   'gate'    — the real gate rules (routes to index.php, denies dotfiles/PHP)
+     *   'barrier' — intermediate fail-closed barrier (503 for everything except
+     *               .well-known) written before index.php is replaced, so a
+     *               crash between the two writes never leaves the site open
+     *   null      — no gate/barrier .htaccess installed (legacy or missing)
+     */
+    public function gateHtaccessMode(): ?string
     {
         $htaccess = @file_get_contents($this->publicHtaccess());
-        return is_string($htaccess) && strpos($htaccess, 'GISOO_RELEASE_GATE_HTACCESS') !== false;
+        if (!is_string($htaccess) || strpos($htaccess, 'GISOO_RELEASE_GATE_HTACCESS') === false) {
+            return null;
+        }
+        if (preg_match('/^#\s*gisoo-gate-mode:\s*([a-z]+)\s*$/m', $htaccess, $m) === 1) {
+            return $m[1];
+        }
+        // Older gate .htaccess without a mode marker is the gate rules.
+        return 'gate';
+    }
+
+    public function gateHtaccessInstalled(): bool
+    {
+        return $this->gateHtaccessMode() === 'gate';
     }
 
     public function initialized(): bool

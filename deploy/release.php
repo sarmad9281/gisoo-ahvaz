@@ -5,7 +5,7 @@
  *
  * Usage (run from anywhere; root defaults to GISOO_ROOT or the DirectAdmin domain dir):
  *
- *   php deploy/release.php init
+ *   php deploy/release.php init --legacy-drained-confirmed --drain-note="..." [--web-url=http://domain]
  *   php deploy/release.php capabilities
  *   php deploy/release.php prepare --sha=<40-hex> [--artifact=/path/file.zip] [--url=...]
  *   php deploy/release.php deploy  --sha=<40-hex> [--artifact=/path/file.zip] [--url=...]
@@ -40,6 +40,7 @@ if (PHP_SAPI !== 'cli') {
 require __DIR__ . '/lib/Util.php';
 require __DIR__ . '/lib/Layout.php';
 require __DIR__ . '/lib/Http.php';
+require __DIR__ . '/lib/WebProbe.php';
 require __DIR__ . '/lib/State.php';
 require __DIR__ . '/lib/PhpProcess.php';
 require __DIR__ . '/lib/Capabilities.php';
@@ -117,7 +118,7 @@ $usage = <<<TXT
 Usage: php deploy/release.php <command> [options]
 
 Commands:
-  init --legacy-drained-confirmed --drain-note="..."   One-time setup: install+prove the closed gate barrier, migrate config/uploads (site stays closed)
+  init --legacy-drained-confirmed --drain-note="..."   One-time setup: install the closed gate barrier, prove it through the real web server, migrate config/uploads (site stays closed)
   capabilities                       Check host filesystem/PHP capabilities required by the release flow
   prepare   --sha=SHA                Download, prove provenance, verify and install a release without changing what is served
   deploy    --sha=SHA                Full deploy: close, prepare, verify, health-check (app+DB+SHA), then activate
@@ -136,6 +137,8 @@ Options:
   --root=PATH       Domain directory (default: GISOO_ROOT / GISOO_DOMAIN_DIR or /home/gisooahv/domains/gisooahvaz.ir)
   --artifact=PATH   Use a local zip artifact instead of downloading from GitHub
   --url=URL         Artifact URL (for prepare/deploy) or base URL (for smoke)
+  --web-url=URL     Base URL of the web server serving this domain (for init's barrier proof;
+                    default: GISOO_WEB_URL, then http://127.0.0.1 with Host=<domain>, then https://<domain>)
   --json            Print JSON output
 
 TXT;
@@ -159,12 +162,18 @@ try {
                     $initOpts['drain_note'] = $opts['drain-note'];
                 }
             }
+            if (isset($opts['web-url']) && is_string($opts['web-url']) && $opts['web-url'] !== '') {
+                $initOpts['web_url'] = $opts['web-url'];
+            }
             $result = $manager->init($initOpts);
             break;
 
         case 'capabilities':
             $problems = Capabilities::problems($layout, true, true);
             $childPhp = PhpProcess::ping();
+            $webUrl = isset($opts['web-url']) && is_string($opts['web-url']) && $opts['web-url'] !== '' ? $opts['web-url'] : null;
+            $web = new GisooRelease\WebProbe($layout, $webUrl);
+            $reach = $web->get('/', 10);
             $result = [
                 'result' => $problems === [] ? 'ok' : 'failed',
                 'php_version' => PHP_VERSION,
@@ -177,6 +186,14 @@ try {
                 'provenance_source' => GisooRelease\Http::apiBase(),
                 'root' => $layout->root(),
                 'initialized' => $layout->initialized(),
+                'web_probe' => [
+                    'candidates' => array_map(static function (array $c): string {
+                        return $c['base'] . ($c['host'] !== null ? ' (Host: ' . $c['host'] . ')' : '');
+                    }, $web->candidates()),
+                    'reachable' => $reach['ok'],
+                    'status' => $reach['status'],
+                    'error' => $reach['error'] === '' ? null : Util::sanitizeError($reach['error']),
+                ],
                 'problems' => $problems,
             ];
             break;
