@@ -43,6 +43,7 @@ require __DIR__ . '/lib/Http.php';
 require __DIR__ . '/lib/WebProbe.php';
 require __DIR__ . '/lib/State.php';
 require __DIR__ . '/lib/PhpProcess.php';
+require __DIR__ . '/lib/HealthProbe.php';
 require __DIR__ . '/lib/Capabilities.php';
 require __DIR__ . '/lib/Provenance.php';
 require __DIR__ . '/lib/Artifact.php';
@@ -169,8 +170,9 @@ try {
             break;
 
         case 'capabilities':
-            $problems = Capabilities::problems($layout, true, true);
+            $problems = Capabilities::problems($layout, true);
             $childPhp = PhpProcess::ping();
+            $healthMode = function_exists('proc_open') && $childPhp['ok'] ? 'child' : 'in_process';
             $webUrl = isset($opts['web-url']) && is_string($opts['web-url']) && $opts['web-url'] !== '' ? $opts['web-url'] : null;
             $web = new GisooRelease\WebProbe($layout, $webUrl);
             $reach = $web->get('/', 10);
@@ -181,6 +183,13 @@ try {
                 'flock' => function_exists('flock'),
                 'proc_open' => function_exists('proc_open'),
                 'child_php' => $childPhp,
+                'health_check' => [
+                    'mode' => $healthMode,
+                    'child_process' => $healthMode === 'child',
+                    'note' => $healthMode === 'child'
+                        ? 'pre-activation health check runs in a PHP CLI child process'
+                        : 'proc_open() is unavailable; the pre-activation health check runs in the deploy CLI process (shutdown-guarded, no public path, no separate timeout)',
+                ],
                 'curl' => function_exists('curl_init'),
                 'allow_url_fopen' => filter_var(ini_get('allow_url_fopen'), FILTER_VALIDATE_BOOLEAN),
                 'provenance_source' => GisooRelease\Http::apiBase(),

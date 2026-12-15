@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace GisooRelease;
 
 /**
- * Runs a PHP CLI child process (used for the pre-activation health check and
- * for the "can we spawn PHP?" capability probe).
+ * Runs a PHP CLI child process (the preferred path for the pre-activation
+ * health check, and the "can we spawn PHP?" capability probe).
  *
  * The release tool never assumes a PHP binary path or proc_open support:
- * everything is probed and reported honestly. If PHP cannot be spawned the
- * release flow refuses to activate a release (fail closed).
+ * everything is probed and reported honestly. When no child process can be
+ * started the health check runs in-process with a shutdown guard instead
+ * (see HealthProbe); it never becomes "healthy" without completing the probe.
  */
 final class PhpProcess
 {
@@ -121,7 +122,7 @@ final class PhpProcess
         if (!function_exists('proc_open')) {
             return [
                 'ok' => false, 'exit' => null, 'stdout' => '', 'stderr' => '', 'timed_out' => false,
-                'error' => 'proc_open() is not available; cannot run the PHP health check.',
+                'error' => 'proc_open() is not available; no PHP CLI child process can be started (the health check runs in-process instead).',
                 'duration_ms' => 0,
             ];
         }

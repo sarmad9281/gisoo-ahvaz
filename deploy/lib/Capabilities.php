@@ -10,24 +10,17 @@ final class Capabilities
      * Verify the filesystem and PHP features the release flow actually relies on.
      * Never assume symlinks, proc control or special filesystem support.
      *
-     * @param bool $needChildPhp require a PHP CLI child process (used for the
-     *                           pre-activation health check and barrier probe)
+     * Note: a PHP CLI child process (proc_open) is NOT required. The
+     * pre-activation health check runs in a child process when proc_open is
+     * available and falls back to running in the deploy CLI process itself
+     * (see HealthProbe) when it is disabled. The barrier proof goes through
+     * HTTP (WebProbe), not child PHP.
+     *
      * @return array<int, string> list of problems (empty when supported)
      */
-    public static function problems(Layout $layout, bool $needDownloadClient, bool $needChildPhp = false): array
+    public static function problems(Layout $layout, bool $needDownloadClient): array
     {
         $problems = [];
-
-        if ($needChildPhp) {
-            if (!function_exists('proc_open')) {
-                $problems[] = 'proc_open() is disabled; a PHP CLI child process is required for the pre-activation health check.';
-            } else {
-                $ping = PhpProcess::ping();
-                if (!$ping['ok']) {
-                    $problems[] = 'PHP CLI child process check failed: ' . $ping['error'];
-                }
-            }
-        }
 
         if (version_compare(PHP_VERSION, '8.1.0', '<')) {
             $problems[] = 'PHP 8.1 or newer is required (found ' . PHP_VERSION . ').';

@@ -157,7 +157,7 @@ final class ReleaseManager
             $inProgress = $state !== null && !State::initComplete($state);
 
             if (!$inProgress) {
-                $problems = Capabilities::problems($layout, false, true);
+                $problems = Capabilities::problems($layout, false);
                 if ($problems !== []) {
                     throw new ReleaseException('Host capabilities insufficient: ' . implode(' | ', $problems));
                 }
@@ -626,15 +626,25 @@ final class ReleaseManager
     }
 
     /**
-     * Run the real application health probe for a candidate release in an
-     * isolated PHP CLI child process (no web server involved, not reachable
-     * publicly). Verifies: app renders 200 with no Throwable/fatal, asset URLs
-     * pinned to the exact SHA, shared config loaded, DB connected and core
-     * tables readable.
+     * Run the real application health probe for a candidate release before it
+     * is made active (no web server involved, not reachable publicly).
+     * Verifies: app renders 200 with no Throwable/fatal, asset URLs pinned to
+     * the exact SHA, shared config loaded, DB connected and core tables
+     * readable.
+     *
+     * Preferred mode is an isolated PHP CLI child process (proc_open), so a
+     * fatal error or exit() in the candidate application cannot affect the
+     * deploy CLI. When proc_open() is disabled on the host (shared hosting) or
+     * the child PHP cannot be started, the SAME probe (HealthProbe) runs in
+     * the deploy CLI process itself: a shutdown guard turns an exit()/fatal in
+     * the candidate app into a recorded health failure and the process exits
+     * non-zero, while the state is only switched to active after the probe
+     * returns ok. There is no public HTTP path in either mode, and the site
+     * stays closed (503) while the probe runs.
      *
      * @return array{ok: bool, record: array<string, mixed>, reason: string}
      */
-    private function runHealthCheck(string $sha): array
+    private function runHealthCheck(string $sha, string $operation = 'deploy'): array
     {
         $layout = $this->layout;
         $probe = dirname(__DIR__) . '/probe/health.php';
@@ -644,37 +654,55 @@ final class ReleaseManager
             $record = $this->healthRecord($sha, false, 'health_probe_missing_from_toolkit');
             return ['ok' => false, 'record' => $record, 'reason' => 'health probe script is missing from the deploy toolkit'];
         }
-        if (!function_exists('proc_open')) {
-            $record = $this->healthRecord($sha, false, 'proc_open_disabled');
-            return ['ok' => false, 'record' => $record, 'reason' => 'proc_open() is disabled; cannot run the pre-activation health check'];
-        }
-        $run = PhpProcess::runPhp(
-            [$probe, 'release', $sha, $layout->release($sha), $layout->sharedConfig(), $layout->sharedUploads()],
-            [],
-            60
-        );
+        $releaseRoot = $layout->release($sha);
+        $sharedConfig = $layout->sharedConfig();
+        $sharedUploads = $layout->sharedUploads();
+
         $decoded = null;
-        if ($run['ok']) {
-            $position = strrpos($run['stdout'], 'GISOO_HEALTH_RESULT:');
-            if ($position !== false) {
-                $tail = substr($run['stdout'], $position + strlen('GISOO_HEALTH_RESULT:'));
-                $newline = strpos($tail, "\n");
-                $json = $newline === false ? $tail : substr($tail, 0, $newline);
-                $maybe = json_decode(trim($json), true);
-                if (is_array($maybe)) {
-                    $decoded = $maybe;
-                }
-            }
-            if (!is_array($decoded)) {
-                $reason = 'health probe produced no readable result';
+        $mode = 'in_process';
+        $childNote = null;
+
+        if (function_exists('proc_open')) {
+            $run = PhpProcess::runPhp(
+                [$probe, 'release', $sha, $releaseRoot, $sharedConfig, $sharedUploads],
+                [],
+                60
+            );
+            $fromChild = self::parseProbeResult((string) $run['stdout']);
+            if ($run['timed_out']) {
+                $reason = 'health probe timed out';
                 return ['ok' => false, 'record' => $this->healthRecord($sha, false, $reason), 'reason' => $reason];
             }
+            if ($fromChild !== null) {
+                // A result line is authoritative even when the child exited
+                // non-zero (for example the abort guard in health.php).
+                $decoded = $fromChild;
+                $mode = 'child';
+            } else {
+                // No result line and no timeout: the child PHP could not be
+                // started (binary missing, exec failure, stub that refuses
+                // CLI). Fall back to the in-process probe -- the SAME checks,
+                // still shutdown-guarded and fail-closed (health counts as
+                // failed unless the probe completes with ok:true). Only a
+                // timeout is a hard failure here.
+                $detail = trim($run['error'] . ' exit=' . var_export($run['exit'], true) . ' '
+                    . substr(trim($run['stderr'] . ' ' . $run['stdout']), 0, 200));
+                $childNote = $detail !== '' ? 'child PHP unavailable: ' . $detail : 'child PHP unavailable';
+            }
         } else {
-            $reason = $run['timed_out']
-                ? 'health probe timed out'
-                : 'health probe process failed (exit ' . var_export($run['exit'], true) . '): '
-                    . Util::sanitizeError(trim($run['stderr'] . ' ' . $run['error'] . ' ' . $run['stdout']));
-            return ['ok' => false, 'record' => $this->healthRecord($sha, false, $reason), 'reason' => $reason];
+            $childNote = 'proc_open() is disabled';
+        }
+
+        if ($decoded === null) {
+            // In-process probe: register the abort guard BEFORE the candidate
+            // application runs. If it calls exit() or dies with a fatal error,
+            // the guard persists a failed health record and exits non-zero from
+            // the shutdown handler, so the release can never be activated.
+            $onAbort = function (array $partial, string $reason) use ($sha, $operation): void {
+                $this->recordHealthAbort($sha, $partial, $reason, $operation);
+            };
+            $decoded = HealthProbe::runInProcess($sha, $releaseRoot, $sharedConfig, $sharedUploads, $onAbort);
+            $mode = 'in_process';
         }
 
         // Guard against a probe reporting results for a different SHA.
@@ -687,6 +715,7 @@ final class ReleaseManager
             'ok' => $ok,
             'sha' => $sha,
             'checked_at' => Util::now(),
+            'mode' => $mode,
             'reason' => $ok ? null : Util::sanitizeError(
                 (string) ($decoded['error'] ?? 'health_checks_failed')
                 . ($decoded['throwable'] ? ' throwable=' . $decoded['throwable'] : '')
@@ -701,8 +730,106 @@ final class ReleaseManager
             'db_tables_ok' => (bool) ($decoded['db_tables_ok'] ?? false),
             'elapsed_ms' => isset($decoded['elapsed_ms']) ? (int) $decoded['elapsed_ms'] : null,
         ];
+        if ($childNote !== null) {
+            $record['child_note'] = Util::sanitizeError($childNote);
+        }
         $reason = $ok ? '' : (string) ($record['reason'] ?? 'health_checks_failed');
         return ['ok' => $ok, 'record' => $record, 'reason' => $reason];
+    }
+
+    /**
+     * Extract the LAST `GISOO_HEALTH_RESULT:{json}` line from probe output.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function parseProbeResult(string $stdout): ?array
+    {
+        $position = strrpos($stdout, HealthProbe::RESULT_PREFIX);
+        if ($position === false) {
+            return null;
+        }
+        $tail = substr($stdout, $position + strlen(HealthProbe::RESULT_PREFIX));
+        $newline = strpos($tail, "\n");
+        $json = $newline === false ? $tail : substr($tail, 0, $newline);
+        $maybe = json_decode(trim($json), true);
+        return is_array($maybe) ? $maybe : null;
+    }
+
+    /**
+     * Shutdown-handler path of the in-process health probe: the candidate
+     * application called exit() or died with a fatal error before the probe
+     * completed. Persist a failed health record so the state can never say
+     * active/healthy for this SHA, emit a machine-readable failure line on
+     * stdout, and let the caller exit non-zero (the process is about to die
+     * from the shutdown handler; the lock is released by the OS on exit).
+     *
+     * @param array<string, mixed> $partial
+     */
+    private function recordHealthAbort(string $sha, array $partial, string $reason, string $operation = 'deploy'): void
+    {
+        $message = 'Pre-activation health check failed: ' . $reason;
+        try {
+            $layout = $this->layout;
+            $state = State::load($layout);
+            if ($state !== null) {
+                $state['health'] = [
+                    'ok' => false,
+                    'sha' => $sha,
+                    'checked_at' => Util::now(),
+                    'mode' => 'in_process',
+                    'reason' => Util::sanitizeError($reason),
+                    'http_code' => isset($partial['http_code']) ? (int) $partial['http_code'] : null,
+                    'has_html' => (bool) ($partial['has_html'] ?? false),
+                    'has_sha_assets' => (bool) ($partial['has_sha_assets'] ?? false),
+                    'config_source_ok' => (bool) ($partial['config_source_ok'] ?? false),
+                    'db_connected' => (bool) ($partial['db_connected'] ?? false),
+                    'db_query_ok' => (bool) ($partial['db_query_ok'] ?? false),
+                    'db_tables_ok' => (bool) ($partial['db_tables_ok'] ?? false),
+                    'elapsed_ms' => isset($partial['elapsed_ms']) ? (int) $partial['elapsed_ms'] : null,
+                ];
+                $state['status'] = State::STATUS_FAILED;
+                $state['stage'] = 'health_check_failed';
+                $state['active_sha'] = null;
+                $state['last_error'] = [
+                    'message' => Util::sanitizeError($message),
+                    'stage' => 'health_check_failed',
+                    'operation' => $operation,
+                    'at' => Util::now(),
+                ];
+                if ($operation === 'deploy') {
+                    $state['last_deploy'] = [
+                        'result' => 'failed',
+                        'sha' => $state['pending_sha'],
+                        'finished_at' => Util::now(),
+                        'error' => Util::sanitizeError($message),
+                    ];
+                } elseif ($operation === 'activate' || $operation === 'rollback') {
+                    $state['last_rollback'] = ($state['last_rollback'] ?? []) + [
+                        'result' => 'failed',
+                        'attempted_sha' => $state['pending_sha'],
+                        'finished_at' => Util::now(),
+                        'error' => Util::sanitizeError($message),
+                    ];
+                }
+                State::save($layout, $state);
+                $this->event('failed', [
+                    'operation' => $operation,
+                    'stage' => 'health_check_failed',
+                    'error' => Util::sanitizeError($message),
+                ]);
+            }
+        } catch (\Throwable $ignored) {
+            // Never mask the original abort; the state simply stays closed
+            // (activating/closed) and the gate keeps returning 503.
+        }
+        $json = json_encode([
+            'result' => 'failed',
+            'error_kind' => 'health_check_failed',
+            'message' => $message,
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+        if (is_string($json)) {
+            fwrite(STDOUT, $json . "\n");
+        }
     }
 
     /** @return array<string, mixed> */
@@ -1371,7 +1498,7 @@ final class ReleaseManager
 
             // Provenance proof needs an HTTP client; the health check needs a
             // PHP CLI child process. Both are probed, never assumed.
-            $problems = Capabilities::problems($layout, true, true);
+            $problems = Capabilities::problems($layout, true);
             if ($problems !== []) {
                 throw new ReleaseException('Host capabilities insufficient: ' . implode(' | ', $problems));
             }
@@ -1415,7 +1542,7 @@ final class ReleaseManager
             // public while this runs (state is still activating/closed).
             $state['stage'] = 'health_check';
             State::save($layout, $state);
-            $health = $this->runHealthCheck($sha);
+            $health = $this->runHealthCheck($sha, 'deploy');
             $state['health'] = $health['record'];
             if (!$health['ok']) {
                 State::save($layout, $state);
@@ -1491,7 +1618,7 @@ final class ReleaseManager
             if (!State::initComplete($state)) {
                 throw new ReleaseException('init is incomplete. Resume init before activating a release.');
             }
-            $problems = Capabilities::problems($layout, false, true);
+            $problems = Capabilities::problems($layout, false);
             if ($problems !== []) {
                 throw new ReleaseException('Host capabilities insufficient: ' . implode(' | ', $problems));
             }
@@ -1543,7 +1670,7 @@ final class ReleaseManager
             // Pre-opening health check (app + DB + SHA) via isolated CLI child.
             $state['stage'] = 'health_check';
             State::save($layout, $state);
-            $health = $this->runHealthCheck($sha);
+            $health = $this->runHealthCheck($sha, $isRollback ? 'rollback' : 'activate');
             $state['health'] = $health['record'];
             if (!$health['ok']) {
                 State::save($layout, $state);

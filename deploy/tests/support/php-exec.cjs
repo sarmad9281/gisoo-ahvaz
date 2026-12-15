@@ -45,9 +45,17 @@ async function runCli() {
     const childPhp = await makePhp(childSeq);
     return { php: childPhp, reap: () => {} };
   }));
+  // Honest simulation of a shared host with process functions disabled:
+  // PHP itself is started with disable_functions, so function_exists('proc_open')
+  // is false for the whole CLI run (same as php.ini disable_functions on a host).
+  const phpArgs = ['php'];
+  if (process.env.GISOO_TEST_DISABLE_PROC_OPEN === '1') {
+    phpArgs.push('-d', 'disable_functions=proc_open,exec,shell_exec,system,passthru,popen');
+  }
+  phpArgs.push(script, ...args);
   let out;
   try {
-    out = await php.cli(['php', script, ...args], { env: { ...process.env } });
+    out = await php.cli(phpArgs, { env: { ...process.env } });
   } catch (e) {
     console.error('php-exec(cli) failed to start:', e && e.message ? e.message : e);
     process.exit(70);

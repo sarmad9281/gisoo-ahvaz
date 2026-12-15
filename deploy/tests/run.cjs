@@ -1225,6 +1225,94 @@ async function testHealthGate(registry, site, shaActive) {
   return { shaAct };
 }
 
+async function testHealthWithoutProcOpen(registry) {
+  console.log('\n[test] health check without proc_open (in-process probe): capabilities, deploy, failures, abort guard');
+  const noProc = { GISOO_TEST_DISABLE_PROC_OPEN: '1' };
+  const site = initSite();
+  const { root, docroot } = site;
+
+  // 1) capabilities: proc_open disabled by PHP itself (-d disable_functions), yet
+  //    the release flow is supported via the in-process health probe.
+  const caps = cli(['capabilities', '--root=' + root, '--json'], noProc);
+  check('capabilities ok with proc_open disabled (health runs in-process)', caps.code === 0 && caps.json && caps.json.result === 'ok' && caps.json.proc_open === false && caps.json.health_check && caps.json.health_check.mode === 'in_process' && caps.json.health_check.child_process === false, caps.stdout + caps.stderr);
+  check('child_php ping honestly reports no child process when proc_open is disabled', caps.json && caps.json.child_php && caps.json.child_php.ok === false, caps.stdout.slice(0, 500));
+  check('capabilities without proc_open does not list proc_open as a problem', caps.json && Array.isArray(caps.json.problems) && !caps.json.problems.some((p) => /proc_open/i.test(String(p))), JSON.stringify(caps.json && caps.json.problems));
+
+  // 2) full deploy succeeds with the probe running in the deploy CLI process.
+  const shaIn = makeSha('INPROC');
+  const artIn = registerArtifact(registry, shaIn, { mutate: releaseMarker('INPROC') });
+  const dep = cli(['deploy', '--sha=' + shaIn, '--artifact=' + artIn.file, '--root=' + root, '--json'], noProc);
+  check('deploy succeeds without proc_open (in-process health probe)', dep.code === 0 && dep.json && dep.json.result === 'deployed' && dep.json.sha === shaIn && dep.json.health && dep.json.health.ok === true && dep.json.health.mode === 'in_process', dep.stdout + dep.stderr);
+  check('in-process health record proves app + DB + SHA', dep.json && dep.json.health && dep.json.health.http_code === 200 && dep.json.health.has_html === true && dep.json.health.has_sha_assets === true && dep.json.health.config_source_ok === true && dep.json.health.db_connected === true && dep.json.health.db_query_ok === true && dep.json.health.db_tables_ok === true, JSON.stringify(dep.json && dep.json.health));
+  const stateOk = readState(root);
+  check('state active with in-process health record for the SHA', stateOk.status === 'active' && stateOk.active_sha === shaIn && stateOk.health && stateOk.health.ok === true && stateOk.health.sha === shaIn && stateOk.health.mode === 'in_process', JSON.stringify({ s: stateOk.status, a: stateOk.active_sha, h: stateOk.health && stateOk.health.mode }));
+  check('site serves 200 after in-process-verified activation', httpRequest(docroot, '/').status === 200);
+
+  // 3) broken DB with proc_open disabled fails closed (in-process).
+  const shaBad = makeSha('INPROCBAD');
+  const artBad = registerArtifact(registry, shaBad, { mutate: releaseMarker('INPROCBAD') });
+  const bad = withBrokenSharedConfig(root, () => cli(['deploy', '--sha=' + shaBad, '--artifact=' + artBad.file, '--root=' + root, '--json'], noProc));
+  check('deploy with broken DB rejected as health_check_failed without proc_open', bad.code !== 0 && bad.json && bad.json.error_kind === 'health_check_failed', bad.stdout + bad.stderr);
+  let state = readState(root);
+  check('failed in-process health leaves state failed/closed with failed record', state.status === 'failed' && state.active_sha === null && state.health && state.health.ok === false && state.health.sha === shaBad && state.health.mode === 'in_process', JSON.stringify({ s: state.status, a: state.active_sha, h: state.health }));
+  check('site 503 after failed in-process health check (not auto-reopened)', httpRequest(docroot, '/').status === 503);
+
+  // 4) a candidate app that calls exit(0) after rendering the full page must
+  //    NEVER pass the health check: the shutdown guard converts the early exit
+  //    into a failed health record (in-process mode).
+  const shaExit = makeSha('EXITAPP');
+  const artExit = registerArtifact(registry, shaExit, {
+    mutate: (dest) => {
+      releaseMarker('EXITAPP')(dest);
+      fs.appendFileSync(path.join(dest, 'public', 'index.php'), '\nexit(0);\n');
+    },
+  });
+  const exitDep = cli(['deploy', '--sha=' + shaExit, '--artifact=' + artExit.file, '--root=' + root, '--json'], noProc);
+  check('candidate calling exit(0) after a full render fails health (abort guard, in-process)', exitDep.code !== 0 && exitDep.json && exitDep.json.result === 'failed' && exitDep.json.error_kind === 'health_check_failed' && /aborted before completion/i.test(String(exitDep.json.message || '')), exitDep.stdout + exitDep.stderr);
+  state = readState(root);
+  check('exit(0) app: state failed/closed, health ok=false, never active', state.status === 'failed' && state.active_sha === null && state.health && state.health.ok === false && state.health.sha === shaExit, JSON.stringify({ s: state.status, a: state.active_sha, h: state.health }));
+  check('exit(0) app: site stays closed (503)', httpRequest(docroot, '/').status === 503);
+
+  // 5) a candidate app with a fatal error fails health closed (in-process).
+  const shaFatal = makeSha('FATALAPP');
+  const artFatal = registerArtifact(registry, shaFatal, {
+    mutate: (dest) => {
+      releaseMarker('FATALAPP')(dest);
+      fs.appendFileSync(path.join(dest, 'public', 'index.php'), '\nundefined_function_gisoo_fatal_xyz();\n');
+    },
+  });
+  const fatalDep = cli(['deploy', '--sha=' + shaFatal, '--artifact=' + artFatal.file, '--root=' + root, '--json'], noProc);
+  check('candidate with fatal error fails health closed (in-process)', fatalDep.code !== 0 && fatalDep.json && fatalDep.json.result === 'failed' && fatalDep.json.error_kind === 'health_check_failed', fatalDep.stdout + fatalDep.stderr);
+  state = readState(root);
+  check('fatal app: state failed/closed, health ok=false, never active', state.status === 'failed' && state.active_sha === null && state.health && state.health.ok === false && state.health.sha === shaFatal, JSON.stringify({ s: state.status, a: state.active_sha, h: state.health && state.health.ok }));
+  check('fatal app: site stays closed (503)', httpRequest(docroot, '/').status === 503);
+
+  // 6) the same exit(0) artifact fails in child-process mode too (when a child
+  //    process IS available): probe/health.php aborts with a failed result.
+  const exitDepChild = cli(['deploy', '--sha=' + shaExit, '--artifact=' + artExit.file, '--root=' + root, '--json']);
+  check('exit(0) app also fails health in child-process mode', exitDepChild.code !== 0 && exitDepChild.json && exitDepChild.json.error_kind === 'health_check_failed', exitDepChild.stdout + exitDepChild.stderr);
+
+  // 6b) proc_open exists but no usable PHP CLI binary (GISOO_PHP_BIN is
+  //     authoritative and invalid): the probe falls back to in-process and the
+  //     deploy still succeeds with an honest child_note.
+  const shaBin = makeSha('NOBIN');
+  const artBin = registerArtifact(registry, shaBin, { mutate: releaseMarker('NOBIN') });
+  const noBin = cli(['deploy', '--sha=' + shaBin, '--artifact=' + artBin.file, '--root=' + root, '--json'], { GISOO_PHP_BIN: '/nonexistent/php-gisoo-test' });
+  check('deploy falls back to in-process probe when PHP CLI binary is unusable', noBin.code === 0 && noBin.json && noBin.json.result === 'deployed' && noBin.json.health && noBin.json.health.ok === true && noBin.json.health.mode === 'in_process' && typeof noBin.json.health.child_note === 'string' && /child PHP unavailable/i.test(noBin.json.health.child_note), noBin.stdout + noBin.stderr);
+  const shaBin2 = makeSha('NOBIN2');
+  const artBin2 = registerArtifact(registry, shaBin2, { mutate: releaseMarker('NOBIN2') });
+  const brokenBin = withBrokenSharedConfig(root, () => cli(['deploy', '--sha=' + shaBin2, '--artifact=' + artBin2.file, '--root=' + root, '--json'], { GISOO_PHP_BIN: '/nonexistent/php-gisoo-test' }));
+  check('in-process fallback still fails closed on a broken DB', brokenBin.code !== 0 && brokenBin.json && brokenBin.json.error_kind === 'health_check_failed', brokenBin.stdout + brokenBin.stderr);
+
+  // 7) activate (no download) works without proc_open and fails closed on a
+  //    broken DB; then restore the good release.
+  const brokenAct = withBrokenSharedConfig(root, () => cli(['activate', '--sha=' + shaIn, '--root=' + root, '--json'], noProc));
+  check('activate without proc_open fails closed when health fails', brokenAct.code !== 0 && brokenAct.json && brokenAct.json.error_kind === 'health_check_failed', brokenAct.stdout + brokenAct.stderr);
+  const act = cli(['activate', '--sha=' + shaIn, '--root=' + root, '--json'], noProc);
+  check('activate works without proc_open and records in_process health', act.code === 0 && act.json && act.json.result === 'activated' && act.json.health && act.json.health.ok === true && act.json.health.mode === 'in_process', act.stdout + act.stderr);
+  check('site serves again after in-process-verified activate', httpRequest(docroot, '/').status === 200);
+}
+
 async function testConcurrentDeploys(registry, site, shaActive) {
   console.log('\n[test] two concurrent deploys');
   const { root } = site;
@@ -1653,6 +1741,7 @@ async function testSmokeCommand(registry, site, sha) {
     const { shaA } = await testSuccessfulDeploy(registry, site);
     await testProvenanceRejections(registry, site);
     const { shaAct } = await testHealthGate(registry, site, shaA);
+    await testHealthWithoutProcOpen(registry);
     const { shaB } = await testConcurrentDeploys(registry, site, shaAct);
     const { shaC } = await testConcurrentRequestPinning(registry, site, shaB);
     await testFailedAndInterruptedDeploy(registry, site, shaC);
