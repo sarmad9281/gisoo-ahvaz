@@ -93,13 +93,14 @@ final class AuthController extends Controller
                 password_hash($password, PASSWORD_DEFAULT),
                 password_hash($pin, PASSWORD_DEFAULT)
             );
-            $guestCartSessionId = session_id();
+            $guestCartSessionId = Cart::guestSessionIdForCurrent();
+            $guestCartCurrentSessionId = session_id();
             session_regenerate_id(true);
             unset($_SESSION['_csrf_token']);
             $_SESSION['user_id'] = $userId;
             $_SESSION['user_session_version'] = 1;
             try {
-                Cart::mergeGuestInto($userId, $guestCartSessionId);
+                Cart::mergeGuestInto($userId, $guestCartSessionId, $guestCartCurrentSessionId);
             } catch (Throwable $cartException) {
                 error_log('Guest cart merge after registration failed: ' . get_class($cartException));
             }
@@ -166,13 +167,14 @@ final class AuthController extends Controller
             } catch (Throwable $maintenanceException) {
                 error_log('Customer auth maintenance failed: ' . get_class($maintenanceException));
             }
-            $guestCartSessionId = session_id();
+            $guestCartSessionId = Cart::guestSessionIdForCurrent();
+            $guestCartCurrentSessionId = session_id();
             session_regenerate_id(true);
             unset($_SESSION['_csrf_token']);
             $_SESSION['user_id'] = (int) $user['id'];
             $_SESSION['user_session_version'] = (int) $user['session_version'];
             try {
-                Cart::mergeGuestInto((int) $user['id'], $guestCartSessionId);
+                Cart::mergeGuestInto((int) $user['id'], $guestCartSessionId, $guestCartCurrentSessionId);
             } catch (Throwable $cartException) {
                 error_log('Guest cart merge after login failed: ' . get_class($cartException));
             }

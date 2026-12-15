@@ -155,6 +155,31 @@ function csrf_verify(): bool
     return $token !== '' && hash_equals(csrf_token(), $token);
 }
 
+/** Admin CSRF is namespaced so rotating it never invalidates customer or /malek forms. */
+function admin_csrf_token(): string
+{
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        session_start();
+    }
+    if (!is_string($_SESSION['_admin_csrf_token'] ?? null) || $_SESSION['_admin_csrf_token'] === '') {
+        $_SESSION['_admin_csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['_admin_csrf_token'];
+}
+
+function admin_csrf_field(): string
+{
+    return '<input type="hidden" name="_admin_token" value="' . e(admin_csrf_token()) . '">';
+}
+
+function admin_csrf_verify(): bool
+{
+    $submitted = $_POST['_admin_token'] ?? null;
+    $stored = $_SESSION['_admin_csrf_token'] ?? null;
+    return is_string($submitted) && $submitted !== '' && is_string($stored) && $stored !== ''
+        && hash_equals($stored, $submitted);
+}
+
 /* ---------- Flash messages ---------- */
 
 function flash_set(string $type, string $message): void

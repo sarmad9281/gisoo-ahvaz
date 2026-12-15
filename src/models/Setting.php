@@ -18,6 +18,29 @@ final class Setting
         return array_key_exists($key, $all) ? $all[$key] : $default;
     }
 
+    /**
+     * Read one setting with a MySQL current read while the caller holds the shared
+     * transaction mutex. Unlike SELECT through all(), this bypasses an RR snapshot
+     * and request-local cache primed before the mutex was acquired.
+     */
+    public static function getForUpdate(PDO $pdo, string $key, mixed $default = null): mixed
+    {
+        $stmt = $pdo->prepare('SELECT `value_json` FROM `settings` WHERE `key` = :key LIMIT 1 FOR UPDATE');
+        $stmt->execute([':key' => $key]);
+        $json = $stmt->fetchColumn();
+        if ($json === false) {
+            return $default;
+        }
+        $decoded = json_decode((string) $json, true);
+        return $decoded ?? $json;
+    }
+
+    /** Invalidate request-local values after entering a transaction that serializes on settings. */
+    public static function invalidateCache(): void
+    {
+        self::$cache = null;
+    }
+
     /** Store a JSON-serializable setting and invalidate the per-request cache. */
     public static function set(string $key, mixed $value): void
     {
@@ -37,7 +60,7 @@ final class Setting
              ON DUPLICATE KEY UPDATE `value_json` = VALUES(`value_json`)'
         );
         $stmt->execute([':setting_key' => $key, ':value_json' => $json]);
-        self::$cache = null;
+        self::invalidateCache();
     }
 
     /** @return array<string, mixed> */
@@ -56,8 +79,12 @@ final class Setting
         $rows = $pdo->query('SELECT `key`, `value_json` FROM `settings`')->fetchAll();
         $data = [];
         foreach ($rows as $row) {
+            $key = (string) $row['key'];
+            if ($key === SettingsOrderLock::SENTINEL_KEY) {
+                continue;
+            }
             $decoded = json_decode((string) $row['value_json'], true);
-            $data[(string) $row['key']] = $decoded ?? $row['value_json'];
+            $data[$key] = $decoded ?? $row['value_json'];
         }
 
         // پیش‌فرض‌های کانفیگ برای پرچم‌ها/هزینه‌ها اگر در دیتابیس نبود

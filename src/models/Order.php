@@ -21,6 +21,16 @@ final class Order
 
         $pdo->beginTransaction();
         try {
+            // This must be the first row lock in every supported order transaction.
+            // It serializes against admin card changes, including creation of the sentinel.
+            SettingsOrderLock::acquire($pdo);
+            // Earlier request routing may have primed Setting's static cache before this transaction.
+            // Reload only after the shared mutex so quote comparison uses the serialized current values.
+            Setting::invalidateCache();
+            if (!Checkout::salesEnabled()) {
+                throw new DomainException('ثبت سفارش در این نسخه غیرفعال است.');
+            }
+
             $cartStmt = $pdo->prepare('SELECT `id` FROM `carts` WHERE `user_id` = :user_id LIMIT 1 FOR UPDATE');
             $cartStmt->execute([':user_id' => $userId]);
             $cartId = (int) $cartStmt->fetchColumn();
@@ -69,7 +79,8 @@ final class Order
 
             $province = trim((string) ($address['province'] ?? ''));
             $city = trim((string) ($address['city'] ?? ''));
-            $shipping = Checkout::shippingFor($province, $city);
+            // Use an InnoDB current read, not the transaction's possibly old RR snapshot.
+            $shipping = Checkout::shippingFor($province, $city, $pdo);
             if ((int) ($expectedQuote['subtotal'] ?? -1) !== $subtotal
                 || (string) ($expectedQuote['shipping_method'] ?? '') !== $shipping['method']
                 || (int) ($expectedQuote['shipping_toman'] ?? -1) !== $shipping['cost']
