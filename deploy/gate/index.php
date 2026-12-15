@@ -42,11 +42,23 @@ ini_set('display_errors', '0');
     }
     $isHead = $method === 'HEAD';
 
-    $respond = static function (int $status, string $contentType, string $body, array $headers = [], bool $headOnly = false): void {
+    // Per-instance binding: the state file carries a random instance_id that
+    // is written ONLY by this node's release.php during `init` (and reset to a
+    // fresh random value on every re-init). Every response this gate produces
+    // -- maintenance, status, static, 404 -- carries it in X-Gisoo-Instance.
+    // deploy/release.php compares that header against the instance_id in its
+    // OWN state file before trusting any proof response, so a response served
+    // by another vhost, another node's public_html, or a generic 404/502 can
+    // never be mistaken for "this node's gate is in force".
+    $instanceHeader = null;
+    $respond = static function (int $status, string $contentType, string $body, array $headers = [], bool $headOnly = false) use (&$instanceHeader): void {
         if (!headers_sent()) {
             http_response_code($status);
             header('Content-Type: ' . $contentType);
             header('X-Content-Type-Options: nosniff');
+            if (is_string($instanceHeader) && $instanceHeader !== '') {
+                header('X-Gisoo-Instance: ' . $instanceHeader);
+            }
             foreach ($headers as $name => $value) {
                 header($name . ': ' . $value);
             }
@@ -112,6 +124,10 @@ ini_set('display_errors', '0');
     $activeSha = null;
     $pendingSha = null;
     $updatedAt = null;
+    if (is_array($state) && is_string($state['instance_id'] ?? null)
+        && preg_match('/\A[0-9a-f]{32}\z/', $state['instance_id']) === 1) {
+        $instanceHeader = $state['instance_id'];
+    }
     if (is_array($state)) {
         $rawStatus = $state['status'] ?? null;
         $rawStage = $state['stage'] ?? null;
@@ -249,7 +265,12 @@ ini_set('display_errors', '0');
         return $candidate;
     };
 
-    $serveFile = static function (string $file, string $urlPath, string $cacheControl, array $allowedExtensions) use ($respond, $mimeTypes, $method, $isHead): void {
+    $serveFile = static function (string $file, string $urlPath, string $cacheControl, array $allowedExtensions) use ($respond, $mimeTypes, $method, $isHead, &$instanceHeader): void {
+        $emitInstance = static function () use (&$instanceHeader): void {
+            if (!headers_sent() && is_string($instanceHeader) && $instanceHeader !== '') {
+                header('X-Gisoo-Instance: ' . $instanceHeader);
+            }
+        };
         $extension = strtolower((string) pathinfo($file, PATHINFO_EXTENSION));
         if (!in_array($extension, $allowedExtensions, true) || !isset($mimeTypes[$extension])) {
             $respond(404, 'text/plain; charset=UTF-8', "Not Found\n", ['Cache-Control' => 'no-store'], $isHead);
@@ -271,6 +292,7 @@ ini_set('display_errors', '0');
                 http_response_code(304);
                 header('ETag: ' . $etag);
                 header('Cache-Control: ' . $cacheControl);
+                $emitInstance();
             }
             exit;
         }
@@ -282,6 +304,7 @@ ini_set('display_errors', '0');
                     http_response_code(304);
                     header('ETag: ' . $etag);
                     header('Cache-Control: ' . $cacheControl);
+                    $emitInstance();
                 }
                 exit;
             }
@@ -289,6 +312,7 @@ ini_set('display_errors', '0');
 
         if (!headers_sent()) {
             http_response_code(200);
+            $emitInstance();
             header('Content-Type: ' . $mimeTypes[$extension]);
             header('Content-Length: ' . $size);
             header('ETag: ' . $etag);
@@ -348,6 +372,10 @@ ini_set('display_errors', '0');
         }
         // Uploads may only be inert media/documents; nothing executable or markup.
         $serveFile($file, $path, 'public, max-age=86400', ['jpg', 'jpeg', 'png', 'webp', 'gif', 'pdf', 'txt']);
+    }
+
+    if (!headers_sent() && is_string($instanceHeader) && $instanceHeader !== '') {
+        header('X-Gisoo-Instance: ' . $instanceHeader);
     }
 
     define('GISOO_RELEASE_GATE', true);

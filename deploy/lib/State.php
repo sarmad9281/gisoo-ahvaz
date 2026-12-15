@@ -18,11 +18,23 @@ final class State
     public const STATUS_FAILED = 'failed';
     public const STATUS_INITIALIZING = 'initializing';
 
+    /**
+     * Per-deployment random identifier (32 hex chars). The release gate emits
+     * it in the X-Gisoo-Instance response header on every response it
+     * produces, so deploy/release.php can positively tell "the gate in THIS
+     * node's public_html answered" from any other endpoint or web root.
+     */
+    public static function newInstanceId(): string
+    {
+        return bin2hex(random_bytes(16));
+    }
+
     /** @return array<string, mixed> */
     public static function blank(): array
     {
         return [
             'format' => 1,
+            'instance_id' => self::newInstanceId(),
             'initialized_at' => Util::now(),
             'revision' => 0,
             'status' => self::STATUS_CLOSED,
@@ -76,6 +88,10 @@ final class State
             if ($value !== null && (!is_string($value) || !Util::isValidSha($value))) {
                 throw new ReleaseException('State contains an invalid ' . $key . '.');
             }
+        }
+        if (isset($state['instance_id'])
+            && (!is_string($state['instance_id']) || preg_match('/\A[0-9a-f]{32}\z/', $state['instance_id']) !== 1)) {
+            throw new ReleaseException('State contains an invalid instance_id.');
         }
         if (isset($state['init']) && !is_array($state['init'])) {
             throw new ReleaseException('State contains an invalid init record.');

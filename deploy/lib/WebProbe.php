@@ -104,7 +104,7 @@ final class WebProbe
     /**
      * Perform one real HTTP GET against the web server of this domain.
      *
-     * @return array{ok: bool, status: int, body: string, error: string, url: string}
+     * @return array{ok: bool, status: int, body: string, error: string, url: string, headers: array<string, string>}
      */
     public function get(string $path, int $timeout = 20): array
     {
@@ -122,7 +122,7 @@ final class WebProbe
             }
         }
         if ($this->endpoint === null) {
-            return ['ok' => false, 'status' => 0, 'body' => '', 'error' => $this->unreachableReason(), 'url' => ''];
+            return ['ok' => false, 'status' => 0, 'body' => '', 'error' => $this->unreachableReason(), 'url' => '', 'headers' => []];
         }
         $res = self::fetch($this->endpoint['base'], $this->endpoint['host'], $path, $timeout);
         return [
@@ -131,7 +131,27 @@ final class WebProbe
             'body' => $res['body'],
             'error' => $res['error'],
             'url' => $this->endpoint['base'] . $path,
+            'headers' => $res['headers'],
         ];
+    }
+
+    /**
+     * The X-Gisoo-Instance value carried by a probe response, or null when the
+     * response did not come from the release gate of a node.
+     *
+     * @param array{headers?: array<string, string>} $response
+     */
+    public static function instanceOf(array $response): ?string
+    {
+        $headers = $response['headers'] ?? [];
+        if (!is_array($headers)) {
+            return null;
+        }
+        $value = $headers['x-gisoo-instance'] ?? null;
+        if (!is_string($value) || preg_match('/\A[0-9a-f]{32}\z/', $value) !== 1) {
+            return null;
+        }
+        return $value;
     }
 
     private function unreachableReason(): string
@@ -143,7 +163,7 @@ final class WebProbe
     }
 
     /**
-     * @return array{status: int, body: string, error: string}
+     * @return array{status: int, body: string, error: string, headers: array<string, string>}
      */
     private static function fetch(string $base, ?string $host, string $path, int $timeout): array
     {
@@ -158,6 +178,12 @@ final class WebProbe
         if ($status === 0 && $error === '') {
             $error = 'no HTTP response';
         }
-        return ['status' => $status, 'body' => (string) $res['body'], 'error' => $error];
+        $responseHeaders = [];
+        foreach ((array) ($res['headers'] ?? []) as $name => $value) {
+            if (is_string($name) && is_string($value)) {
+                $responseHeaders[strtolower($name)] = $value;
+            }
+        }
+        return ['status' => $status, 'body' => (string) $res['body'], 'error' => $error, 'headers' => $responseHeaders];
     }
 }

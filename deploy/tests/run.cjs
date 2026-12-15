@@ -161,7 +161,7 @@ function createLegacySite(options = {}) {
   fs.mkdirSync(path.join(publicHtml, 'uploads'), { recursive: true });
   fs.writeFileSync(path.join(publicHtml, 'index.php'), "<?php // legacy entrypoint\nrequire dirname(__DIR__) . '/app/src/bootstrap.php';\n");
   fs.writeFileSync(path.join(publicHtml, 'assets', 'legacy.css'), '/* legacy asset */\n');
-  fs.writeFileSync(path.join(publicHtml, '.htaccess'), "RewriteEngine On\nRewriteRule ^(.*)$ index.php [QSA,L]\n");
+  fs.writeFileSync(path.join(publicHtml, '.htaccess'), "<IfModule mod_rewrite.c>\n    RewriteEngine On\n    RewriteCond %{REQUEST_FILENAME} !-f\n    RewriteCond %{REQUEST_FILENAME} !-d\n    RewriteRule ^(.*)$ index.php [QSA,L]\n</IfModule>\nOptions -Indexes\n");
   fs.writeFileSync(path.join(publicHtml, 'uploads', 'real-upload.txt'), 'user-upload-content-KEEP');
   fs.writeFileSync(path.join(publicHtml, 'uploads', '.htaccess'), "Options -Indexes\n");
   if (options.withWellKnown) {
@@ -239,6 +239,7 @@ const webModeFile = path.join(tmpBase, 'web-mode.txt');
 const webPortFile = path.join(tmpBase, 'web-port.txt');
 let webServer = null;
 let webBase = '';
+let webRootOverride = null;
 
 async function startWebServer() {
   fs.writeFileSync(webModeFile, 'normal');
@@ -281,7 +282,7 @@ async function webRequest(root, uri) {
   useSiteWebRoot(root);
   return new Promise((resolve, reject) => {
     const req = http.request(
-      { host: '127.0.0.1', port: Number(new URL(webBase).port), path: uri, method: 'GET', timeout: 60000 },
+      { host: '127.0.0.1', port: Number(new URL(webBase).port), path: uri, method: 'GET', timeout: 60000, agent: false },
       (res) => {
         const chunks = [];
         res.on('data', (c) => chunks.push(c));
@@ -305,11 +306,22 @@ async function webRequest(root, uri) {
 function prepareWebArgs(args) {
   if (args[0] !== 'init') return args;
   const rootArg = args.find((a) => a.startsWith('--root='));
-  if (rootArg) useSiteWebRoot(rootArg.slice('--root='.length));
+  if (rootArg && webRootOverride === null) useSiteWebRoot(rootArg.slice('--root='.length));
   if (!args.some((a) => a.startsWith('--web-url='))) {
     args = [...args, '--web-url=' + webBase];
   }
   return args;
+}
+
+/** Run fn while the test web server serves a DIFFERENT docroot than the site's. */
+async function withWebRootOverride(root, fn) {
+  webRootOverride = true;
+  useSiteWebRoot(root);
+  try {
+    return await fn();
+  } finally {
+    webRootOverride = null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -702,43 +714,67 @@ async function testWebServerProof(registry) {
     check('unreachable web server: legacy config and uploads untouched', fs.readFileSync(path.join(root, 'app', 'config', 'config.local.php'), 'utf8') === before && fs.existsSync(path.join(root, 'public_html', 'uploads', 'real-upload.txt')));
   }
 
-  // 2) Web server ignores .htaccess (AllowOverride None): the proof fails, no legacy file moves, and the failure message is honest about what is still exposed.
+  // 2) Web server ignores .htaccess (AllowOverride None): REFUSED AT PREFLIGHT,
+  //    before the state file, lock, barrier or any legacy file is touched.
   {
     const root = createLegacySite({ withWellKnown: true });
+    const legacyHt = fs.readFileSync(path.join(root, 'public_html', '.htaccess'), 'utf8');
     setWebMode('ignore-htaccess');
     try {
       const res = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=htaccess ignored', '--json']);
-      check('init fails when the web server ignores .htaccess (barrier not proven)', res.code !== 0 && res.json && res.json.result === 'failed' && /through the web server failed/i.test(res.json.message || ''), res.stdout + res.stderr);
-      const state = readState(root);
-      check('ignored .htaccess: state failed, init incomplete, proof recorded as failed', state.status === 'failed' && state.init && state.init.complete === false && state.init.barrier_proof && state.init.barrier_proof.ok === false, JSON.stringify({ s: state.status, p: state.init && state.init.barrier_proof && state.init.barrier_proof.ok }));
-      check('ignored .htaccess: no legacy config/uploads/web-root file moved', fs.existsSync(path.join(root, 'app', 'config', 'config.local.php')) && !fs.existsSync(path.join(root, 'shared', 'config.local.php')) && fs.existsSync(path.join(root, 'public_html', 'uploads', 'real-upload.txt')) && fs.existsSync(path.join(root, 'public_html', 'assets', 'legacy.css')));
-      check('ignored .htaccess: probe files cleaned up from public_html', !fs.readdirSync(path.join(root, 'public_html')).some((f) => f.includes('__gisoo')), JSON.stringify(fs.readdirSync(path.join(root, 'public_html'))));
-      check('ignored .htaccess: error explains the web server must apply .htaccess', /AllowOverride|applies \.htaccess|ignores \.htaccess/i.test(res.json.message || ''), res.json && res.json.message);
+      check('init refused at preflight when the web server ignores .htaccess', res.code !== 0 && res.json && res.json.result === 'failed' && /htaccess_rewrite_applied_child/.test(res.json.message || ''), res.stdout + res.stderr);
+      check('ignored .htaccess: refusal happened BEFORE any write (no state/releases/shared, no backup)', !fs.existsSync(path.join(root, 'state')) && !fs.existsSync(path.join(root, 'releases')) && !fs.existsSync(path.join(root, 'shared')) && !fs.existsSync(path.join(root, 'backup')), JSON.stringify(fs.readdirSync(root)));
+      check('ignored .htaccess: legacy index.php/.htaccess/.config/uploads untouched', fs.readFileSync(path.join(root, 'public_html', 'index.php'), 'utf8').includes('legacy entrypoint') && fs.readFileSync(path.join(root, 'public_html', '.htaccess'), 'utf8') === legacyHt && fs.existsSync(path.join(root, 'app', 'config', 'config.local.php')) && fs.existsSync(path.join(root, 'public_html', 'uploads', 'real-upload.txt')) && fs.existsSync(path.join(root, 'public_html', 'assets', 'legacy.css')));
+      check('ignored .htaccess: preflight probe files cleaned up (incl. .well-known)', !fs.readdirSync(path.join(root, 'public_html')).some((f) => f.includes('__gisoo')) && !fs.readdirSync(path.join(root, 'public_html', '.well-known')).some((f) => f.includes('__gisoo')), JSON.stringify(fs.readdirSync(path.join(root, 'public_html', '.well-known'))));
+      check('ignored .htaccess: message names the failed .htaccess proof and AllowOverride/mod_rewrite', /AllowOverride/.test(res.json.message || '') && /mod_rewrite/.test(res.json.message || '') && /Nothing was changed/.test(res.json.message || ''), res.json && res.json.message);
     } finally {
       setWebMode('normal');
     }
-    const resumed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=resume after fixing web server', '--json']);
-    check('init resumes and succeeds once the web server applies .htaccess', resumed.code === 0 && resumed.json && resumed.json.result === 'initialized' && resumed.json.resumed === true, resumed.stdout + resumed.stderr);
+    const retried = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=after fixing web server', '--json']);
+    check('init succeeds once the web server applies .htaccess (no resume needed: nothing was written)', retried.code === 0 && retried.json && retried.json.result === 'initialized' && retried.json.resumed === false, retried.stdout + retried.stderr);
     const state = readState(root);
-    check('resumed init records passing barter+gate proofs', state.init && state.init.barrier_proof && state.init.barrier_proof.ok === true && state.init.gate_proof && state.init.gate_proof.ok === true && state.init.barrier_proof.checks.length >= 10, JSON.stringify({ b: state.init.barrier_proof && state.init.barrier_proof.ok, g: state.init.gate_proof && state.init.gate_proof.ok }));
-    check('resumed init complete and closed', state.status === 'closed' && state.init.complete === true);
+    check('init records passing barrier+gate proofs with instance binding', state.init && state.init.barrier_proof && state.init.barrier_proof.ok === true && state.init.gate_proof && state.init.gate_proof.ok === true && state.init.barrier_proof.checks.length >= 10 && state.init.barrier_proof.instance_id === state.instance_id && state.init.gate_proof.instance_id === state.instance_id, JSON.stringify({ b: state.init.barrier_proof && state.init.barrier_proof.ok, g: state.init.gate_proof && state.init.gate_proof.ok, inst: state.instance_id }));
+    check('init proof checks include instance-bound maintenance + rewrite-to-gate checks', state.init.barrier_proof.checks.some((c) => c.check === 'home_returns_maintenance' && c.pass === true) && state.init.barrier_proof.checks.some((c) => c.check === 'existing_static_file_not_served_directly' && c.pass === true) && state.init.barrier_proof.checks.some((c) => c.check === 'direct_php_probe_not_executed' && c.pass === true), JSON.stringify(state.init.barrier_proof.checks.map((c) => c.check + ':' + c.pass)));
+    check('init complete and closed', state.status === 'closed' && state.init.complete === true);
+    const home = await webRequest(root, '/');
+    check('closed gate response carries this node\'s X-Gisoo-Instance header', String(home.headers['x-gisoo-instance'] || '') === state.instance_id, 'header=' + home.headers['x-gisoo-instance']);
   }
 
-  // 3) mod_rewrite unavailable: barrier rules fall back to deny-all (403) which is not the maintenance 503 -> proof fails, nothing moved, then resumes.
+  // 3) mod_rewrite unavailable: refused at preflight (nothing written). A
+  //    resumed init whose barrier is already installed is also refused at
+  //    preflight while mod_rewrite is missing, and succeeds when it is back.
   {
     const root = createLegacySite({ withWellKnown: true });
     setWebMode('no-rewrite');
     try {
       const res = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=no rewrite', '--json']);
-      check('init fails when mod_rewrite is unavailable (403, not the maintenance 503)', res.code !== 0 && res.json && res.json.result === 'failed' && /home_returns_maintenance/.test(res.json.message || ''), res.stdout + res.stderr);
-      check('no mod_rewrite: no legacy config/uploads/web-root file moved', fs.existsSync(path.join(root, 'app', 'config', 'config.local.php')) && !fs.existsSync(path.join(root, 'shared', 'config.local.php')) && fs.existsSync(path.join(root, 'public_html', 'uploads', 'real-upload.txt')) && fs.existsSync(path.join(root, 'public_html', 'assets', 'legacy.css')));
-      const state = readState(root);
-      check('no mod_rewrite: proof recorded with the failing check', state.init && state.init.barrier_proof && state.init.barrier_proof.ok === false && /home_returns_maintenance/.test(String(state.init.barrier_proof.error || '')), JSON.stringify(state.init && state.init.barrier_proof && state.init.barrier_proof.error));
+      check('init refused at preflight when mod_rewrite is unavailable', res.code !== 0 && res.json && res.json.result === 'failed' && /htaccess_rewrite_applied_child/.test(res.json.message || ''), res.stdout + res.stderr);
+      check('no mod_rewrite: refusal happened BEFORE any write (no state/releases/shared)', !fs.existsSync(path.join(root, 'state')) && !fs.existsSync(path.join(root, 'releases')) && !fs.existsSync(path.join(root, 'shared')));
+      check('no mod_rewrite: legacy files untouched', fs.readFileSync(path.join(root, 'public_html', 'index.php'), 'utf8').includes('legacy entrypoint') && fs.existsSync(path.join(root, 'app', 'config', 'config.local.php')) && fs.existsSync(path.join(root, 'public_html', 'uploads', 'real-upload.txt')));
     } finally {
       setWebMode('normal');
     }
-    const resumed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=resume after enabling rewrite', '--json']);
-    check('init completes after mod_rewrite is back', resumed.code === 0 && resumed.json && resumed.json.result === 'initialized', resumed.stdout + resumed.stderr);
+    const ok = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=after enabling rewrite', '--json']);
+    check('init completes once mod_rewrite is back', ok.code === 0 && ok.json && ok.json.result === 'initialized', ok.stdout + ok.stderr);
+
+    // Resume path: barrier installed, then mod_rewrite disappears -> resume
+    // init refuses at preflight (installed barrier 403, not the 503 proof).
+    const root2 = createLegacySite({ withWellKnown: true });
+    const crashed = cli(['init', '--root=' + root2, '--legacy-drained-confirmed', '--drain-note=crash after barrier', '--json'], {
+      GISOO_RELEASE_TEST_FAILPOINTS: '1',
+      GISOO_RELEASE_FAILPOINT: 'crash_after_gate_install',
+    });
+    check('crash before first proof exits abnormally (87) with the gate installed', crashed.code === 87 && fs.readFileSync(path.join(root2, 'public_html', '.htaccess'), 'utf8').includes('gisoo-gate-mode: gate') && fs.readFileSync(path.join(root2, 'public_html', 'index.php'), 'utf8').includes('GISOO_RELEASE_GATE'), 'code=' + crashed.code);
+    setWebMode('no-rewrite');
+    try {
+      const res = cli(['init', '--root=' + root2, '--legacy-drained-confirmed', '--drain-note=resume without rewrite', '--json']);
+      check('resumed init refused at preflight while mod_rewrite is missing (installed gate answers 403, not 503)', res.code !== 0 && res.json && res.json.result === 'failed' && /htaccess_rewrite_applied_root/.test(res.json.message || '') && /503/.test(res.json.message || ''), res.stdout + res.stderr);
+      check('resumed refusal did not move any legacy file', fs.existsSync(path.join(root2, 'app', 'config', 'config.local.php')) && !fs.existsSync(path.join(root2, 'shared', 'config.local.php')) && fs.existsSync(path.join(root2, 'public_html', 'uploads', 'real-upload.txt')));
+    } finally {
+      setWebMode('normal');
+    }
+    const resumed = cli(['init', '--root=' + root2, '--legacy-drained-confirmed', '--drain-note=resume after rewrite back', '--json']);
+    check('resumed init completes after mod_rewrite is back', resumed.code === 0 && resumed.json && resumed.json.result === 'initialized' && resumed.json.resumed === true, resumed.stdout + resumed.stderr);
   }
 
   // 4) Child .htaccess that disables rewriting: refused before anything is written.
@@ -799,6 +835,166 @@ async function testWebServerProof(registry) {
     check('init resumes after crash between the two gate writes', resumed.code === 0 && resumed.json && resumed.json.result === 'initialized' && resumed.json.resumed === true, resumed.stdout + resumed.stderr);
     const state = readState(root);
     check('resumed: complete, closed, gate .htaccess applied', state.status === 'closed' && state.init.complete === true && fs.readFileSync(path.join(root, 'public_html', '.htaccess'), 'utf8').includes('gisoo-gate-mode: gate'));
+  }
+}
+
+async function testEndpointBindingAndPreflight(registry) {
+  console.log('\n[test] round 4: endpoint binding (wrong endpoint, second node), preflight .htaccess proof, execution blockers, crash before first proof');
+
+  // 1) Wrong endpoint: --web-url points at a DIFFERENT node's public_html
+  //    (another site on the same web server). Its responses look plausible
+  //    (legacy site answers 200 on /), but it cannot serve THIS node's nonce.
+  {
+    const rootA = createLegacySite({ withWellKnown: true });
+    const rootB = createLegacySite({ withWellKnown: true });
+    const legacyABefore = fs.readFileSync(path.join(rootA, 'public_html', 'index.php'), 'utf8');
+    await withWebRootOverride(rootB, () => {
+      const res = cli(['init', '--root=' + rootA, '--legacy-drained-confirmed', '--drain-note=wrong endpoint node B', '--json']);
+      check('wrong endpoint (another node\'s public_html): init REFUSED at preflight', res.code !== 0 && res.json && res.json.result === 'failed' && /endpoint_serves_this_public_html/.test(res.json.message || ''), res.stdout + res.stderr);
+      check('wrong endpoint: nothing was written or changed on node A', !fs.existsSync(path.join(rootA, 'state')) && !fs.existsSync(path.join(rootA, 'releases')) && !fs.existsSync(path.join(rootA, 'shared')) && fs.readFileSync(path.join(rootA, 'public_html', 'index.php'), 'utf8') === legacyABefore && fs.existsSync(path.join(rootA, 'public_html', 'uploads', 'real-upload.txt')));
+      check('wrong endpoint: node B untouched too', !fs.existsSync(path.join(rootB, 'state')) && fs.readFileSync(path.join(rootB, 'public_html', 'index.php'), 'utf8').includes('legacy entrypoint'));
+      check('wrong endpoint: message names the endpoint-binding check and how to fix', /endpoint_serves_this_public_html/.test(res.json.message || '') && /--web-url|GISOO_WEB_URL|AllowOverride/.test(res.json.message || ''), res.json && res.json.message);
+    });
+    // Sanity: the same node A initializes fine when the web root is correct.
+    const ok = cli(['init', '--root=' + rootA, '--legacy-drained-confirmed', '--drain-note=correct endpoint', '--json']);
+    check('wrong endpoint recovered: init succeeds with the right web root', ok.code === 0 && ok.json && ok.json.result === 'initialized', ok.stdout + ok.stderr);
+  }
+
+  // 2) Multi-node: node A is already an initialized closed gate; a fresh init
+  //    on node B pointed at node A's web root must be refused: node A's gate
+  //    answers 503 with A's instance header, never B's nonce token.
+  {
+    const rootA = createLegacySite({ withWellKnown: true });
+    const initA = cli(['init', '--root=' + rootA, '--legacy-drained-confirmed', '--drain-note=node A', '--json']);
+    check('multi-node: node A initialized', initA.code === 0 && initA.json && initA.json.result === 'initialized', initA.stdout + initA.stderr);
+    const stateA = readState(rootA);
+    const rootB = createLegacySite({ withWellKnown: true });
+    await withWebRootOverride(rootA, () => {
+      const res = cli(['init', '--root=' + rootB, '--legacy-drained-confirmed', '--drain-note=node B pointed at node A', '--json']);
+      check('multi-node: init on B refused when the endpoint is node A\'s gate', res.code !== 0 && res.json && res.json.result === 'failed' && /endpoint_serves_this_public_html/.test(res.json.message || ''), res.stdout + res.stderr);
+      check('multi-node: node B untouched (no state/releases/shared)', !fs.existsSync(path.join(rootB, 'state')) && !fs.existsSync(path.join(rootB, 'releases')) && !fs.existsSync(path.join(rootB, 'shared')) && fs.readFileSync(path.join(rootB, 'public_html', 'index.php'), 'utf8').includes('legacy entrypoint'));
+      check('multi-node: node A state unchanged (still closed, same instance id)', (() => { const s = readState(rootA); return s.instance_id === stateA.instance_id && s.status === 'closed' && s.init.complete === true; })());
+    });
+    // Node B initializes against its own web root afterwards, with a DIFFERENT instance id.
+    const initB = cli(['init', '--root=' + rootB, '--legacy-drained-confirmed', '--drain-note=node B own root', '--json']);
+    check('multi-node: node B initialized against its own web root', initB.code === 0 && initB.json && initB.json.result === 'initialized', initB.stdout + initB.stderr);
+    const stateB = readState(rootB);
+    check('multi-node: A and B have distinct instance ids', stateA.instance_id !== stateB.instance_id && /^[0-9a-f]{32}$/.test(stateA.instance_id) && /^[0-9a-f]{32}$/.test(stateB.instance_id), stateA.instance_id + ' vs ' + stateB.instance_id);
+    const homeB = await webRequest(rootB, '/');
+    check('multi-node: B gate answers with B\'s instance id, not A\'s', String(homeB.headers['x-gisoo-instance'] || '') === stateB.instance_id && stateB.instance_id !== stateA.instance_id, 'b=' + homeB.headers['x-gisoo-instance']);
+    const homeA = await webRequest(rootA, '/');
+    check('multi-node: A gate answers with A\'s instance id, not B\'s', String(homeA.headers['x-gisoo-instance'] || '') === stateA.instance_id && stateA.instance_id !== stateB.instance_id, 'a=' + homeA.headers['x-gisoo-instance']);
+  }
+
+  // 3) Generic wrong endpoint: an HTTP server that returns 200 HTML for every
+  //    path (catch-all placeholder page) must not pass the endpoint binding.
+  {
+    const root = createLegacySite({ withWellKnown: true });
+    const fake = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<!DOCTYPE html><title>Welcome to nginx!</title><h1>It works</h1>');
+    });
+    await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
+    const port = fake.address().port;
+    try {
+      const res = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=generic endpoint', '--web-url=http://127.0.0.1:' + port, '--json']);
+      check('generic catch-all web endpoint (200 HTML everywhere): init REFUSED', res.code !== 0 && res.json && res.json.result === 'failed' && /endpoint_serves_this_public_html/.test(res.json.message || ''), res.stdout + res.stderr);
+      check('generic endpoint: nothing written', !fs.existsSync(path.join(root, 'state')) && !fs.existsSync(path.join(root, 'releases')) && !fs.existsSync(path.join(root, 'shared')) && fs.existsSync(path.join(root, 'public_html', 'uploads', 'real-upload.txt')));
+    } finally {
+      await new Promise((resolve) => fake.close(resolve));
+    }
+  }
+
+  // 4) Execution blocker: legacy root .htaccess exists but has NO rewrite rule.
+  //    Root .htaccess evaluation cannot be proven before the first write
+  //    without modifying a legacy file -> init refuses explicitly.
+  {
+    const root = createLegacySite({ withWellKnown: true });
+    fs.writeFileSync(path.join(root, 'public_html', '.htaccess'), 'Options -Indexes\n');
+    const res = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=no rewrite rule in legacy htaccess', '--json']);
+    check('legacy root .htaccess without RewriteRule: init REFUSED as execution blocker', res.code !== 0 && res.json && res.json.result === 'failed' && /htaccess_rewrite_applied_root/.test(res.json.message || '') && /execution|before the first write|cannot be proven/i.test(res.json.message || ''), res.stdout + res.stderr);
+    check('legacy root .htaccess blocker: nothing written, files untouched', !fs.existsSync(path.join(root, 'state')) && !fs.existsSync(path.join(root, 'releases')) && !fs.existsSync(path.join(root, 'shared')) && fs.readFileSync(path.join(root, 'public_html', '.htaccess'), 'utf8') === 'Options -Indexes\n' && fs.readFileSync(path.join(root, 'public_html', 'index.php'), 'utf8').includes('legacy entrypoint'));
+    check('legacy root .htaccess blocker: message tells the operator what to restore', /RewriteRule/.test(res.json.message || '') && /public\/\.htaccess|legacy web root/i.test(res.json.message || ''), res.json && res.json.message);
+    // No root .htaccess at all is the same blocker.
+    fs.unlinkSync(path.join(root, 'public_html', '.htaccess'));
+    const res2 = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=no legacy htaccess', '--json']);
+    check('missing legacy root .htaccess: init REFUSED as execution blocker', res2.code !== 0 && res2.json && res2.json.result === 'failed' && /htaccess_rewrite_applied_root/.test(res2.json.message || '') && /does not exist/.test(res2.json.message || ''), res2.stdout + res2.stderr);
+    check('missing legacy root .htaccess: nothing written', !fs.existsSync(path.join(root, 'state')) && !fs.existsSync(path.join(root, 'public_html', '.htaccess')));
+  }
+
+  // 5) Crash BEFORE the first proof (right after the barrier+gate are written):
+  //    the site is already closed through the web server because the preflight
+  //    proved .htaccess works; resume completes.
+  {
+    const root = createLegacySite({ withWellKnown: true });
+    const crashed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=crash right after gate install', '--json'], {
+      GISOO_RELEASE_TEST_FAILPOINTS: '1',
+      GISOO_RELEASE_FAILPOINT: 'crash_after_gate_install',
+    });
+    check('crash before the first proof exits abnormally (87)', crashed.code === 87, 'code=' + crashed.code + ' ' + crashed.stderr);
+    const state = readState(root);
+    check('crash before first proof: barrier/gate installed, init incomplete, proof not yet recorded', state.status === 'initializing' && state.init.complete === false && !state.init.barrier_proof && fs.readFileSync(path.join(root, 'public_html', '.htaccess'), 'utf8').includes('gisoo-gate-mode: gate') && fs.readFileSync(path.join(root, 'public_html', 'index.php'), 'utf8').includes('GISOO_RELEASE_GATE'));
+    const home = await webRequest(root, '/');
+    check('crash before first proof: site already closed through the web server (503 + instance header)', home.status === 503 && String(home.headers['x-gisoo-instance'] || '') === state.instance_id && home.text.includes('فروشگاه موقتاً در دسترس نیست'), 'status=' + home.status + ' inst=' + home.headers['x-gisoo-instance']);
+    const legacyAsset = await webRequest(root, '/assets/legacy.css');
+    check('crash before first proof: legacy asset not served, rewritten to gate', legacyAsset.status === 503 && !legacyAsset.text.includes('legacy asset'), 'status=' + legacyAsset.status);
+    check('crash before first proof: no legacy config/upload moved', fs.existsSync(path.join(root, 'app', 'config', 'config.local.php')) && fs.existsSync(path.join(root, 'public_html', 'uploads', 'real-upload.txt')));
+    const resumed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=resume after crash before proof', '--json']);
+    check('resume after crash before first proof completes', resumed.code === 0 && resumed.json && resumed.json.result === 'initialized' && resumed.json.resumed === true, resumed.stdout + resumed.stderr);
+    const state2 = readState(root);
+    check('resumed: proofs recorded, complete, closed, same instance id', state2.status === 'closed' && state2.init.complete === true && state2.init.barrier_proof.ok === true && state2.init.gate_proof.ok === true && state2.instance_id === state.instance_id);
+  }
+
+  // 6) Crash DURING the preflight (before any state/lock write): probe files
+  //    stay behind, legacy is untouched; the next init cleans them up and succeeds.
+  {
+    const root = createLegacySite({ withWellKnown: true });
+    const crashed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=crash during preflight', '--json'], {
+      GISOO_RELEASE_TEST_FAILPOINTS: '1',
+      GISOO_RELEASE_FAILPOINT: 'crash_during_preflight',
+    });
+    check('crash during preflight exits abnormally (87)', crashed.code === 87, 'code=' + crashed.code + ' ' + crashed.stderr);
+    check('crash during preflight: no state/releases/shared/backup created', !fs.existsSync(path.join(root, 'state')) && !fs.existsSync(path.join(root, 'releases')) && !fs.existsSync(path.join(root, 'shared')) && !fs.existsSync(path.join(root, 'backup')));
+    check('crash during preflight: legacy index.php/.htaccess/config/uploads untouched', fs.readFileSync(path.join(root, 'public_html', 'index.php'), 'utf8').includes('legacy entrypoint') && fs.readFileSync(path.join(root, 'public_html', '.htaccess'), 'utf8').includes('RewriteRule') && fs.existsSync(path.join(root, 'app', 'config', 'config.local.php')) && fs.existsSync(path.join(root, 'public_html', 'uploads', 'real-upload.txt')));
+    const leftovers = fs.readdirSync(path.join(root, 'public_html', '.well-known')).filter((f) => f.startsWith('__gisoo-pre-'));
+    check('crash during preflight: only an inert __gisoo-pre-* probe dir is left behind', leftovers.length === 1, JSON.stringify(leftovers));
+    const resumed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=after preflight crash', '--json']);
+    check('next init after preflight crash succeeds', resumed.code === 0 && resumed.json && resumed.json.result === 'initialized', resumed.stdout + resumed.stderr);
+    check('stale preflight probe dir cleaned up', !fs.readdirSync(path.join(root, 'public_html', '.well-known')).some((f) => f.startsWith('__gisoo-pre-')), JSON.stringify(fs.readdirSync(path.join(root, 'public_html', '.well-known'))));
+    check('final web root is exactly the gate files + .well-known', JSON.stringify(fs.readdirSync(path.join(root, 'public_html')).sort()) === JSON.stringify(['.htaccess', '.well-known', 'index.php']), JSON.stringify(fs.readdirSync(path.join(root, 'public_html'))));
+  }
+
+  // 7) Post-install proof is positively bound: if the gate stopped emitting
+  //    this node's instance header (e.g. state file swapped/tampered), the
+  //    proof must fail and no legacy file may move.
+  {
+    const root = createLegacySite({ withWellKnown: true });
+    const stateFile = path.join(root, 'state', 'state.json');
+    // Run init with a hold at init_barrier_verify so we can strip instance_id
+    // from the gate's view (rename state file away) while the proof runs.
+    const run = cliAsync(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=bound proof tamper', '--json'], {
+      GISOO_RELEASE_TEST_FAILPOINTS: '1',
+      GISOO_RELEASE_TEST_HOLD_STAGE: 'init_barrier_verify',
+      GISOO_RELEASE_TEST_HOLD_MS: '4000',
+    });
+    // Wait until the init process is holding at init_barrier_verify (gate
+    // installed, proof about to run), then swap the instance id in the state
+    // file: the gate answers with the new id while release.php still expects
+    // the old one in memory -> the proof must fail.
+    const waitStart = Date.now();
+    while (Date.now() - waitStart < 30000) {
+      try {
+        if (readState(root).stage === 'init_barrier_verify') break;
+      } catch (e) { /* state not readable yet */ }
+      await sleep(100);
+    }
+    const tampered = readState(root);
+    tampered.instance_id = 'f'.repeat(32);
+    fs.writeFileSync(stateFile, JSON.stringify(tampered, null, 2));
+    const result = await run;
+    check('tampered instance id during proof: init FAILS (proof not bound to this node\'s gate)', result.code !== 0 && result.json && result.json.result === 'failed' && /Barrier verification through the web server failed/.test(result.json.message || '') && /instance_bound=false/.test(result.json.message || ''), result.stdout + result.stderr);
+    check('tampered instance id: failing check is a gate-signed one (maintenance or status JSON)', /home_returns_maintenance|index_php_returns_maintenance|dynamic_route_rewritten_to_gate|status_json_honest|existing_static_file_not_served_directly/.test(result.json.message || ''), result.json && result.json.message);
+    check('tampered instance id: no legacy file moved and site stays closed (503 via gate)', fs.existsSync(path.join(root, 'app', 'config', 'config.local.php')) && fs.existsSync(path.join(root, 'public_html', 'uploads', 'real-upload.txt')) && (await webRequest(root, '/')).status === 503);
   }
 }
 
@@ -1453,6 +1649,7 @@ async function testSmokeCommand(registry, site, sha) {
     const site = await testInitBarrierFirst(registry);
     await testInitInterruptions(registry);
     await testWebServerProof(registry);
+    await testEndpointBindingAndPreflight(registry);
     const { shaA } = await testSuccessfulDeploy(registry, site);
     await testProvenanceRejections(registry, site);
     const { shaAct } = await testHealthGate(registry, site, shaA);

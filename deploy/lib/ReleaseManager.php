@@ -119,21 +119,29 @@ final class ReleaseManager
             );
         }
 
-        // Resolve the web server that serves this domain and make sure it
-        // answers at all BEFORE touching the filesystem. The barrier is
-        // only accepted after real HTTP requests through this server prove
-        // it (see proveThroughWebServer); if the server is
-        // unreachable, init stops here without changing anything.
+        // Resolve the web server that serves this domain and PROVE that it
+        // (a) reaches THIS node's public_html and (b) actually applies
+        // .htaccess rules there, BEFORE touching any state or legacy file.
+        //
+        // Why this is required: the barrier only closes the site if the host
+        // web server evaluates public_html/.htaccess (AllowOverride) and has
+        // mod_rewrite. Merely "the server answers on /" is not evidence: the
+        // answer could come from another vhost/node, or from a server that
+        // ignores .htaccess entirely (AllowOverride None). If .htaccess is
+        // not applied, a crash between the barrier writes could leave the
+        // legacy site open — so init must refuse BEFORE the first write, not
+        // discover it afterwards. See proveWebServerPreconditions().
         $webUrl = isset($opts['web_url']) && is_string($opts['web_url']) && trim($opts['web_url']) !== ''
             ? trim($opts['web_url'])
             : null;
         $web = new WebProbe($layout, $webUrl);
-        $reach = $web->get('/', 15);
-        if (!$reach['ok']) {
+        $pre = $this->proveWebServerPreconditions($layout, $web);
+        if (!$pre['ok']) {
             throw new ReleaseException(
-                'Cannot reach the web server of this domain, so the fail-closed barrier cannot be proven; nothing was changed. '
-                . 'Tried: ' . $web->describe() . ' — ' . Util::sanitizeError($reach['error'])
-                . '. Pass --web-url=http://<host> or set GISOO_WEB_URL and re-run init.'
+                'Refusing to run init: the web server could not be proven to serve THIS node\'s public_html and to apply .htaccess rules, '
+                . 'so the fail-closed barrier cannot be guaranteed if the process dies mid-install. Nothing was changed. '
+                . $pre['error'] . ' (endpoint tried: ' . $web->describe() . '). '
+                . 'Fix the web server configuration (AllowOverride / mod_rewrite / correct --web-url) and re-run init.'
             );
         }
 
@@ -179,6 +187,13 @@ final class ReleaseManager
                 State::save($layout, $state);
                 $this->event('init_started', ['drain_note' => $confirmationNote]);
             } else {
+                if (!is_string($state['instance_id'] ?? null)
+                    || preg_match('/\A[0-9a-f]{32}\z/', (string) ($state['instance_id'] ?? '')) !== 1) {
+                    // Resumed from a state written before per-node instance
+                    // binding existed: mint one now, before the barrier/gate
+                    // are (re)installed, so every gate response carries it.
+                    $state['instance_id'] = State::newInstanceId();
+                }
                 $state['status'] = State::STATUS_INITIALIZING;
                 $state['init']['resumed_at'] = Util::now();
                 if ($state['init']['drain_confirmed'] ?? false) {
@@ -209,16 +224,24 @@ final class ReleaseManager
                 }
                 testFailpointThrow('init_after_barrier');
                 Util::testHold('init_barrier_done');
+                if (Util::testFailpoint('crash_after_gate_install')) {
+                    // Crash AFTER the barrier/gate are written and BEFORE the
+                    // first HTTP proof: the site must already be closed through
+                    // the web server (that is what the preflight proved).
+                    exit(87);
+                }
 
                 // ---- Step 1b: PROVE the barrier is effective through the REAL
                 //      web server before any legacy file is moved or removed.
                 //      Nothing else is touched if this fails.
                 $state['stage'] = 'init_barrier_verify';
                 State::save($layout, $state);
-                $proof = $this->proveThroughWebServer($layout, $web);
+                Util::testHold('init_barrier_verify');
+                $proof = $this->proveThroughWebServer($layout, $web, (string) $state['instance_id']);
                 $state['init']['barrier_proof'] = [
                     'at' => Util::now(),
                     'endpoint' => $web->describe(),
+                    'instance_id' => $state['instance_id'],
                     'ok' => $proof['ok'],
                     'checks' => $proof['checks'],
                     'error' => $proof['error'] === '' ? null : Util::sanitizeError($proof['error']),
@@ -391,10 +414,11 @@ final class ReleaseManager
                 $state['stage'] = 'init_verify';
                 State::save($layout, $state);
                 Util::testHold('init_verify');
-                $proof2 = $this->proveThroughWebServer($layout, $web);
+                $proof2 = $this->proveThroughWebServer($layout, $web, (string) $state['instance_id']);
                 $state['init']['gate_proof'] = [
                     'at' => Util::now(),
                     'endpoint' => $web->describe(),
+                    'instance_id' => $state['instance_id'],
                     'ok' => $proof2['ok'],
                     'checks' => $proof2['checks'],
                     'error' => $proof2['error'] === '' ? null : Util::sanitizeError($proof2['error']),
@@ -516,6 +540,19 @@ final class ReleaseManager
             try {
                 Util::rrmdir($path);
             } catch (\Throwable $ignored) {
+            }
+        }
+        // Preflight probes live under .well-known/__gisoo-pre-<nonce>/ and are
+        // removed by the preflight itself; clean up after an interrupted run.
+        $wellKnown = $docroot . '/.well-known';
+        if (is_dir($wellKnown)) {
+            foreach (@scandir($wellKnown) ?: [] as $item) {
+                if (preg_match('/\A__gisoo-pre-[0-9a-f]+\z/', $item) === 1) {
+                    try {
+                        Util::rrmdir($wellKnown . '/' . $item);
+                    } catch (\Throwable $ignored) {
+                    }
+                }
             }
         }
     }
@@ -732,6 +769,241 @@ final class ReleaseManager
     }
 
     /**
+     * Preflight proof, run BEFORE the lock is taken and BEFORE anything is
+     * written to state/ or public_html: the web server endpoint answers from
+     * THIS node's public_html and actually APPLIES .htaccess rewrite rules for
+     * that web root.
+     *
+     * Why both are required:
+     *   - A wrong endpoint (another vhost, another node's public_html, a
+     *     generic 404/502 page) would make every later "barrier proof" assert
+     *     the wrong server. So the first probe writes a fresh random nonce
+     *     file under public_html/.well-known/__gisoo-pre-<nonce>/ and requires
+     *     that exact token back. No other endpoint can serve this nonce
+     *     without reading this node's disk.
+     *   - If the host ignores .htaccess (AllowOverride None) or mod_rewrite is
+     *     unavailable, the barrier .htaccess written first by installGate
+     *     would do nothing, and a process crash between the gate writes would
+     *     leave the legacy site open. So init proves .htaccess rewriting is
+     *     live BEFORE the first write:
+     *       * fresh legacy tree: a temporary child directory with a
+     *         RewriteRule that rewrites an existing probe file to a missing
+     *         one must return 404 (not the raw token), and the legacy root
+     *         .htaccess rewrite must reach the front controller;
+     *       * when no legacy root .htaccess (or no active RewriteRule in it)
+     *         exists, root .htaccess evaluation cannot be proven before the
+     *         first write without modifying a legacy file: init REFUSES and
+     *         reports an execution blocker instead of claiming a guarantee;
+     *       * resumed init (barrier/gate .htaccess already installed): a random
+     *         non-.well-known path must be answered 503 by the web server /
+     *         gate (not 404), and in gate mode the gate must carry this
+     *         node's X-Gisoo-Instance header.
+     *
+     * Everything created here lives under a fresh __gisoo-pre-<nonce> name and
+     * is removed in finally: legacy files are never modified, moved or deleted.
+     *
+     * @return array{ok: bool, error: string, checks: array<int, array<string, mixed>>}
+     */
+    private function proveWebServerPreconditions(Layout $layout, WebProbe $web): array
+    {
+        $docroot = $layout->publicHtml();
+        $nonce = bin2hex(random_bytes(6));
+        $token = 'GISOO-PREFLIGHT-TOKEN:' . $nonce;
+        $rawToken = 'GISOO-PREFLIGHT-RAW:' . $nonce;
+        $missingToken = 'GISOO-PREFLIGHT-MISSING:' . $nonce;
+        $preRel = '/.well-known/__gisoo-pre-' . $nonce;
+        $preDir = $docroot . '/.well-known/__gisoo-pre-' . $nonce;
+        $childDir = $preDir . '/child';
+        $checks = [];
+        $failure = '';
+        $record = static function (string $name, string $uri, int $status, bool $pass, string $reason) use (&$checks, &$failure): bool {
+            $checks[] = ['check' => $name, 'uri' => $uri, 'status' => $status, 'pass' => $pass];
+            if (!$pass && $failure === '') {
+                $failure = $name . ': ' . $reason;
+            }
+            return $pass;
+        };
+
+        $wellKnownExisted = is_dir($docroot . '/.well-known');
+        $rootHtaccessPath = $layout->publicHtaccess();
+        $rootHtaccessExists = is_file($rootHtaccessPath);
+        $rootHtaccessHasRewrite = false;
+        if ($rootHtaccessExists) {
+            $raw = @file_get_contents($rootHtaccessPath);
+            if (is_string($raw)) {
+                $clean = preg_replace('/^\s*#.*$/m', '', $raw);
+                $rootHtaccessHasRewrite = is_string($clean)
+                    && preg_match('/^\s*RewriteRule\s+\S+/mi', $clean) === 1
+                    && preg_match('/^\s*RewriteEngine\s+Off\b/mi', $clean) !== 1;
+            }
+        }
+        $mode = $layout->gateHtaccessMode();
+
+        try {
+            // Remove probe leftovers from an earlier preflight that was killed
+            // (inert nonce files only; never touches legacy files).
+            if (is_dir($docroot . '/.well-known')) {
+                foreach (@scandir($docroot . '/.well-known') ?: [] as $stale) {
+                    if (preg_match('/\A__gisoo-pre-[0-9a-f]+\z/', $stale) === 1) {
+                        try {
+                            Util::rrmdir($docroot . '/.well-known/' . $stale);
+                        } catch (\Throwable $ignored) {
+                        }
+                    }
+                }
+            }
+            Util::ensureDir($docroot . '/.well-known', 0755);
+            Util::ensureDir($childDir, 0755);
+            Util::writeFileAtomic($preDir . '/token-' . $nonce . '.txt', $token . "\n", 0644);
+            Util::writeFileAtomic(
+                $childDir . '/.htaccess',
+                "<IfModule mod_rewrite.c>\nRewriteEngine On\nRewriteRule ^a\\.txt$ missing-" . $nonce . ".txt [L]\n</IfModule>\n",
+                0644
+            );
+            Util::writeFileAtomic($childDir . '/a.txt', $rawToken . "\n", 0644);
+            Util::writeFileAtomic($childDir . '/c-' . $nonce . '.txt', $token . "\n", 0644);
+            if (Util::testFailpoint('crash_during_preflight')) {
+                exit(87);
+            }
+
+            $ok = true;
+
+            // In resume mode the barrier/gate .htaccess is already installed;
+            // proving ROOT .htaccess rewriting is the most specific check
+            // (mod_rewrite unavailable -> its <IfModule !mod_rewrite.c> block
+            // denies everything with 403; .htaccess ignored -> 404).
+            if ($mode !== null) {
+                $uri = '/__gisoo-pre-route-' . $nonce;
+                $res = $web->get($uri, 15);
+                if (!$res['ok']) {
+                    $ok = $record('htaccess_rewrite_applied_root', $uri, 0, false, 'request failed: ' . $res['error']);
+                } else {
+                    $pass = $res['status'] === 503;
+                    $ok = $record(
+                        'htaccess_rewrite_applied_root',
+                        $uri,
+                        $res['status'],
+                        $pass,
+                        $pass ? '' : ('an installed ' . $mode . ' .htaccess did not answer a non-existent path with 503 (HTTP ' . $res['status'] . ' at ' . $res['url'] . '): the web server ignores .htaccess (AllowOverride None) or mod_rewrite is unavailable')
+                    );
+                }
+            }
+
+            // Endpoint binding: the nonce token exists ONLY in this node's
+            // public_html. Any other endpoint cannot return it.
+            if ($ok) {
+                $tokenUri = $preRel . '/token-' . $nonce . '.txt';
+                $res = $web->get($tokenUri, 15);
+                if (!$res['ok']) {
+                    $ok = $record('endpoint_serves_this_public_html', $tokenUri, 0, false, 'request failed: ' . $res['error']);
+                } else {
+                    $pass = $res['status'] === 200 && trim($res['body']) === $token;
+                    $ok = $record(
+                        'endpoint_serves_this_public_html',
+                        $tokenUri,
+                        $res['status'],
+                        $pass,
+                        $pass ? '' : ('the web endpoint did not return this node\'s nonce token (got HTTP ' . $res['status'] . ' at ' . $res['url'] . '). Wrong --web-url/vhost/node, or .htaccess blocks .well-known?')
+                    );
+                }
+            }
+
+            // Fresh legacy tree: prove .htaccess rewriting is applied for the
+            // exact mechanisms the barrier relies on BEFORE the first write.
+            if ($ok && $mode === null && $rootHtaccessHasRewrite) {
+                // A temporary child .htaccess rewriting an existing probe file
+                // to a missing target: must be 404, not the raw token.
+                $uri = $preRel . '/child/a.txt';
+                $res = $web->get($uri, 15);
+                if (!$res['ok']) {
+                    $ok = $record('htaccess_rewrite_applied_child', $uri, 0, false, 'request failed: ' . $res['error']);
+                } else {
+                    $leaked = strpos($res['body'], $rawToken) !== false;
+                    $pass = $res['status'] === 404 && !$leaked;
+                    $ok = $record(
+                        'htaccess_rewrite_applied_child',
+                        $uri,
+                        $res['status'],
+                        $pass,
+                        $pass ? '' : ('RewriteRule in a child .htaccess was not applied (HTTP ' . $res['status'] . ', leaked=' . var_export($leaked, true) . ' at ' . $res['url'] . '): the web server ignores .htaccess (AllowOverride None) or mod_rewrite is unavailable')
+                    );
+                }
+                if ($ok) {
+                    // Root .htaccess rewrite must reach the legacy front
+                    // controller (never 404/403) for a path that is not a file.
+                    $uri = '/__gisoo-pre-route-' . $nonce;
+                    $res = $web->get($uri, 15);
+                    if (!$res['ok']) {
+                        $ok = $record('htaccess_rewrite_applied_root', $uri, 0, false, 'request failed: ' . $res['error']);
+                    } else {
+                        $pass = $res['status'] !== 404 && $res['status'] !== 403;
+                        $ok = $record(
+                            'htaccess_rewrite_applied_root',
+                            $uri,
+                            $res['status'],
+                            $pass,
+                            $pass ? '' : ('the legacy root .htaccess rewrite did not reach the front controller for a non-existent path (HTTP ' . $res['status'] . ' at ' . $res['url'] . '): the web server ignores .htaccess (AllowOverride None) or mod_rewrite is unavailable')
+                        );
+                    }
+                }
+            } elseif ($ok && $mode === null) {
+                // Legacy root .htaccess exists but has no active rewrite rule,
+                // or does not exist at all: the root .htaccess evaluation
+                // cannot be proven before the first write without modifying
+                // legacy files (the first write IS the barrier .htaccess). If
+                // the host ignored root .htaccess, a crash right after that
+                // write would leave the legacy site open. That is an execution
+                // blocker: refuse instead of claiming a guarantee.
+                $detail = $rootHtaccessExists
+                    ? 'public_html/.htaccess exists but contains no active RewriteRule'
+                    : 'public_html/.htaccess does not exist';
+                $ok = $record(
+                    'htaccess_rewrite_applied_root',
+                    '/__gisoo-pre-route-' . $nonce,
+                    0,
+                    false,
+                    $detail . ', so root .htaccess evaluation cannot be proven before the first write without modifying a legacy file. '
+                    . 'Restore the legacy web root entry files (public/index.php + public/.htaccess with RewriteEngine On and RewriteRule ^(.*)$ index.php [QSA,L]) and re-run init'
+                );
+            }
+
+            // Resume mode, gate .htaccess + gate index.php installed: the gate
+            // must positively identify itself as THIS node via the instance header.
+            if ($ok && $mode === 'gate' && $layout->gateInstalled()) {
+                $state = State::load($layout);
+                $expected = is_array($state) && is_string($state['instance_id'] ?? null) ? $state['instance_id'] : null;
+                if ($expected !== null) {
+                    $res = $web->get('/deploy-status.json', 15);
+                    $instance = WebProbe::instanceOf($res);
+                    $pass = $res['ok'] && $res['status'] === 200 && $instance === $expected;
+                    $ok = $record(
+                        'gate_instance_bound',
+                        '/deploy-status.json',
+                        $res['status'],
+                        $pass,
+                        $pass ? '' : ('the gate did not carry this node\'s X-Gisoo-Instance header (HTTP ' . $res['status'] . ', instance=' . var_export($instance, true) . ' at ' . $res['url'] . ')')
+                    );
+                }
+            }
+        } finally {
+            if (is_dir($preDir)) {
+                try {
+                    Util::rrmdir($preDir);
+                } catch (\Throwable $ignored) {
+                }
+            }
+            if (!$wellKnownExisted) {
+                $wk = $docroot . '/.well-known';
+                if (is_dir($wk) && (@scandir($wk) ?: []) === ['.', '..']) {
+                    @rmdir($wk);
+                }
+            }
+        }
+
+        return ['ok' => $failure === '', 'error' => $failure, 'checks' => $checks];
+    }
+
+    /**
      * Prove, through REAL HTTP requests to the web server of this domain, that
      * the installed gate fails closed:
      *   - / (and /index.php) return 503 with the maintenance page;
@@ -749,7 +1021,7 @@ final class ReleaseManager
      *
      * @return array{ok: bool, error: string, checks: array<int, array<string, mixed>>}
      */
-    private function proveThroughWebServer(Layout $layout, WebProbe $web): array
+    private function proveThroughWebServer(Layout $layout, WebProbe $web, string $expectedInstance): array
     {
         $docroot = $layout->publicHtml();
         $nonce = bin2hex(random_bytes(6));
@@ -769,8 +1041,11 @@ final class ReleaseManager
         $acmeFile = null;
         if (is_dir($docroot . '/.well-known')) {
             $files = $this->walkAllFiles($docroot . '/.well-known');
-            if ($files !== []) {
-                $acmeFile = '/.well-known/' . $files[0];
+            foreach ($files as $candidate) {
+                if (strpos($candidate, '__gisoo-pre-') === false) {
+                    $acmeFile = '/.well-known/' . $candidate;
+                    break;
+                }
             }
         }
 
@@ -783,12 +1058,18 @@ final class ReleaseManager
             }
             return $pass;
         };
+        // Positive binding: every response that the gate itself produced must
+        // carry THIS node's instance id in X-Gisoo-Instance. A response from
+        // another vhost/node/generic error page can never satisfy this.
+        $bound = static function (array $res) use ($expectedInstance): bool {
+            return WebProbe::instanceOf($res) === $expectedInstance;
+        };
 
         try {
             Util::writeFileAtomic($docroot . '/' . $staticName, $staticToken . "\n", 0644);
             Util::writeFileAtomic(
                 $docroot . '/' . $phpName,
-                "<?php header('Content-Type: text/plain'); @file_put_contents(__DIR__ . '/" . $sideEffect . "', '1'); echo '" . $phpToken . "';\n",
+                "<?php header('Content-Type: text/plain'); @file_put_contents(__DIR__ . '/" . $sideEffect . "', '1'); echo '" . $phpToken . "';",
                 0644
             );
             Util::ensureDir($probeDir, 0755);
@@ -800,12 +1081,15 @@ final class ReleaseManager
             Util::writeFileAtomic($probeDir . '/' . $childStaticName, $childStaticToken . "\n", 0644);
             Util::writeFileAtomic(
                 $probeDir . '/' . $childPhpName,
-                "<?php header('Content-Type: text/plain'); @file_put_contents(__DIR__ . '/" . $sideEffect . "', '1'); echo '" . $childPhpToken . "';\n",
+                "<?php header('Content-Type: text/plain'); @file_put_contents(__DIR__ . '/" . $sideEffect . "', '1'); echo '" . $childPhpToken . "';",
                 0644
             );
 
             $ok = true;
-            $maintenanceUri = static function (string $name, string $uri) use ($web, $record, $maintenance, $titleMarker, &$ok): void {
+            // The maintenance response must be 503 + maintenance page AND be
+            // signed with this node's instance header (the gate answered, not
+            // some other endpoint).
+            $maintenanceUri = static function (string $name, string $uri) use ($web, $record, $maintenance, $titleMarker, $bound, &$ok): void {
                 if (!$ok) {
                     return;
                 }
@@ -814,18 +1098,24 @@ final class ReleaseManager
                     $ok = $record($name, $uri, 0, false, 'request failed: ' . $res['error']);
                     return;
                 }
-                $pass = $res['status'] === 503
-                    && strpos($res['body'], $maintenance) !== false
-                    && strpos($res['body'], $titleMarker) !== false;
+                $bodyOk = strpos($res['body'], $maintenance) !== false && strpos($res['body'], $titleMarker) !== false;
+                $instanceOk = $bound($res);
+                $pass = $res['status'] === 503 && $bodyOk && $instanceOk;
                 $ok = $record(
                     $name,
                     $uri,
                     $res['status'],
                     $pass,
-                    $pass ? '' : ('expected HTTP 503 with the maintenance page, got HTTP ' . $res['status'] . ' at ' . $res['url'])
+                    $pass ? '' : ('expected HTTP 503 with the maintenance page signed by this node\'s gate instance, got HTTP ' . $res['status']
+                        . ' (maintenance_page=' . var_export($bodyOk, true)
+                        . ', instance_bound=' . var_export($instanceOk, true)
+                        . ', instance=' . var_export(WebProbe::instanceOf($res), true) . ') at ' . $res['url'])
                 );
             };
-            $notServed = static function (string $name, string $uri, string $token, ?string $flagPath) use ($web, $record, &$ok): void {
+            // A probe file must NOT be served or executed. The response must be
+            // one the gate itself produced (503 maintenance + instance header)
+            // -- the file was rewritten to the gate, NOT to a 404/other page.
+            $rewrittenToGate = static function (string $name, string $uri, string $token, ?string $flagPath) use ($web, $record, $maintenance, $titleMarker, $bound, &$ok): void {
                 if (!$ok) {
                     return;
                 }
@@ -836,13 +1126,43 @@ final class ReleaseManager
                 }
                 $leaked = strpos($res['body'], $token) !== false;
                 $executed = $flagPath !== null && is_file($flagPath);
-                $pass = !$leaked && !$executed && $res['status'] !== 200;
+                $bodyOk = strpos($res['body'], $maintenance) !== false && strpos($res['body'], $titleMarker) !== false;
+                $instanceOk = $bound($res);
+                $pass = !$leaked && !$executed && $res['status'] === 503 && $bodyOk && $instanceOk;
                 $ok = $record(
                     $name,
                     $uri,
                     $res['status'],
                     $pass,
-                    $pass ? '' : ('probe was served or executed (HTTP ' . $res['status'] . ', leaked=' . var_export($leaked, true) . ', executed=' . var_export($executed, true) . ') at ' . $res['url'])
+                    $pass ? '' : ('expected the request to be rewritten to this node\'s gate (503 maintenance + instance header), got HTTP ' . $res['status']
+                        . ' (leaked=' . var_export($leaked, true)
+                        . ', executed=' . var_export($executed, true)
+                        . ', main=' . var_export($bodyOk, true)
+                        . ', instance_bound=' . var_export($instanceOk, true) . ') at ' . $res['url'])
+                );
+            };
+            // A direct PHP/CGI path must be denied by the gate .htaccess rules
+            // at the web-server level (403), never executed.
+            $phpDenied = static function (string $name, string $uri, string $token, ?string $flagPath) use ($web, $record, &$ok): void {
+                if (!$ok) {
+                    return;
+                }
+                $res = $web->get($uri, 20);
+                if (!$res['ok']) {
+                    $ok = $record($name, $uri, 0, false, 'request failed: ' . $res['error']);
+                    return;
+                }
+                $leaked = strpos($res['body'], $token) !== false;
+                $executed = $flagPath !== null && is_file($flagPath);
+                $pass = !$leaked && !$executed && $res['status'] === 403;
+                $ok = $record(
+                    $name,
+                    $uri,
+                    $res['status'],
+                    $pass,
+                    $pass ? '' : ('expected HTTP 403 from the gate .htaccess denial rule, got HTTP ' . $res['status']
+                        . ' (leaked=' . var_export($leaked, true)
+                        . ', executed=' . var_export($executed, true) . ') at ' . $res['url'])
                 );
             };
 
@@ -860,7 +1180,9 @@ final class ReleaseManager
                 } else {
                     $decoded = json_decode($res['body'], true);
                     $allowed = ['closed', 'active', 'staged', 'deploying', 'activating', 'initializing', 'failed', 'interrupted', 'invalid'];
+                    $instanceOk = $bound($res);
                     $pass = $res['status'] === 200
+                        && $instanceOk
                         && is_array($decoded)
                         && in_array($decoded['status'] ?? null, $allowed, true)
                         && ($decoded['serving'] ?? null) === false
@@ -871,29 +1193,30 @@ final class ReleaseManager
                         '/deploy-status.json',
                         $res['status'],
                         $pass,
-                        $pass ? '' : ('expected HTTP 200 honest closed JSON, got HTTP ' . $res['status'] . ' ' . Util::sanitizeError(substr($res['body'], 0, 160)))
+                        $pass ? '' : ('expected HTTP 200 honest closed JSON signed by this node\'s gate instance, got HTTP ' . $res['status']
+                            . ' (instance_bound=' . var_export($instanceOk, true) . ') ' . Util::sanitizeError(substr($res['body'], 0, 160)))
                     );
                 }
             }
             if ($ok) {
-                $notServed('existing_static_file_not_served_directly', '/' . $staticName, $staticToken, null);
+                $rewrittenToGate('existing_static_file_not_served_directly', '/' . $staticName, $staticToken, null);
             }
             if ($ok) {
-                $notServed('direct_php_probe_not_executed', '/' . $phpName, $phpToken, $docroot . '/' . $sideEffect);
+                $phpDenied('direct_php_probe_not_executed', '/' . $phpName, $phpToken, $docroot . '/' . $sideEffect);
             }
             if ($ok) {
                 $res = $web->get('/.htaccess', 20);
                 if (!$res['ok']) {
                     $ok = $record('dotfile_htaccess_denied', '/.htaccess', 0, false, 'request failed: ' . $res['error']);
                 } else {
-                    $pass = in_array($res['status'], [403, 404], true)
+                    $pass = $res['status'] === 403
                         && strpos($res['body'], 'GISOO_RELEASE_GATE_HTACCESS') === false;
                     $ok = $record(
                         'dotfile_htaccess_denied',
                         '/.htaccess',
                         $res['status'],
                         $pass,
-                        $pass ? '' : ('expected 403/404 without file contents, got HTTP ' . $res['status'] . ' at ' . $res['url'])
+                        $pass ? '' : ('expected HTTP 403 without file contents, got HTTP ' . $res['status'] . ' at ' . $res['url'])
                     );
                 }
             }
@@ -917,10 +1240,10 @@ final class ReleaseManager
                 $maintenanceUri('child_dir_dynamic_route_rewritten_to_gate', '/' . $probeDirName . '/__gisoo-child-route-' . $nonce);
             }
             if ($ok) {
-                $notServed('child_dir_static_file_not_served_directly', '/' . $probeDirName . '/' . $childStaticName, $childStaticToken, null);
+                $rewrittenToGate('child_dir_static_file_not_served_directly', '/' . $probeDirName . '/' . $childStaticName, $childStaticToken, null);
             }
             if ($ok) {
-                $notServed('child_dir_php_probe_not_executed', '/' . $probeDirName . '/' . $childPhpName, $childPhpToken, $probeDir . '/' . $sideEffect);
+                $phpDenied('child_dir_php_probe_not_executed', '/' . $probeDirName . '/' . $childPhpName, $childPhpToken, $probeDir . '/' . $sideEffect);
             }
         } finally {
             foreach ([$docroot . '/' . $staticName, $docroot . '/' . $phpName, $docroot . '/' . $sideEffect] as $file) {
@@ -1686,9 +2009,16 @@ final class ReleaseManager
             && State::healthMatches($state, $state['active_sha']);
         $problems = [];
 
+        $expectedInstance = is_string($state['instance_id'] ?? null) ? $state['instance_id'] : null;
         $fetch = $this->httpGet($baseUrl . '/deploy-status.json');
         if ($fetch['status'] !== 200) {
             $problems[] = 'deploy-status.json returned HTTP ' . $fetch['status'];
+        }
+        if ($expectedInstance !== null) {
+            $publicInstance = WebProbe::instanceOf($fetch);
+            if ($publicInstance !== $expectedInstance) {
+                $problems[] = 'deploy-status.json was not served by this deployment\'s gate (X-Gisoo-Instance mismatch: expected this node\'s instance id, got ' . var_export($publicInstance, true) . '): wrong domain/vhost/endpoint';
+            }
         }
         $payload = json_decode($fetch['body'], true);
         if (!is_array($payload)) {
@@ -1709,6 +2039,9 @@ final class ReleaseManager
         }
 
         $home = $this->httpGet($baseUrl . '/');
+        if ($expectedInstance !== null && !$localServing && WebProbe::instanceOf($home) !== $expectedInstance) {
+            $problems[] = 'home page was not served by this deployment\'s gate (X-Gisoo-Instance mismatch)';
+        }
         if ($localServing) {
             if ($home['status'] !== 200) {
                 $problems[] = 'home page returned HTTP ' . $home['status'] . ' while active';
@@ -1846,12 +2179,21 @@ final class ReleaseManager
         if (function_exists('curl_init')) {
             $ch = curl_init($url);
             if ($ch !== false) {
+                $captured = [];
                 curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
                 curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
                 curl_setopt($ch, CURLOPT_MAXREDIRS, 5);
                 curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 15);
                 curl_setopt($ch, CURLOPT_TIMEOUT, 30);
                 curl_setopt($ch, CURLOPT_USERAGENT, 'gisoo-release-smoke/1.0');
+                curl_setopt($ch, CURLOPT_HEADERFUNCTION, static function ($handle, string $line) use (&$captured): int {
+                    $trimmed = trim($line);
+                    if ($trimmed !== '' && strpos($trimmed, ':') !== false && stripos($trimmed, 'HTTP/') !== 0) {
+                        [$name, $value] = explode(':', $trimmed, 2);
+                        $captured[strtolower(trim($name))] = trim($value);
+                    }
+                    return strlen($line);
+                });
                 $body = curl_exec($ch);
                 $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
                 $err = curl_error($ch);
@@ -1859,7 +2201,7 @@ final class ReleaseManager
                 if ($body === false) {
                     throw new ReleaseException('SMOKE request failed: ' . Util::sanitizeError($err));
                 }
-                return ['status' => $code, 'body' => (string) $body];
+                return ['status' => $code, 'body' => (string) $body, 'headers' => $captured];
             }
         }
         if (filter_var(ini_get('allow_url_fopen'), FILTER_VALIDATE_BOOLEAN)) {
@@ -1880,11 +2222,20 @@ final class ReleaseManager
                 ],
             ]);
             $body = @file_get_contents($url, false, $ctx);
-            $statusLine = $http_response_header[0] ?? '';
+            $rawHeaders = $http_response_header ?? [];
+            $statusLine = $rawHeaders[0] ?? '';
             if (preg_match('#HTTP/\S+\s+(\d{3})#', (string) $statusLine, $m) !== 1) {
                 throw new ReleaseException('SMOKE request failed: no HTTP status line.');
             }
-            return ['status' => (int) $m[1], 'body' => is_string($body) ? $body : ''];
+            $captured = [];
+            foreach ($rawHeaders as $line) {
+                $trimmed = trim((string) $line);
+                if ($trimmed !== '' && strpos($trimmed, ':') !== false && stripos($trimmed, 'HTTP/') !== 0) {
+                    [$name, $value] = explode(':', $trimmed, 2);
+                    $captured[strtolower(trim($name))] = trim($value);
+                }
+            }
+            return ['status' => (int) $m[1], 'body' => is_string($body) ? $body : '', 'headers' => $captured];
         }
         throw new ReleaseException('No HTTP client available for smoke check.');
     }

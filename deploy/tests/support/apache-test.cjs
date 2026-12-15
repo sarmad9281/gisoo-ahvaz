@@ -24,7 +24,12 @@
  *   5. mod_rewrite NOT loaded: gate rules fail closed (403), barrier fails
  *      closed (403).
  *   6. AllowOverride None (.htaccess ignored): legacy files served directly and
- *      PHP executes directly -- exactly what init's HTTP proof detects.
+ *      PHP executes directly -- exactly what init's preflight proof detects.
+ *   7. Preflight probe fixtures (legacy root + installed gate): the nonce token
+ *      under .well-known is served directly, a child .htaccess RewriteRule is
+ *      applied (existing probe file rewritten to a missing target -> 404), the
+ *      legacy root rewrite reaches the front controller, and under the gate a
+ *      random root path is answered 503 with the node's X-Gisoo-Instance header.
  *
  * Prints PASS/FAIL lines and exits non-zero on failure.
  */
@@ -74,10 +79,31 @@ function freePort() {
   });
 }
 
+// httpd -k start returns as soon as the daemon parent is spawned; the listening
+// socket appears slightly later. Wait until the port accepts connections so the
+// first request never races the startup (was causing flaky status=0 failures).
+function waitListening(port, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolve) => {
+    const attempt = () => {
+      const sock = net.connect({ host: '127.0.0.1', port });
+      const retry = () => {
+        try { sock.destroy(); } catch (e) { /* ignore */ }
+        if (Date.now() >= deadline) resolve(false);
+        else setTimeout(attempt, 50);
+      };
+      sock.setTimeout(1000, retry);
+      sock.on('connect', () => { sock.destroy(); resolve(true); });
+      sock.on('error', retry);
+    };
+    attempt();
+  });
+}
+
 function httpGet(port, uri, timeoutMs = 25000) {
   return new Promise((resolve) => {
     const req = require('http').request(
-      { host: '127.0.0.1', port, path: uri, method: 'GET', timeout: timeoutMs },
+      { host: '127.0.0.1', port, path: uri, method: 'GET', timeout: timeoutMs, agent: false },
       (res) => {
         const chunks = [];
         res.on('data', (c) => chunks.push(c));
@@ -99,11 +125,15 @@ function mod(name) {
   return fs.existsSync(file) ? file : null;
 }
 
+function runDir(tmp, port) {
+  return path.join(tmp, 'run-' + port);
+}
+
 function writeConf(tmp, port, docroot, opts = {}) {
   const lines = [
     'ServerRoot "' + APACHE_ROOT + '"',
-    'DefaultRuntimeDir ' + path.join(tmp, 'run'),
-    'PidFile ' + path.join(tmp, 'run', 'httpd.pid'),
+    'DefaultRuntimeDir ' + runDir(tmp, port),
+    'PidFile ' + path.join(runDir(tmp, port), 'httpd.pid'),
     'Listen 127.0.0.1:' + port,
     'ServerName localhost',
   ];
@@ -137,10 +167,12 @@ function writeConf(tmp, port, docroot, opts = {}) {
   return file;
 }
 
-function startApache(conf, tmp) {
-  fs.mkdirSync(path.join(tmp, 'run'), { recursive: true });
+async function startApache(conf, tmp, port) {
+  fs.mkdirSync(runDir(tmp, port), { recursive: true });
   const res = spawnSync(APACHE_BIN, ['-f', conf, '-k', 'start'], { encoding: 'utf8', timeout: 15000 });
-  return { ok: res.status === 0, output: (res.stdout || '') + (res.stderr || '') };
+  const ok = res.status === 0;
+  if (ok) await waitListening(port);
+  return { ok, output: (res.stdout || '') + (res.stderr || '') };
 }
 
 function stopApache(conf) {
@@ -155,13 +187,16 @@ function makeDocroot(tmp, name) {
   return docroot;
 }
 
-function writeGateFixture(docroot) {
+function writeGateFixture(docroot, instance) {
   // A gate stand-in that emits the same status/marker as deploy/gate/index.php
   // for the closed state, plus a distinctive header so tests can tell the gate
-  // handled the request.
+  // handled the request. When `instance` is given, the fixture also emits the
+  // per-node X-Gisoo-Instance binding header the real gate sends.
   fs.writeFileSync(
     path.join(docroot, 'index.php'),
-    "<?php\nhttp_response_code(503);\nheader('X-Gisoo-Gate: test');\nheader('Content-Type: text/html; charset=UTF-8');\n"
+    "<?php\nhttp_response_code(503);\nheader('X-Gisoo-Gate: test');\n"
+    + (instance ? "header('X-Gisoo-Instance: " + instance + "');\n" : '')
+    + "header('Content-Type: text/html; charset=UTF-8');\n"
     + "echo '<!DOCTYPE html><html lang=\"fa\" dir=\"rtl\"><head><title>گیسو بیوتی | به‌زودی</title></head><body>فروشگاه موقتاً در دسترس نیست</body></html>';\nexit;\n"
   );
 }
@@ -198,7 +233,7 @@ async function main() {
 
       const port = await freePort();
       const conf = writeConf(tmp, port, docroot);
-      const started = startApache(conf, tmp);
+      const started = await startApache(conf, tmp, port);
       check('apache starts with gate rules', started.ok, started.output);
       if (started.ok) {
         try {
@@ -228,6 +263,68 @@ async function main() {
       }
     }
 
+    // ---------------- Scenario 1b: preflight .htaccess-applied probe --------
+    // Mirrors what init's preflight creates under public_html/.well-known/
+    // __gisoo-pre-<nonce>/ BEFORE the first write: a nonce token file that
+    // must be served, and a child .htaccess whose RewriteRule must rewrite an
+    // existing probe file to a missing one (404, not raw).
+    {
+      const docroot = makeDocroot(tmp, 'preflight');
+      fs.writeFileSync(path.join(docroot, '.htaccess'), '<IfModule mod_rewrite.c>\n    RewriteEngine On\n    RewriteCond %{REQUEST_FILENAME} !-f\n    RewriteCond %{REQUEST_FILENAME} !-d\n    RewriteRule ^(.*)$ index.php [QSA,L]\n</IfModule>\nOptions -Indexes\n');
+      fs.writeFileSync(path.join(docroot, 'index.php'), '<?php http_response_code(200); echo "LEGACY-FRONT"; exit;');
+      const pre = path.join(docroot, '.well-known', '__gisoo-pre-abc123def456');
+      fs.mkdirSync(path.join(pre, 'child'), { recursive: true });
+      fs.writeFileSync(path.join(pre, 'token-abc123def456.txt'), 'GISOO-PREFLIGHT-TOKEN:abc123def456\n');
+      fs.writeFileSync(path.join(pre, 'child', '.htaccess'), '<IfModule mod_rewrite.c>\nRewriteEngine On\nRewriteRule ^a\\.txt$ missing-abc123def456.txt [L]\n</IfModule>\n');
+      fs.writeFileSync(path.join(pre, 'child', 'a.txt'), 'GISOO-PREFLIGHT-RAW:abc123def456\n');
+
+      const port = await freePort();
+      const conf = writeConf(tmp, port, docroot);
+      const started = await startApache(conf, tmp, port);
+      check('apache starts with preflight probe fixtures (legacy root .htaccess)', started.ok, started.output);
+      if (started.ok) {
+        try {
+          const token = await httpGet(port, '/.well-known/__gisoo-pre-abc123def456/token-abc123def456.txt');
+          check('preflight: nonce token under .well-known served directly by the legacy root', token.status === 200 && token.body.trim() === 'GISOO-PREFLIGHT-TOKEN:abc123def456', 'status=' + token.status);
+          const child = await httpGet(port, '/.well-known/__gisoo-pre-abc123def456/child/a.txt');
+          check('preflight: child .htaccess RewriteRule applied (existing probe rewritten to missing -> 404)', child.status === 404 && !child.body.includes('GISOO-PREFLIGHT-RAW'), 'status=' + child.status + ' body=' + child.body.slice(0, 60));
+          const route = await httpGet(port, '/__gisoo-pre-route-abc123def456');
+          check('preflight: legacy root .htaccess rewrite reaches the front controller for a non-existent path', route.status === 200 && route.body.includes('LEGACY-FRONT'), 'status=' + route.status + ' body=' + route.body.slice(0, 60));
+        } finally {
+          stopApache(conf);
+        }
+      }
+    }
+
+    // ---------------- Scenario 1c: preflight under an installed gate --------
+    // Resume case: gate .htaccess + gate index.php are installed; preflight
+    // probes .well-known token (served directly), a random root path (503
+    // maintenance, not 404), and the gate's X-Gisoo-Instance header.
+    {
+      const docroot = makeDocroot(tmp, 'preflight-gate');
+      writeGateHtaccess(docroot);
+      writeGateFixture(docroot, '0123456789abcdef0123456789abcdef');
+      const pre = path.join(docroot, '.well-known', '__gisoo-pre-abc123def456');
+      fs.mkdirSync(pre, { recursive: true });
+      fs.writeFileSync(path.join(pre, 'token-abc123def456.txt'), 'GISOO-PREFLIGHT-TOKEN:abc123def456\n');
+
+      const port = await freePort();
+      const conf = writeConf(tmp, port, docroot);
+      const started = await startApache(conf, tmp, port);
+      check('apache starts with preflight fixtures under the gate rules', started.ok, started.output);
+      if (started.ok) {
+        try {
+          const token = await httpGet(port, '/.well-known/__gisoo-pre-abc123def456/token-abc123def456.txt');
+          check('preflight under gate: existing .well-known nonce token served directly', token.status === 200 && token.body.trim() === 'GISOO-PREFLIGHT-TOKEN:abc123def456', 'status=' + token.status);
+          const route = await httpGet(port, '/__gisoo-pre-route-abc123def456');
+          check('preflight under gate: random root path answered 503 by the gate (not 404)', isGate(route), 'status=' + route.status);
+          check('gate response carries the node instance header', String(route.headers['x-gisoo-instance'] || '') === '0123456789abcdef0123456789abcdef', 'instance=' + route.headers['x-gisoo-instance']);
+        } finally {
+          stopApache(conf);
+        }
+      }
+    }
+
     // ---------------- Scenario 2: barrier rules ----------------
     {
       const docroot = makeDocroot(tmp, 'barrier');
@@ -241,7 +338,7 @@ async function main() {
 
       const port = await freePort();
       const conf = writeConf(tmp, port, docroot);
-      const started = startApache(conf, tmp);
+      const started = await startApache(conf, tmp, port);
       check('apache starts with barrier rules', started.ok, started.output);
       if (started.ok) {
         try {
@@ -284,7 +381,7 @@ async function main() {
 
       const port = await freePort();
       const conf = writeConf(tmp, port, docroot);
-      const started = startApache(conf, tmp);
+      const started = await startApache(conf, tmp, port);
       check('apache starts with child-override fixtures', started.ok, started.output);
       if (started.ok) {
         try {
@@ -308,7 +405,7 @@ async function main() {
 
       const port = await freePort();
       const conf = writeConf(tmp, port, docroot, { noRewrite: true });
-      const started = startApache(conf, tmp);
+      const started = await startApache(conf, tmp, port);
       check('apache starts without mod_rewrite', started.ok, started.output);
       if (started.ok) {
         try {
@@ -332,7 +429,7 @@ async function main() {
       fs.writeFileSync(path.join(docroot2, 'index.php'), '<?php echo "LEGACY-OPEN";');
       const port2 = await freePort();
       const conf2 = writeConf(tmp, port2, docroot2, { noRewrite: true });
-      const started2 = startApache(conf2, tmp);
+      const started2 = await startApache(conf2, tmp, port2);
       if (started2.ok) {
         try {
           const res = await httpGet(port2, '/');
@@ -354,7 +451,7 @@ async function main() {
 
       const port = await freePort();
       const conf = writeConf(tmp, port, docroot, { allowOverride: 'None' });
-      const started = startApache(conf, tmp);
+      const started = await startApache(conf, tmp, port);
       check('apache starts with AllowOverride None', started.ok, started.output);
       if (started.ok) {
         try {

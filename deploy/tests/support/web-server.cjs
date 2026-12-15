@@ -166,11 +166,76 @@ function statFile(p) {
 }
 
 /**
- * Apache semantics for the deployed rules. Returns a response descriptor:
+ * Parse the mod_rewrite subset used by this repo and its test fixtures.
+ * Returns { engine: true|false|null, options: Set, rules: [{conds, pattern,
+ * subst, flags}] }. Comments are stripped first; <IfModule mod_rewrite.c>
+ * blocks are modeled as active when mod_rewrite is loaded (the caller decides
+ * that with WEB_MODE_FILE=no-rewrite).
+ */
+function parseHtaccess(content) {
+  const clean = String(content).replace(/^\s*#.*$/gm, '');
+  const out = { engine: null, options: new Set(), rules: [] };
+  const lines = clean.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    let m;
+    if ((m = line.match(/^RewriteEngine\s+(On|Off)\b/i))) {
+      out.engine = /^on$/i.test(m[1]);
+      continue;
+    }
+    if ((m = line.match(/^RewriteOptions\b(.*)$/i))) {
+      const opts = m[1].toLowerCase();
+      if (/\binheritdownbefore\b/.test(opts)) out.options.add('inheritDownBefore');
+      else if (/\binheritdown\b/.test(opts)) out.options.add('inheritDown');
+      if (/\binheritbefore\b/.test(opts)) out.options.add('inheritBefore');
+      else if (/\binherit\b/.test(opts)) out.options.add('inherit');
+      if (/\bignoreinherit\b/.test(opts)) out.options.add('ignoreInherit');
+      continue;
+    }
+    if ((m = line.match(/^RewriteCond\s+(\S+)\s+(\S+)\s*$/i))) {
+      out._pendingConds = out._pendingConds || [];
+      out._pendingConds.push({ test: m[1], pattern: m[2] });
+      continue;
+    }
+    if ((m = line.match(/^RewriteRule\s+(\S+)\s+(\S+)(?:\s+\[([^\]]*)\])?/i))) {
+      out.rules.push({
+        conds: out._pendingConds || [],
+        pattern: m[1],
+        subst: m[2],
+        flags: (m[3] || '').toLowerCase(),
+      });
+      out._pendingConds = [];
+      continue;
+    }
+    if (/^RewriteRule\b/i.test(line)) out._pendingConds = [];
+  }
+  delete out._pendingConds;
+  return out;
+}
+
+function condMatches(cond, target) {
+  const t = cond.test.toUpperCase();
+  let ok = false;
+  if (t === '%{REQUEST_FILENAME}') {
+    const p = cond.pattern;
+    if (p === '-f' || p === '-s') ok = !!statFile(target);
+    else if (p === '!-f' || p === '!-s') ok = !statFile(target);
+    else if (p === '-d') { try { ok = fs.statSync(target).isDirectory(); } catch (e) { ok = false; } }
+    else if (p === '!-d') { try { ok = !fs.statSync(target).isDirectory(); } catch (e) { ok = true; } }
+    else return false;
+    return ok;
+  }
+  return false;
+}
+
+/**
+ * Apache semantics for the deployed rules + the .htaccess files test fixtures
+ * write into child directories. Returns a response descriptor:
  *   { kind: 'file', path }            serve statically
  *   { kind: 'php', path }             execute that PHP file
- *   { kind: 'deny', status }          403/404/405 plain
- *   { kind: 'status', status, text }  fixed response (503 barrier)
+ *   { kind: 'deny', status }          403/404/400 plain
+ *   { kind: 'status', status, text }  fixed response (barrier 503 / R=503)
  */
 function resolveRequest(urlPath, docroot) {
   const mode = httpMode();
@@ -189,96 +254,144 @@ function resolveRequest(urlPath, docroot) {
   const target = path.join(docroot, rel);
   if (target !== docroot && !target.startsWith(docroot + path.sep)) return { kind: 'deny', status: 400 };
 
-  const rootHt = readFileSafe(path.join(docroot, '.htaccess'));
-  const modeHt = mode === 'ignore-htaccess' ? 'none' : htaccessMode(rootHt);
+  const ignoreHtaccess = mode === 'ignore-htaccess';
+  const rawRootHt = ignoreHtaccess ? null : readFileSafe(path.join(docroot, '.htaccess'));
+  const rootMode = htaccessMode(rawRootHt);
 
-  // Child .htaccess that disables rewriting: Apache serves that subtree
-  // directly. Mirror it so tests can prove init fails/refuses for such a tree.
-  if (mode !== 'ignore-htaccess' && modeHt !== 'none') {
-    let dir = target;
-    let found = false;
-    while (true) {
-      try {
-        if (fs.statSync(dir).isFile()) dir = path.dirname(dir);
-      } catch (e) { /* keep */ }
-      if (dir === docroot || !dir.startsWith(docroot)) break;
-      const childHt = readFileSafe(path.join(dir, '.htaccess'));
-      if (typeof childHt === 'string') {
-        const clean = childHt.replace(/^\s*#.*$/gm, '');
-        if (/\bRewriteEngine\s+Off\b/i.test(clean) || /\bRewriteOptions\b[^\r\n]*\bIgnoreInherit\b/i.test(clean)) {
-          found = true;
-          break;
-        }
-      }
-      const parent = path.dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
-    }
-    if (found) {
-      const st = statFile(target);
-      if (st) {
-        if (PHP_EXT.test(target)) return { kind: 'php', path: target };
-        return { kind: 'file', path: target };
-      }
-      if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
+  const plain = () => {
+    const st = statFile(target);
+    if (st) return PHP_EXT.test(target) ? { kind: 'php', path: target } : { kind: 'file', path: target };
+    try {
+      if (fs.statSync(target).isDirectory()) {
         const idx = path.join(target, 'index.php');
         if (statFile(idx)) return { kind: 'php', path: idx };
+        return { kind: 'deny', status: 403 };
       }
-      return { kind: 'deny', status: 404 };
+    } catch (e) { /* missing */ }
+    return null;
+  };
+
+  // ---- per-directory .htaccess chain (docroot .. target dir) --------------
+  const files = [];
+  if (typeof rawRootHt === 'string') files.push({ dir: docroot, parsed: parseHtaccess(rawRootHt) });
+  if (!ignoreHtaccess) {
+    let dir = target;
+    try { if (fs.statSync(dir).isFile()) dir = path.dirname(dir); } catch (e) { /* keep */ }
+    const chain = [];
+    while (dir !== docroot && dir.startsWith(docroot + path.sep)) {
+      chain.unshift(dir);
+      dir = path.dirname(dir);
+    }
+    for (const d of chain) {
+      const ht = readFileSafe(path.join(d, '.htaccess'));
+      if (typeof ht === 'string') files.push({ dir: d, parsed: parseHtaccess(ht) });
     }
   }
 
-  if (modeHt === 'barrier') {
-    if (mode === 'no-rewrite') return { kind: 'deny', status: 403 };
-    if (decoded.startsWith('/.well-known/')) {
-      const st = statFile(target);
-      if (st && !PHP_EXT.test(target)) return { kind: 'file', path: target };
-      return { kind: 'deny', status: 404 };
-    }
-    return { kind: 'status', status: 503, text: 'Service Unavailable' };
+  // A child .htaccess that disables rewriting: Apache serves that subtree
+  // directly (verified on Apache 2.4 in the apache test). Mirror it so init's
+  // preflight refusal and proofs can be tested.
+  const childDisabled = files.some((f) => f.dir !== docroot
+    && (f.parsed.engine === false || f.parsed.options.has('ignoreInherit')));
+  if (childDisabled) {
+    const p = plain();
+    if (p) return p;
+    return { kind: 'deny', status: 404 };
   }
 
-  if (modeHt === 'gate') {
-    if (mode === 'no-rewrite') {
-      // <IfModule !mod_rewrite.c> deny-all, but the FilesMatch authz rule still
-      // lets nothing except index.php through... index.php cannot be routed to,
-      // so every URL is 403.
-      return { kind: 'deny', status: 403 };
-    }
-    // dotfiles (except .well-known) -> 403
-    if (/(^|\/)\.(?!well-known(\/|$))/.test(decoded)) return { kind: 'deny', status: 403 };
-    if (decoded === '/index.php') return { kind: 'php', path: path.join(docroot, 'index.php') };
-    if (PHP_EXT.test(decoded)) return { kind: 'deny', status: 403 };
-    if (decoded.startsWith('/.well-known/')) {
-      const st = statFile(target);
-      if (st) return { kind: 'file', path: target };
-      // not an existing file: falls through to the gate (same as Apache)
-    }
-    return { kind: 'php', path: path.join(docroot, 'index.php') };
+  // ---- effective rewrite configuration (deepest .htaccess merged with parents)
+  const rootParsed = files.length && files[0].dir === docroot ? files[0].parsed : null;
+  const last = files.length ? files[files.length - 1].parsed : null;
+  let engineSet = false;
+  let engine = false;
+  for (const f of files) {
+    if (f.parsed.engine !== null) { engineSet = true; engine = f.parsed.engine; }
   }
+  let rules = [];
+  if (last) {
+    const parentRules = rootParsed && files.length > 1 ? rootParsed.rules : [];
+    const lastRules = last.rules;
+    if (last.options.has('inheritBefore')) rules = parentRules.concat(lastRules);
+    else if (last.options.has('inherit')) rules = lastRules.concat(parentRules);
+    else if (rootParsed && rootParsed.options.has('inheritDownBefore') && !last.options.has('ignoreInherit')) rules = parentRules.concat(lastRules);
+    else if (rootParsed && rootParsed.options.has('inheritDown') && !last.options.has('ignoreInherit')) rules = lastRules.concat(parentRules);
+    else rules = lastRules;
+  }
+  const modRewrite = mode !== 'no-rewrite';
 
-  // No GISOO marker: legacy web root or .htaccess ignored.
-  const legacyCatchAllNoCond = mode !== 'no-rewrite' && typeof rootHt === 'string'
-    && /RewriteRule\s+\^\(\.\*\)\$\s+index\.php\b/i.test(rootHt)
-    && !/RewriteCond\s+%\{REQUEST_FILENAME\}\s+!-f/i.test(rootHt);
-  if (legacyCatchAllNoCond && !PHP_EXT.test(target) && decoded !== '/index.php') {
-    const legacyIndex = path.join(docroot, 'index.php');
-    if (statFile(legacyIndex)) return { kind: 'php', path: legacyIndex };
-  }
-  const st = statFile(target);
-  if (st) {
-    if (PHP_EXT.test(target)) return { kind: 'php', path: target };
-    return { kind: 'file', path: target };
-  }
-  if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
-    const idx = path.join(target, 'index.php');
-    if (statFile(idx)) return { kind: 'php', path: idx };
+  // Gate/barrier .htaccess without mod_rewrite: their <IfModule !mod_rewrite.c>
+  // block denies everything (403).
+  if (!modRewrite && (rootMode === 'gate' || rootMode === 'barrier')) {
     return { kind: 'deny', status: 403 };
   }
-  // Legacy catch-all rewrite (public/.htaccess): only if rewriting is on.
-  if (mode !== 'no-rewrite' && typeof rootHt === 'string' && /RewriteRule\s+\^\(\.\*\)\$\s+index\.php\b/i.test(rootHt)) {
-    return { kind: 'php', path: path.join(docroot, 'index.php') };
+
+  if (modRewrite && engineSet && engine && rules.length > 0) {
+    // Evaluate the merged rules. Conditions and patterns are matched against
+    // the path relative to the deepest .htaccess directory (Apache per-dir).
+    const deepestDir = files.length ? files[files.length - 1].dir : docroot;
+    const dprefix = path.relative(docroot, deepestDir).split(path.sep).join('/');
+    let uri = decoded.replace(/^\/+/, '');
+    if (dprefix !== '' && (uri === dprefix || uri.startsWith(dprefix + '/'))) {
+      uri = uri === dprefix ? '' : uri.slice(dprefix.length + 1);
+    }
+    let result = null;
+    let rewritten = null;
+    for (const r of rules) {
+      let condOk = true;
+      for (const c of r.conds) {
+        if (!condMatches(c, target)) { condOk = false; break; }
+      }
+      if (!condOk) continue;
+      let re;
+      try { re = new RegExp(r.pattern, 'i'); } catch (e) { continue; }
+      if (!re.test(uri)) continue;
+      const rm = r.flags.match(/\br=(\d{3})\b/);
+      if (rm) {
+        const code = Number(rm[1]);
+        return { kind: 'status', status: code, text: code === 503 ? 'Service Unavailable' : 'Error' };
+      }
+      if (r.subst === '-') {
+        if (/(^|,|\s)f(,|\s|$)/.test(r.flags)) return { kind: 'deny', status: 403 };
+        if (/(^|,|\s)l(,|\s|$)/.test(r.flags)) { result = { kind: 'stop' }; break; }
+        continue; // no flag: rule matched, do nothing, keep evaluating
+      }
+      rewritten = r.subst;
+      if (/(^|,|\s)l(,|\s|$)/.test(r.flags)) break;
+    }
+    if (result && result.kind === 'stop') {
+      const p = plain();
+      if (p) return p;
+      return { kind: 'deny', status: 404 };
+    }
+    if (rewritten !== null) {
+      const sub = rewritten.replace(/\?.*$/, '');
+      const newTarget = sub.startsWith('/')
+        ? path.join(docroot, sub.replace(/^\/+/, ''))
+        : path.join(deepestDir, sub);
+      if (newTarget === path.join(docroot, 'index.php')) {
+        if (statFile(newTarget)) return { kind: 'php', path: newTarget };
+        return { kind: 'deny', status: 404 };
+      }
+      const st = statFile(newTarget);
+      if (st) return PHP_EXT.test(newTarget) ? { kind: 'php', path: newTarget } : { kind: 'file', path: newTarget };
+      try {
+        if (fs.statSync(newTarget).isDirectory()) {
+          const idx = path.join(newTarget, 'index.php');
+          if (statFile(idx)) return { kind: 'php', path: idx };
+        }
+      } catch (e) { /* missing */ }
+      return { kind: 'deny', status: 404 };
+    }
+    // No rule matched -> normal static/PHP handling (existing file wins).
+    const p = plain();
+    if (p) return p;
+    return { kind: 'deny', status: 404 };
   }
+
+  // Rewriting not active (no .htaccess, .htaccess ignored, no rewrite rules,
+  // engine off): plain serving. PHP executes directly; missing paths 404.
+  const p = plain();
+  if (p) return p;
   return { kind: 'deny', status: 404 };
 }
 

@@ -43,7 +43,8 @@ final class Http
 
     /**
      * @param array<int, string> $headers raw "Name: value" header lines
-     * @return array{status: int, body: string, error: string}
+     * @return array{status: int, body: string, error: string, headers: array<string, string>}
+     *         headers are lower-cased names => last value (for binding proofs).
      */
     public static function get(string $url, array $headers = [], int $timeout = 30): array
     {
@@ -52,6 +53,7 @@ final class Http
         if (function_exists('curl_init')) {
             $ch = curl_init($url);
             if ($ch !== false) {
+                $captured = [];
                 curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
                 curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
                 curl_setopt($ch, CURLOPT_MAXREDIRS, 3);
@@ -60,14 +62,22 @@ final class Http
                 curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
                 curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
                 curl_setopt($ch, CURLOPT_FAILONERROR, false);
+                curl_setopt($ch, CURLOPT_HEADERFUNCTION, static function ($handle, string $line) use (&$captured): int {
+                    $trimmed = trim($line);
+                    if ($trimmed !== '' && strpos($trimmed, ':') !== false && stripos($trimmed, 'HTTP/') !== 0) {
+                        [$name, $value] = explode(':', $trimmed, 2);
+                        $captured[strtolower(trim($name))] = trim($value);
+                    }
+                    return strlen($line);
+                });
                 $body = curl_exec($ch);
                 $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
                 $err = curl_error($ch);
                 curl_close($ch);
                 if ($body === false) {
-                    return ['status' => 0, 'body' => '', 'error' => Util::sanitizeError($err !== '' ? $err : 'request failed')];
+                    return ['status' => 0, 'body' => '', 'error' => Util::sanitizeError($err !== '' ? $err : 'request failed'), 'headers' => $captured];
                 }
-                return ['status' => $code, 'body' => (string) $body, 'error' => ''];
+                return ['status' => $code, 'body' => (string) $body, 'error' => '', 'headers' => $captured];
             }
         }
 
@@ -89,14 +99,23 @@ final class Http
                 ],
             ]);
             $body = @file_get_contents($url, false, $ctx);
-            $statusLine = $http_response_header[0] ?? '';
+            $rawHeaders = $http_response_header ?? [];
+            $statusLine = $rawHeaders[0] ?? '';
             $code = preg_match('#HTTP/\S+\s+(\d{3})#', (string) $statusLine, $m) === 1 ? (int) $m[1] : 0;
-            if (!is_string($body)) {
-                return ['status' => $code, 'body' => '', 'error' => 'request failed'];
+            $captured = [];
+            foreach ($rawHeaders as $line) {
+                $trimmed = trim((string) $line);
+                if ($trimmed !== '' && strpos($trimmed, ':') !== false && stripos($trimmed, 'HTTP/') !== 0) {
+                    [$name, $value] = explode(':', $trimmed, 2);
+                    $captured[strtolower(trim($name))] = trim($value);
+                }
             }
-            return ['status' => $code, 'body' => $body, 'error' => ''];
+            if (!is_string($body)) {
+                return ['status' => $code, 'body' => '', 'error' => 'request failed', 'headers' => $captured];
+            }
+            return ['status' => $code, 'body' => $body, 'error' => '', 'headers' => $captured];
         }
 
-        return ['status' => 0, 'body' => '', 'error' => 'no HTTP client available (need curl or allow_url_fopen)'];
+        return ['status' => 0, 'body' => '', 'error' => 'no HTTP client available (need curl or allow_url_fopen)', 'headers' => []];
     }
 }
