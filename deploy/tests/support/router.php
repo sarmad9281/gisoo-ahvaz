@@ -21,8 +21,9 @@ if (!is_string($path) || $path === '') {
     $path = '/';
 }
 
-// Mirror the production .htaccess denial rules.
-if (preg_match('#(^|/)\.#', $path) === 1) {
+// Mirror the production .htaccess denial rules (.well-known is the ACME
+// exception and is served directly by the real web server, not by this shim).
+if (preg_match('#(^|/)\.#', $path) === 1 && !str_starts_with($path, '/.well-known/')) {
     http_response_code(403);
     header('Content-Type: text/plain');
     echo "Forbidden\n";

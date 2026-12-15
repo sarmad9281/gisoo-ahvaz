@@ -1,4 +1,5 @@
 # گیسو بیوتی — release gate rewrite rules (DirectAdmin / Apache)
+# GISOO_RELEASE_GATE_HTACCESS — managed by deploy/release.php
 # The web root only contains index.php (the release gate) and this file.
 # Dynamic requests go to the gate; static assets and uploads are served by
 # the gate from immutable releases/<sha>/public/assets and shared/uploads.
@@ -18,6 +19,12 @@ Options -Indexes
     RewriteRule \.(php[0-9]?|phtml|phar|cgi|pl|py|sh)$ - [F,NC,L]
 
     RewriteRule ^index\.php$ - [L]
+
+    # Let existing ACME/TLS challenge files under .well-known be served by the
+    # web server directly (certificate renewal), never by the application.
+    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteRule ^\.well-known/ - [L]
+
     RewriteRule ^(.*)$ index.php [QSA,L]
 </IfModule>
 

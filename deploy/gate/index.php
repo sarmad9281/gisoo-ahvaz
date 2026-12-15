@@ -127,9 +127,9 @@ ini_set('display_errors', '0');
         if (is_string($state['updated_at'] ?? null)) {
             $updatedAt = $state['updated_at'];
         }
-        if (in_array($rawStatus, ['active', 'closed', 'staged', 'deploying', 'activating', 'failed'], true)) {
+        if (in_array($rawStatus, ['active', 'closed', 'staged', 'deploying', 'activating', 'initializing', 'failed'], true)) {
             $effectiveStatus = $rawStatus;
-            if (($rawStatus === 'deploying' || $rawStatus === 'activating') && !$lockHeld($lockFile)) {
+            if (in_array($rawStatus, ['deploying', 'activating', 'initializing'], true) && !$lockHeld($lockFile)) {
                 $effectiveStatus = 'interrupted';
             }
         } else {
@@ -138,11 +138,20 @@ ini_set('display_errors', '0');
     }
 
     $releaseRoot = $activeSha !== null ? $releasesDir . '/' . $activeSha : null;
+    // A release is only served when it was verified healthy before activation
+    // (state.health.ok === true for this exact SHA) and its entry files and
+    // shared config exist. A tampered or partial state cannot make an
+    // unverified release public.
+    $health = is_array($state) && is_array($state['health'] ?? null) ? $state['health'] : null;
+    $healthy = is_array($health)
+        && ($health['ok'] ?? false) === true
+        && $activeSha !== null
+        && ($health['sha'] ?? null) === $activeSha;
     $releaseReady = $releaseRoot !== null
         && is_file($releaseRoot . '/public/index.php')
         && is_file($releaseRoot . '/src/bootstrap.php')
         && is_file($sharedConfig);
-    $serving = $effectiveStatus === 'active' && $activeSha !== null && $releaseReady;
+    $serving = $effectiveStatus === 'active' && $activeSha !== null && $releaseReady && $healthy;
 
     // Minimal, honest public status. Static file reads only — no health checks,
     // no database, no path disclosure, no error text.
@@ -160,6 +169,7 @@ ini_set('display_errors', '0');
             'active_sha' => $activeSha,
             'pending_sha' => $pendingSha,
             'serving' => $serving,
+            'health_ok' => $healthy,
             'updated_at' => $updatedAt,
             'generated_at' => gmdate('Y-m-d\TH:i:s\Z'),
         ];

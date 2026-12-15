@@ -6,10 +6,6 @@ namespace GisooRelease;
 
 use ZipArchive;
 
-final class VerificationException extends ReleaseException
-{
-}
-
 final class Artifact
 {
     public const REPO_SLUG_DEFAULT = 'sarmad9281/gisoo-ahvaz';
@@ -25,13 +21,27 @@ final class Artifact
     public const MAX_ENTRIES = 20000;
     public const MAX_UNCOMPRESSED_BYTES = 268435456; // 256 MiB
 
-    public static function defaultUrl(string $sha): string
+    public const PROVENANCE_SOURCE_GITHUB = 'github-api-commit-tree';
+
+    public static function repoSlug(): string
     {
         $slug = getenv('GISOO_RELEASE_REPO_SLUG');
         if (!is_string($slug) || preg_match('#\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z#', $slug) !== 1) {
             $slug = self::REPO_SLUG_DEFAULT;
         }
-        return 'https://github.com/' . $slug . '/archive/' . $sha . '.zip';
+        return $slug;
+    }
+
+    public static function archivePrefix(string $sha): string
+    {
+        $slug = self::repoSlug();
+        $name = substr($slug, strpos($slug, '/') + 1);
+        return $name . '-' . $sha . '/';
+    }
+
+    public static function defaultUrl(string $sha): string
+    {
+        return 'https://github.com/' . self::repoSlug() . '/archive/' . $sha . '.zip';
     }
 
     /** Download the artifact to $dest. Returns byte count. */
@@ -114,7 +124,7 @@ final class Artifact
      * @param callable(string):void $onStage
      * @return array<string, mixed>
      */
-    public static function buildRelease(string $zipPath, string $sha, string $releaseDir, callable $onStage): array
+    public static function buildRelease(string $zipPath, string $sha, string $releaseDir, callable $onStage, ?array $provenance = null): array
     {
         if (!Util::isValidSha($sha)) {
             throw new VerificationException('Invalid SHA.');
@@ -125,6 +135,16 @@ final class Artifact
         if (!is_file($zipPath)) {
             throw new VerificationException('Artifact file not found.');
         }
+        if ($provenance === null) {
+            // Provenance is mandatory: an extract without an independent
+            // confirmation of the commit tree must never produce a release.
+            throw new ProvenanceException('Artifact provenance was not verified; refusing to build a release.');
+        }
+        $provenanceFiles = $provenance['files'] ?? null;
+        if (!is_array($provenanceFiles) || $provenanceFiles === []) {
+            throw new ProvenanceException('Artifact provenance listing is empty.');
+        }
+        unset($provenance['files']);
 
         $onStage('extracting');
         $zip = new ZipArchive();
@@ -141,10 +161,12 @@ final class Artifact
             if ($numFiles > self::MAX_ENTRIES) {
                 throw new VerificationException('Artifact contains too many entries.');
             }
-            $prefix = 'gisoo-ahvaz-' . $sha . '/';
+            $prefix = self::archivePrefix($sha);
             $seen = [];
             $totalBytes = 0;
             $entries = [];
+            $archiveFiles = [];
+            $verifiedBlobs = [];
 
             for ($i = 0; $i < $numFiles; $i++) {
                 $stat = $zip->statIndex($i);
@@ -157,6 +179,13 @@ final class Artifact
                     throw new VerificationException('Artifact contains a duplicate entry: ' . $clean);
                 }
                 $seen[$clean] = true;
+                $entryIsDir = substr($name, -1) === '/';
+                $entryRelative = ($clean !== rtrim($prefix, '/') && str_starts_with($clean, $prefix))
+                    ? substr($clean, strlen($prefix))
+                    : null;
+                if (!$entryIsDir && $entryRelative !== null && !isset($archiveFiles[$entryRelative])) {
+                    $archiveFiles[$entryRelative] = true;
+                }
 
                 if (($stat['encryption_method'] ?? 0) !== 0) {
                     throw new VerificationException('Artifact contains an encrypted entry.');
@@ -220,7 +249,9 @@ final class Artifact
 
             $onStage('verifying');
 
-            foreach ($selected as $i => $entry) {
+            // Verify the content of every file in the archive against the
+            // commit tree; extract only the deployable subset.
+            foreach ($entries as $i => $entry) {
                 $relative = $entry['relative'];
                 $data = $zip->getFromIndex($i);
                 if (!is_string($data)) {
@@ -228,6 +259,17 @@ final class Artifact
                 }
                 if (strlen($data) !== $entry['size']) {
                     throw new VerificationException('Artifact entry size mismatch: ' . $entry['name']);
+                }
+                $expectedBlob = $provenanceFiles[$relative] ?? null;
+                if (!is_string($expectedBlob) || $expectedBlob === '') {
+                    throw new ProvenanceException('Artifact contains a file that is not part of the commit tree: ' . $relative);
+                }
+                if (!hash_equals($expectedBlob, Provenance::gitBlobSha($data))) {
+                    throw new ProvenanceException('Artifact content does not match the commit tree: ' . $relative);
+                }
+                $verifiedBlobs[$relative] = $relative;
+                if (!isset($selected[$i])) {
+                    continue;
                 }
                 $target = $releaseDir . '/' . $relative;
                 Util::ensureDir(dirname($target), 0755);
@@ -241,6 +283,20 @@ final class Artifact
             }
         } finally {
             $zip->close();
+        }
+
+        // The archive and the trusted commit tree must describe the same file
+        // set: no extra archive files, no missing commit files.
+        if (count($archiveFiles) !== count($provenanceFiles)) {
+            $missing = array_diff(array_keys($provenanceFiles), array_keys($archiveFiles));
+            $extra = array_diff(array_keys($archiveFiles), array_keys($provenanceFiles));
+            throw new ProvenanceException(
+                'Artifact file set does not match the commit tree (missing: ' . count($missing) . ', extra: ' . count($extra) . ').'
+            );
+        }
+        $unverified = array_diff(array_keys($provenanceFiles), array_keys($verifiedBlobs));
+        if ($unverified !== []) {
+            throw new ProvenanceException('Commit tree files were not verified against the artifact: ' . count($unverified) . ' file(s).');
         }
 
         // Structural requirements and absence of secrets/uploads.
@@ -285,11 +341,12 @@ final class Artifact
 
         $treeHash = self::treeHash($manifestFiles);
         $manifest = [
-            'format' => 1,
+            'format' => 2,
             'sha' => $sha,
             'prepared_at' => Util::now(),
             'tree_hash' => $treeHash,
             'file_count' => count($manifestFiles),
+            'provenance' => $provenance,
             'files' => $manifestFiles,
         ];
         Util::writeFileAtomic($releaseDir . '/release.json', Util::jsonPretty($manifest), 0644);
@@ -312,8 +369,21 @@ final class Artifact
             throw new VerificationException('Release manifest is missing: ' . $expectedSha);
         }
         $manifest = Util::readJsonFile($manifestPath);
-        if (($manifest['format'] ?? null) !== 1 || ($manifest['sha'] ?? null) !== $expectedSha) {
+        if (($manifest['format'] ?? null) !== 2 || ($manifest['sha'] ?? null) !== $expectedSha) {
             throw new VerificationException('Release manifest does not match SHA: ' . $expectedSha);
+        }
+        $provenance = $manifest['provenance'] ?? null;
+        if (!is_array($provenance)
+            || ($provenance['source'] ?? null) !== self::PROVENANCE_SOURCE_GITHUB
+            || ($provenance['commit_sha'] ?? null) !== $expectedSha
+            || !Util::isValidSha((string) ($provenance['tree_sha'] ?? ''))
+            || !Util::isValidSha256((string) ($provenance['archive_sha256'] ?? ''))
+            || !is_string($provenance['verified_at'] ?? null)
+        ) {
+            throw new VerificationException('Release provenance record is missing or invalid: ' . $expectedSha);
+        }
+        if (isset($provenance['api_base']) && !is_string($provenance['api_base'])) {
+            throw new VerificationException('Release provenance record has an invalid api_base: ' . $expectedSha);
         }
         if (!is_array($manifest['files'] ?? null) || !is_string($manifest['tree_hash'] ?? null)) {
             throw new VerificationException('Release manifest is malformed.');

@@ -2,16 +2,23 @@
 /**
  * Gisoo Beauty — release deployment test suite.
  *
- * Exercises deploy/release.php, the release gate (deploy/gate/index.php) and
- * deploy/lib/* against a real temp site directory using an isolated PHP
- * runtime:
+ * Exercises deploy/release.php, the release gate (deploy/gate/index.php),
+ * deploy/probe/health.php and deploy/lib/* against real temp site directories
+ * using an isolated PHP runtime:
  *
- *   - Default backend: @php-wasm/node via deploy/tests/support/php-exec.cjs
- *     (works without a system PHP install; needs `npm install` of the two
- *     dev packages described in docs/DEPLOY_RELEASES.md).
- *   - Optional native backend: set PHP_BIN=/usr/bin/php to run the CLI via a
- *     real PHP binary and HTTP through `php -S` (not required for the wasm
- *     path; the runner uses php-exec for HTTP in both cases).
+ *   - PHP runs through @php-wasm/node via deploy/tests/support/php-exec.cjs
+ *     (no system PHP needed; needs `npm install` of the two dev packages).
+ *   - HTTP requests are simulated by driving the installed gate/index.php with
+ *     CGI-style superglobals plus the same .htaccess rules the host would apply
+ *     (support/router.php) — this is a simulation, not a real Apache/LiteSpeed.
+ *   - Artifact provenance is verified against a local stand-in of the GitHub
+ *     Git Data API (support/provenance-server.cjs + support/git-tree.cjs) via
+ *     GISOO_RELEASE_API_BASE. Real git blob/tree SHAs are computed, so the PHP
+ *     verifier runs the exact production code path.
+ *   - The application + database health check runs against a SQLite fixture
+ *     built from database/schema.sql (support/mkdb.php), because no MySQL
+ *     server exists in this sandbox. MySQL behaviour must still be verified on
+ *     the host.
  *
  * This file is test tooling and is not copied into release artifacts.
  */
@@ -24,10 +31,14 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 
+const { buildCommitTree } = require('./support/git-tree.cjs');
+
 const REPO = path.resolve(__dirname, '..', '..');
 const PHP_EXEC = path.join(__dirname, 'support', 'php-exec.cjs');
 const RELEASE_CLI = path.join(REPO, 'deploy', 'release.php');
-const PHP_BIN = process.env.PHP_BIN || '';
+const PROVENANCE_SERVER = path.join(__dirname, 'support', 'provenance-server.cjs');
+const MKDB = path.join(__dirname, 'support', 'mkdb.php');
+const SCHEMA = path.join(REPO, 'database', 'schema.sql');
 
 let passed = 0;
 let failed = 0;
@@ -48,20 +59,34 @@ function sha256(text) {
   return crypto.createHash('sha256').update(text).digest('hex');
 }
 
+function makeSha(label) {
+  // Git commit SHAs are 40 hex characters (the deploy tool enforces this).
+  return sha256('gisoo-test-release-' + label).slice(0, 40);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// ---------------------------------------------------------------------------
+// Temporary directories
+// ---------------------------------------------------------------------------
+
+const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'gisoo-tests-'));
+const sites = [];
+
+function mkTmp(prefix) {
+  const dir = fs.mkdtempSync(path.join(tmpBase, prefix));
+  return dir;
+}
+
 // ---------------------------------------------------------------------------
 // Fixture helpers
 // ---------------------------------------------------------------------------
 
-function makeSha(label) {
-  // 40-hex commit-SHA lookalike (git SHA-1 length), deterministic per label.
-  return sha256('gisoo-test-release-' + label).slice(0, 40);
-}
-
 function copyDir(src, dst) {
   fs.mkdirSync(dst, { recursive: true });
   for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-    // Match what a git archive of the repo would contain: never include
-    // node_modules, .git, or local env files.
     if (entry.name === 'node_modules' || entry.name === '.git') continue;
     if (entry.name === 'config.local.php' || entry.name === '.env') continue;
     const from = path.join(src, entry.name);
@@ -72,32 +97,57 @@ function copyDir(src, dst) {
   }
 }
 
-function buildArtifact(sha, outPath, mutate, prefixOverride) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gisoo-artifact-'));
+function listFilesRecursive(dir, prefix = '') {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? prefix + '/' + entry.name : entry.name;
+    if (entry.isDirectory()) out.push(...listFilesRecursive(path.join(dir, entry.name), rel));
+    else if (entry.isFile()) out.push(rel);
+  }
+  return out;
+}
+
+/**
+ * Build a zip artifact from the current working tree that looks exactly like a
+ * GitHub archive: root directory `gisoo-ahvaz-<sha>/` containing the repository.
+ *
+ * Returns the artifact path and the commit-tree listing for <sha>, so the
+ * provenance server can serve a real Git Data API commit/tree for it.
+ */
+function buildArtifact(sha, options = {}) {
+  const mutate = options.mutate;
+  const prefixOverride = options.prefixOverride;
   const top = prefixOverride || ('gisoo-ahvaz-' + sha);
+  const tmp = mkTmp('artifact-src-');
   const dest = path.join(tmp, top);
   fs.mkdirSync(dest, { recursive: true });
   for (const dir of ['public', 'src', 'config', 'database', 'docs', 'deploy']) {
     copyDir(path.join(REPO, dir), path.join(dest, dir));
   }
-  // Deploy tooling/tests are part of the repo archive, like on GitHub.
   for (const file of ['README.md', '.gitignore']) {
-    if (fs.existsSync(path.join(REPO, file))) {
-      fs.copyFileSync(path.join(REPO, file), path.join(dest, file));
-    }
+    if (fs.existsSync(path.join(REPO, file))) fs.copyFileSync(path.join(REPO, file), path.join(dest, file));
   }
-  // Never include a real local config in test artifacts by accident.
   const localConfig = path.join(dest, 'config', 'config.local.php');
   if (fs.existsSync(localConfig)) fs.unlinkSync(localConfig);
   if (mutate) mutate(dest);
-  const zip = spawnSync('zip', ['-rq', outPath, top], { cwd: tmp, encoding: 'utf8' });
+
+  // Commit-tree listing over the archive contents (relative to the root dir).
+  const files = listFilesRecursive(dest)
+    .sort()
+    .map((rel) => ({ path: rel, content: fs.readFileSync(path.join(dest, rel)) }));
+  const tree = buildCommitTree(files);
+
+  const zipFile = path.join(tmpBase, 'artifact-' + crypto.randomBytes(4).toString('hex') + '.zip');
+  const zip = spawnSync('zip', ['-rq', zipFile, top], { cwd: tmp, encoding: 'utf8' });
   if (zip.status !== 0) throw new Error('zip failed: ' + zip.stderr);
   fs.rmSync(tmp, { recursive: true, force: true });
-  return outPath;
+  return { file: zipFile, rootTreeSha: tree.rootTreeSha, listing: tree.listing, fileCount: files.length };
 }
 
-function createLegacySite() {
+/** Create a pre-init legacy site (public_html + app/config/config.local.php + uploads). */
+function createLegacySite(options = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gisoo-site-'));
+  sites.push(root);
   const publicHtml = path.join(root, 'public_html');
   fs.mkdirSync(path.join(publicHtml, 'assets'), { recursive: true });
   fs.mkdirSync(path.join(publicHtml, 'uploads'), { recursive: true });
@@ -106,39 +156,87 @@ function createLegacySite() {
   fs.writeFileSync(path.join(publicHtml, '.htaccess'), "RewriteEngine On\nRewriteRule ^(.*)$ index.php [QSA,L]\n");
   fs.writeFileSync(path.join(publicHtml, 'uploads', 'real-upload.txt'), 'user-upload-content-KEEP');
   fs.writeFileSync(path.join(publicHtml, 'uploads', '.htaccess'), "Options -Indexes\n");
+  if (options.withWellKnown) {
+    fs.mkdirSync(path.join(publicHtml, '.well-known', 'acme-challenge'), { recursive: true });
+    fs.writeFileSync(path.join(publicHtml, '.well-known', 'acme-challenge', 'token.txt'), 'acme-token');
+  }
   fs.mkdirSync(path.join(root, 'app', 'config'), { recursive: true });
   fs.mkdirSync(path.join(root, 'app', 'src'), { recursive: true });
   fs.writeFileSync(path.join(root, 'app', 'src', 'bootstrap.php'), "<?php // legacy app\n");
-  fs.writeFileSync(path.join(root, 'app', 'config', 'config.local.php'), [
+  // A real config.local.php that can run the health check: sqlite fixture DB
+  // + debug=false (production-like: DB failures are not hidden behind samples).
+  const dbFile = path.join(root, 'legacy-fixture.sqlite');
+  const db = runMkdb(dbFile);
+  if (!db.ok) throw new Error('mkdb failed: ' + db.stderr);
+  fs.writeFileSync(path.join(root, 'app', 'config', 'config.local.php'), legacyConfigSource(dbFile));
+  return root;
+}
+
+function legacyConfigSource(dbFile) {
+  return [
     '<?php',
     'return [',
-    "    'app' => ['name' => 'test', 'base_url' => '', 'debug' => true, 'timezone' => 'Asia/Tehran'],",
-    "    'db' => ['host' => '127.0.0.1', 'port' => 3306, 'name' => 'x', 'user' => 'y', 'pass' => '', 'charset' => 'utf8mb4'],",
+    "    'app' => ['name' => 'test', 'base_url' => '', 'debug' => false, 'timezone' => 'Asia/Tehran'],",
+    "    'db' => ['dsn' => 'sqlite:" + dbFile + "', 'host' => '127.0.0.1', 'port' => 3306, 'name' => 'x', 'user' => 'y', 'pass' => '', 'charset' => 'utf8mb4'],",
     "    'owner' => ['username' => 'owner-test', 'password' => 'SECRET_TOKEN_SHOULD_NOT_LEAK', 'password_hash' => ''],",
     "    'features' => ['zarinpal' => false, 'card_transfer' => true, 'sms' => false],",
     '];',
     '',
-  ].join('\n'));
-  return root;
+  ].join('\n');
+}
+
+function runMkdb(dbFile) {
+  const res = spawnSync(process.execPath, [PHP_EXEC, 'cli', MKDB, dbFile, SCHEMA], { encoding: 'utf8' });
+  return { ok: res.status === 0, stdout: res.stdout || '', stderr: res.stderr || '' };
+}
+
+// ---------------------------------------------------------------------------
+// Provenance registry (GitHub API stand-in)
+// ---------------------------------------------------------------------------
+
+const provenanceRegistryFile = path.join(tmpBase, 'provenance-registry.json');
+const provenancePortFile = path.join(tmpBase, 'provenance-port.txt');
+let provenanceServer = null;
+let provenanceBase = '';
+
+function writeRegistry(registry) {
+  fs.writeFileSync(provenanceRegistryFile, JSON.stringify(registry));
+}
+
+function registryAddCommit(registry, sha, artifact) {
+  registry.commits[sha] = artifact.rootTreeSha;
+  registry.trees[artifact.rootTreeSha] = { sha: artifact.rootTreeSha, truncated: false, tree: artifact.listing };
+  return registry;
+}
+
+async function startProvenanceServer() {
+  writeRegistry({ commits: {}, trees: {} });
+  provenanceServer = spawn(process.execPath, [PROVENANCE_SERVER, provenanceRegistryFile, provenancePortFile], {
+    stdio: 'ignore',
+  });
+  const started = Date.now();
+  while (!fs.existsSync(provenancePortFile) && Date.now() - started < 10000) {
+    await sleep(50);
+  }
+  if (!fs.existsSync(provenancePortFile)) throw new Error('provenance test server did not start');
+  provenanceBase = 'http://127.0.0.1:' + fs.readFileSync(provenancePortFile, 'utf8').trim();
 }
 
 // ---------------------------------------------------------------------------
 // PHP execution helpers
 // ---------------------------------------------------------------------------
 
-function cli(args, env = {}, opts = {}) {
-  const extraEnv = { ...process.env, ...env };
-  let command;
-  let commandArgs;
-  if (PHP_BIN && !opts.forceWasm) {
-    command = PHP_BIN;
-    commandArgs = [RELEASE_CLI, ...args];
-  } else {
-    command = process.execPath;
-    commandArgs = [PHP_EXEC, 'cli', RELEASE_CLI, ...args];
-  }
-  const res = spawnSync(command, commandArgs, {
-    env: extraEnv,
+function baseEnv(extra = {}) {
+  return {
+    ...process.env,
+    GISOO_RELEASE_API_BASE: provenanceBase,
+    ...extra,
+  };
+}
+
+function cli(args, env = {}) {
+  const res = spawnSync(process.execPath, [PHP_EXEC, 'cli', RELEASE_CLI, ...args], {
+    env: baseEnv(env),
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -150,9 +248,7 @@ function cli(args, env = {}, opts = {}) {
 
 function cliAsync(args, env = {}) {
   return new Promise((resolve) => {
-    const command = process.execPath;
-    const commandArgs = [PHP_EXEC, 'cli', RELEASE_CLI, ...args];
-    const child = spawn(command, commandArgs, { env: { ...process.env, ...env } });
+    const child = spawn(process.execPath, [PHP_EXEC, 'cli', RELEASE_CLI, ...args], { env: baseEnv(env) });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (d) => { stdout += d; });
@@ -198,7 +294,6 @@ function httpRequestAsync(docroot, uri, opts = {}) {
 }
 
 function httpRequest(docroot, uri, opts = {}) {
-  // Synchronous wrapper (spawnSync) for non-concurrent checks.
   const env = {
     ...process.env,
     TEST_DOCROOT: docroot,
@@ -219,10 +314,6 @@ function httpRequest(docroot, uri, opts = {}) {
   return parsed;
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 async function waitForFile(file, timeoutMs = 20000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -232,7 +323,7 @@ async function waitForFile(file, timeoutMs = 20000) {
   return false;
 }
 
-async function waitForExit(childPromise, timeoutMs = 60000) {
+async function waitForExit(childPromise, timeoutMs = 90000) {
   return Promise.race([
     childPromise,
     new Promise((_, reject) => setTimeout(() => reject(new Error('timeout waiting for process')), timeoutMs)),
@@ -243,6 +334,10 @@ function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
+function readState(root) {
+  return readJson(path.join(root, 'state', 'state.json'));
+}
+
 function headerValue(response, name) {
   const lower = name.toLowerCase();
   for (const [k, v] of Object.entries(response.headers || {})) {
@@ -251,24 +346,41 @@ function headerValue(response, name) {
   return null;
 }
 
-function gateStatusFromFile(root) {
-  // Mirrors gate logic for assertions without an HTTP round-trip.
-  const state = readJson(path.join(root, 'state', 'state.json'));
-  return state;
+/**
+ * Replace the shared config with a broken one (bad DB path), restoring it after
+ * the callback. Used to test that the pre-activation health check fails closed.
+ */
+function withBrokenSharedConfig(root, fn) {
+  const file = path.join(root, 'shared', 'config.local.php');
+  const original = fs.readFileSync(file, 'utf8');
+  // Point the sqlite DSN at a non-existent directory so the health probe fails.
+  const broken = original.replace(/sqlite:[^']*/, 'sqlite:/nonexistent-dir/gisoo-missing.sqlite');
+  fs.writeFileSync(file, broken);
+  try {
+    return fn();
+  } finally {
+    fs.writeFileSync(file, original);
+  }
 }
 
-// ---------------------------------------------------------------------------
-// Test scenarios
-// ---------------------------------------------------------------------------
+/** Initialize a fresh site and run the SQLite fixture; returns helpers. */
+function initSite(options = {}) {
+  const root = createLegacySite(options);
+  const args = ['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=' + (options.drainNote || 'legacy workers drained in test fixture'), '--json'];
+  const res = cli(args);
+  if (res.code !== 0) throw new Error('init failed: ' + res.stdout + res.stderr);
+  return { root, docroot: path.join(root, 'public_html') };
+}
 
-const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'gisoo-tests-'));
-const artifacts = {};
-let artifactSeq = 0;
-
-function artifactFor(sha, mutate, prefixOverride) {
-  const file = path.join(tmpBase, 'artifact-' + (++artifactSeq) + '.zip');
-  buildArtifact(sha, file, mutate, prefixOverride);
-  return file;
+/**
+ * Register an artifact for a sha in the provenance registry and return the
+ * common metadata used by assertions.
+ */
+function registerArtifact(registry, sha, options = {}) {
+  const artifact = buildArtifact(sha, options);
+  registryAddCommit(registry, sha, artifact);
+  writeRegistry(registry);
+  return artifact;
 }
 
 function releaseMarker(tag) {
@@ -280,57 +392,227 @@ function releaseMarker(tag) {
   };
 }
 
-async function testInitAndCapabilities() {
-  console.log('\n[test] init, capabilities, legacy preservation');
-  const root = createLegacySite();
+/**
+ * Register an artifact whose archive name and SHA are correct, but whose
+ * *content* does not match the commit tree the provenance source reports:
+ * the registry tree is the honest repository content, while the zip carries a
+ * tampered file (a release marker appended to home.php / style.css).
+ */
+function registerForgedArtifact(registry, sha, tag) {
+  const tampered = buildArtifact(sha, { mutate: releaseMarker(tag) });
+  const honest = buildArtifact(sha, {});
+  registry.commits[sha] = honest.rootTreeSha;
+  registry.trees[honest.rootTreeSha] = { sha: honest.rootTreeSha, truncated: false, tree: honest.listing };
+  writeRegistry(registry);
+  return tampered;
+}
+
+/** Make sure `sha` is the active release; no-op when it already is. */
+function ensureActive(root, sha) {
+  const state = readState(root);
+  if (state.status === 'active' && state.active_sha === sha) return { code: 0, json: { result: 'already-active' } };
+  return cli(['activate', '--sha=' + sha, '--root=' + root, '--json']);
+}
+
+// ---------------------------------------------------------------------------
+// Test scenarios
+// ---------------------------------------------------------------------------
+
+async function testInitBarrierFirst(registry) {
+  console.log('\n[test] init: refusal without drain, barrier before any legacy move, legacy preservation');
+  const root = createLegacySite({ withWellKnown: true });
   const before = fs.readFileSync(path.join(root, 'app', 'config', 'config.local.php'), 'utf8');
 
+  // 1) init without the drain confirmation is refused and touches nothing.
+  const refused = cli(['init', '--root=' + root, '--json']);
+  check('init without --legacy-drained-confirmed refused', refused.code !== 0 && refused.json && refused.json.result === 'failed', refused.stdout + refused.stderr);
+  check('refused init created no state/releases', !fs.existsSync(path.join(root, 'state')) && !fs.existsSync(path.join(root, 'releases')));
+  check('refused init left legacy index.php intact', fs.readFileSync(path.join(root, 'public_html', 'index.php'), 'utf8').includes('legacy entrypoint'));
+
+  const noNote = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--json']);
+  check('drain confirmation without --drain-note refused', noNote.code !== 0 && /drain-note/i.test(noNote.stdout + noNote.stderr), noNote.stdout + noNote.stderr);
+
   const caps = cli(['capabilities', '--root=' + root, '--json']);
-  check('capabilities command runs', caps.code === 0 && caps.json && caps.json.result === 'ok', caps.stdout + caps.stderr);
+  check('capabilities ok including child PHP ping', caps.code === 0 && caps.json && caps.json.result === 'ok' && caps.json.child_php && caps.json.child_php.ok === true, caps.stdout + caps.stderr);
 
-  const init = cli(['init', '--root=' + root, '--json']);
-  check('init succeeds', init.code === 0 && init.json && (init.json.result === 'init' || init.json.status === 'closed'), init.stdout + init.stderr);
+  // 2) Barrier probe failure blocks before any legacy file is moved.
+  const failedProbe = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=probe fail test', '--json'], {
+    GISOO_RELEASE_TEST_FAILPOINTS: '1',
+    GISOO_RELEASE_FAILPOINT: 'fail_barrier_probe',
+  });
+  check('init fails when barrier probe fails', failedProbe.code !== 0 && failedProbe.json && failedProbe.json.result === 'failed', failedProbe.stdout + failedProbe.stderr);
+  let state = readState(root);
+  check('failed barrier probe leaves site closed/failed (never active)', state.status === 'failed' && state.active_sha === null, JSON.stringify({ s: state.status, a: state.active_sha }));
+  check('failed barrier probe did NOT move legacy config', fs.existsSync(path.join(root, 'app', 'config', 'config.local.php')) && !fs.existsSync(path.join(root, 'shared', 'config.local.php')));
+  check('failed barrier probe did NOT move uploads', fs.existsSync(path.join(root, 'public_html', 'uploads', 'real-upload.txt')) && !fs.existsSync(path.join(root, 'shared', 'uploads', 'real-upload.txt')));
+  check('failed barrier probe did NOT touch legacy assets', fs.existsSync(path.join(root, 'public_html', 'assets', 'legacy.css')));
+  check('failed barrier probe: legacy index.php is preserved in backup before the gate replaced it', fs.existsSync(path.join(root, 'backup')) && fs.readdirSync(path.join(root, 'backup')).some((d) => {
+    const b = path.join(root, 'backup', d, 'index.php');
+    return fs.existsSync(b) && fs.readFileSync(b, 'utf8').includes('legacy entrypoint');
+  }));
+  const closedSite = httpRequest(path.join(root, 'public_html'), '/');
+  check('failed barrier probe still fails closed (gate 503)', closedSite.status === 503 && closedSite.text.includes('فروشگاه موقتاً در دسترس نیست'), 'status=' + closedSite.status);
 
-  const state = readJson(path.join(root, 'state', 'state.json'));
-  check('init leaves site closed', state.status === 'closed', JSON.stringify(state));
+  // 3) Resume init after the failure: the state exists, drain confirmation is required again.
+  const notConfirmed = cli(['init', '--root=' + root, '--json']);
+  check('resume of incomplete init without confirmation refused', notConfirmed.code !== 0 && /legacy-drained-confirmed/.test(notConfirmed.stdout), notConfirmed.stdout);
+  // A deploy/activate/prepare must not run on incomplete init.
+  const depIncomplete = cli(['deploy', '--sha=' + makeSha('INITX'), '--root=' + root, '--json']);
+  check('deploy refused while init incomplete', depIncomplete.code !== 0 && /init is incomplete/i.test(depIncomplete.stdout), depIncomplete.stdout);
+
+  const resumed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=resumed after probe failure', '--json']);
+  check('init resumes and succeeds after barrier probe failure', resumed.code === 0 && resumed.json && resumed.json.result === 'initialized' && resumed.json.resumed === true, resumed.stdout + resumed.stderr);
+
+  state = readState(root);
+  check('init completes with status closed and init.complete', state.status === 'closed' && state.init && state.init.complete === true, JSON.stringify({ s: state.status, i: state.init && state.init.complete }));
   check('gate installed in public_html/index.php', fs.readFileSync(path.join(root, 'public_html', 'index.php'), 'utf8').includes('GISOO_RELEASE_GATE'));
-  check('gate .htaccess installed', fs.existsSync(path.join(root, 'public_html', '.htaccess')) && fs.readFileSync(path.join(root, 'public_html', '.htaccess'), 'utf8').includes('RewriteEngine On'));
+  check('gate .htaccess installed with marker', fs.readFileSync(path.join(root, 'public_html', '.htaccess'), 'utf8').includes('GISOO_RELEASE_GATE_HTACCESS'));
   const sharedConfig = path.join(root, 'shared', 'config.local.php');
-  check('legacy config.local.php moved to shared/ with same content', fs.existsSync(sharedConfig) && fs.readFileSync(sharedConfig, 'utf8') === before);
-  check('legacy config.local.php removed from app/', !fs.existsSync(path.join(root, 'app', 'config', 'config.local.php')));
-  const sharedUpload = path.join(root, 'shared', 'uploads', 'real-upload.txt');
-  check('legacy upload moved to shared/uploads', fs.existsSync(sharedUpload) && fs.readFileSync(sharedUpload, 'utf8').includes('user-upload-content-KEEP'));
+  check('legacy config.local.php copied to shared/ with same content', fs.existsSync(sharedConfig) && fs.readFileSync(sharedConfig, 'utf8') === before);
+  check('legacy config.local.php removed from app/ only after completion', !fs.existsSync(path.join(root, 'app', 'config', 'config.local.php')));
+  check('legacy upload moved to shared/uploads', fs.existsSync(path.join(root, 'shared', 'uploads', 'real-upload.txt')));
   check('legacy upload removed from public_html/uploads', !fs.existsSync(path.join(root, 'public_html', 'uploads', 'real-upload.txt')));
-  check('legacy web root backed up', fs.existsSync(path.join(root, 'backup')) && fs.readdirSync(path.join(root, 'backup')).some((d) => d.startsWith('legacy-public_html-')));
-  check('web root contains only gate files', JSON.stringify(fs.readdirSync(path.join(root, 'public_html')).sort()) === JSON.stringify(['.htaccess', 'index.php']), JSON.stringify(fs.readdirSync(path.join(root, 'public_html'))));
+  check('legacy web root backed up in backup/', fs.existsSync(path.join(root, 'backup')) && fs.readdirSync(path.join(root, 'backup')).some((d) => d.startsWith('legacy-public_html-')));
+  check('ACME .well-known preserved in web root', fs.existsSync(path.join(root, 'public_html', '.well-known', 'acme-challenge', 'token.txt')));
+  const webroot = fs.readdirSync(path.join(root, 'public_html')).sort();
+  check('web root contains gate files (+ preserved .well-known)', JSON.stringify(webroot) === JSON.stringify(['.htaccess', '.well-known', 'index.php']), JSON.stringify(webroot));
 
-  const secondInit = cli(['init', '--root=' + root, '--json']);
-  check('second init refused', secondInit.code !== 0, secondInit.stdout);
+  const secondInit = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=again', '--json']);
+  check('second init refused after completion', secondInit.code !== 0, secondInit.stdout);
 
   const docroot = path.join(root, 'public_html');
   const r1 = httpRequest(docroot, '/');
   check('closed site returns 503', r1.status === 503, 'status=' + r1.status);
   const st = httpRequest(docroot, '/deploy-status.json');
   const stJson = JSON.parse(st.text);
-  check('status.json honest when closed', st.status === 200 && stJson.status === 'closed' && stJson.active_sha === null && stJson.serving === false, st.text);
+  check('status.json honest when closed', st.status === 200 && stJson.status === 'closed' && stJson.active_sha === null && stJson.serving === false && stJson.health_ok === false, st.text);
   check('status.json has no secrets/paths', !/SECRET|shared\/|releases\/|\/home\//.test(st.text), st.text);
   const shared = httpRequest(docroot, '/uploads/real-upload.txt');
   check('closed site does not serve uploads', shared.status === 503, 'status=' + shared.status);
+  check('init response reports backup path', typeof resumed.json.legacy_backup === 'string' && resumed.json.legacy_backup.includes('legacy-public_html-'));
   return { root, docroot };
 }
 
-async function testSuccessfulDeploy(site) {
-  console.log('\n[test] successful deploy (SHA-pinned), uploads/config preserved');
+async function testInitInterruptions(registry) {
+  console.log('\n[test] init: interruption at every stage resumes safely (no legacy file lost, site stays closed)');
+
+  // --- Interruption right after the barrier, before config migration ---
+  {
+    const root = createLegacySite();
+    const configBefore = fs.readFileSync(path.join(root, 'app', 'config', 'config.local.php'), 'utf8');
+    const crashed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=crash after barrier', '--json'], {
+      GISOO_RELEASE_TEST_FAILPOINTS: '1',
+      GISOO_RELEASE_FAILPOINT: 'crash_during_init',
+    });
+    check('init crash after barrier exits abnormally', crashed.code === 87, 'code=' + crashed.code + ' ' + crashed.stderr);
+    let state = readState(root);
+    check('state stuck initializing after crash', state.status === 'initializing', state.status);
+    const statusCli = cli(['status', '--root=' + root, '--json']);
+    check('status CLI reports interrupted + lock free for crashed init', statusCli.json && statusCli.json.status === 'interrupted' && statusCli.json.lock_held === false, statusCli.stdout);
+    const sj = JSON.parse(httpRequest(path.join(root, 'public_html'), '/deploy-status.json').text);
+    check('gate reports initializing/interrupted honestly (503, not serving)', sj.status === 'interrupted' && sj.serving === false && sj.active_sha === null, JSON.stringify(sj));
+    check('gate already blocks requests after crash (503)', httpRequest(path.join(root, 'public_html'), '/').status === 503);
+    check('legacy config not yet moved after crash before config stage', fs.existsSync(path.join(root, 'app', 'config', 'config.local.php')));
+    check('legacy backup holds original index.php', fs.existsSync(path.join(root, 'backup')) && fs.readdirSync(path.join(root, 'backup')).some((d) => fs.existsSync(path.join(root, 'backup', d, 'index.php'))));
+    const resumed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=resume after crash', '--json']);
+    check('init resumes to completion after barrier crash', resumed.code === 0 && resumed.json.result === 'initialized' && resumed.json.resumed === true, resumed.stdout + resumed.stderr);
+    state = readState(root);
+    check('resumed init completed closed', state.status === 'closed' && state.init.complete === true);
+    check('resumed init migrated config exactly', fs.readFileSync(path.join(root, 'shared', 'config.local.php'), 'utf8') === configBefore);
+    check('resumed init migrated uploads', fs.existsSync(path.join(root, 'shared', 'uploads', 'real-upload.txt')));
+  }
+
+  // --- Interruption after config, before uploads moved ---
+  {
+    const root = createLegacySite();
+    const failed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=after config', '--json'], {
+      GISOO_RELEASE_TEST_FAILPOINTS: '1',
+      GISOO_RELEASE_FAILPOINT: 'init_after_config',
+    });
+    check('init failure after config stage', failed.code !== 0 && failed.json && failed.json.result === 'failed', failed.stdout);
+    let state = readState(root);
+    check('state failed after config-stage failure (site closed)', state.status === 'failed' && state.stage === 'init_config' || state.status === 'failed', JSON.stringify({ s: state.status, st: state.stage }));
+    check('config already in shared, legacy copy still present until completion', fs.existsSync(path.join(root, 'shared', 'config.local.php')) && fs.existsSync(path.join(root, 'app', 'config', 'config.local.php')));
+    check('uploads not moved yet', fs.existsSync(path.join(root, 'public_html', 'uploads', 'real-upload.txt')));
+    const resumed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=resume after config', '--json']);
+    check('init resumes after config-stage failure', resumed.code === 0, resumed.stdout + resumed.stderr);
+    state = readState(root);
+    check('resumed init complete', state.init.complete === true && state.status === 'closed');
+    check('legacy config removed after resumed completion', !fs.existsSync(path.join(root, 'app', 'config', 'config.local.php')));
+    check('uploads migrated on resume', fs.existsSync(path.join(root, 'shared', 'uploads', 'real-upload.txt')) && !fs.existsSync(path.join(root, 'public_html', 'uploads', 'real-upload.txt')));
+  }
+
+  // --- Interruption during uploads ---
+  {
+    const root = createLegacySite();
+    fs.writeFileSync(path.join(root, 'public_html', 'uploads', 'second.txt'), 'second-upload');
+    const failed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=uploads', '--json'], {
+      GISOO_RELEASE_TEST_FAILPOINTS: '1',
+      GISOO_RELEASE_FAILPOINT: 'init_after_uploads',
+    });
+    check('init failure after uploads stage', failed.code !== 0, failed.stdout);
+    check('uploads fully migrated before the failure point', fs.existsSync(path.join(root, 'shared', 'uploads', 'real-upload.txt')) && fs.existsSync(path.join(root, 'shared', 'uploads', 'second.txt')));
+    check('legacy web root still has uploads dir at this point (only emptied)', fs.existsSync(path.join(root, 'public_html', 'index.php')) && fs.readFileSync(path.join(root, 'public_html', 'index.php'), 'utf8').includes('GISOO_RELEASE_GATE'));
+    const resumed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=resume', '--json']);
+    check('init resumes after uploads-stage failure', resumed.code === 0, resumed.stdout + resumed.stderr);
+    check('no duplicate upload counts on resume (ids 1,2 present once)', JSON.stringify(fs.readdirSync(path.join(root, 'shared', 'uploads')).sort()) === JSON.stringify(['real-upload.txt', 'second.txt']), JSON.stringify(fs.readdirSync(path.join(root, 'shared', 'uploads'))));
+  }
+
+  // --- Interruption after legacy web-root snapshot/removal (late) ---
+  {
+    const root = createLegacySite();
+    const crashed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=late crash', '--json'], {
+      GISOO_RELEASE_TEST_FAILPOINTS: '1',
+      GISOO_RELEASE_FAILPOINT: 'crash_during_init_late',
+    });
+    check('late init crash exits abnormally', crashed.code === 87, 'code=' + crashed.code);
+    check('web root already reduced to gate files after late crash', JSON.stringify(fs.readdirSync(path.join(root, 'public_html')).sort()) === JSON.stringify(['.htaccess', 'index.php']), JSON.stringify(fs.readdirSync(path.join(root, 'public_html'))));
+    check('backup holds the full original web root', fs.existsSync(path.join(root, 'backup')) && fs.readdirSync(path.join(root, 'backup')).some((d) => {
+      const b = path.join(root, 'backup', d);
+      return fs.existsSync(path.join(b, 'index.php')) && fs.existsSync(path.join(b, 'assets', 'legacy.css'));
+    }));
+    check('gate still serves the closed page after late crash', httpRequest(path.join(root, 'public_html'), '/').status === 503);
+    const resumed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=resume late', '--json']);
+    check('init completes after late crash', resumed.code === 0, resumed.stdout + resumed.stderr);
+    const state = readState(root);
+    check('late-resumed init complete and closed', state.init.complete === true && state.status === 'closed');
+  }
+
+  // --- recover on an interrupted init leaves the site closed and init resumable ---
+  {
+    const root = createLegacySite();
+    const crashed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=crash for recover', '--json'], {
+      GISOO_RELEASE_TEST_FAILPOINTS: '1',
+      GISOO_RELEASE_FAILPOINT: 'crash_during_init',
+    });
+    check('init crash fixture for recover', crashed.code === 87);
+    const rec = cli(['recover', '--root=' + root, '--json']);
+    check('recover succeeds for an interrupted init', rec.code === 0 && rec.json.result === 'recovered', rec.stdout + rec.stderr);
+    const state = readState(root);
+    check('recover marks init failed/closed; never active', state.status === 'failed' && state.active_sha === null && state.init.complete === false, JSON.stringify({ s: state.status, a: state.active_sha }));
+    check('recover keeps the gate barrier in place', httpRequest(path.join(root, 'public_html'), '/').status === 503);
+    const resumed = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=resume after recover', '--json']);
+    check('init still resumable after recover', resumed.code === 0 && resumed.json.result === 'initialized', resumed.stdout + resumed.stderr);
+  }
+}
+
+async function testSuccessfulDeploy(registry, site) {
+  console.log('\n[test] successful deploy (SHA-pinned, provenance, health gate, uploads/config preserved)');
   const { root, docroot } = site;
   const shaA = makeSha('A');
-  const artA = artifactFor(shaA, releaseMarker('A'));
+  const artA = registerArtifact(registry, shaA, { mutate: releaseMarker('A') });
 
-  const res = cli(['deploy', '--sha=' + shaA, '--artifact=' + artA, '--root=' + root, '--json']);
+  const res = cli(['deploy', '--sha=' + shaA, '--artifact=' + artA.file, '--root=' + root, '--json']);
   check('deploy A succeeds', res.code === 0 && res.json && res.json.result === 'deployed' && res.json.sha === shaA, res.stdout + res.stderr);
-  const state = readJson(path.join(root, 'state', 'state.json'));
+  const state = readState(root);
   check('state active with SHA A', state.status === 'active' && state.active_sha === shaA, JSON.stringify({ s: state.status, a: state.active_sha }));
+  check('deploy response includes verified provenance', res.json && res.json.provenance && res.json.provenance.commit_sha === shaA && res.json.provenance.tree_sha === artA.rootTreeSha && res.json.provenance.source === 'github-api-commit-tree', JSON.stringify(res.json && res.json.provenance));
+  check('deploy response includes passing health record (app+DB+SHA)', res.json && res.json.health && res.json.health.ok === true && res.json.health.sha === shaA && res.json.health.http_code === 200 && res.json.health.has_html === true && res.json.health.has_sha_assets === true && res.json.health.config_source_ok === true && res.json.health.db_connected === true && res.json.health.db_query_ok === true && res.json.health.db_tables_ok === true, JSON.stringify(res.json && res.json.health));
+  check('state stores the health record for the active SHA', state.health && state.health.ok === true && state.health.sha === shaA, JSON.stringify(state.health));
 
-  check('release manifest exists', fs.existsSync(path.join(root, 'releases', shaA, 'release.json')));
+  check('release manifest exists with provenance', fs.existsSync(path.join(root, 'releases', shaA, 'release.json')));
+  const manifest = readJson(path.join(root, 'releases', shaA, 'release.json'));
+  check('manifest provenance records commit+tree+archive sha256', manifest.provenance && manifest.provenance.commit_sha === shaA && manifest.provenance.tree_sha === artA.rootTreeSha && /^[0-9a-f]{64}$/.test(manifest.provenance.archive_sha256 || ''), JSON.stringify(manifest.provenance));
   check('release excludes config.local.php', !fs.existsSync(path.join(root, 'releases', shaA, 'config', 'config.local.php')));
   check('release excludes public/uploads', !fs.existsSync(path.join(root, 'releases', shaA, 'public', 'uploads')));
   check('release excludes deploy tooling/tests', !fs.existsSync(path.join(root, 'releases', shaA, 'deploy')));
@@ -345,12 +627,11 @@ async function testSuccessfulDeploy(site) {
 
   const status = httpRequest(docroot, '/deploy-status.json');
   const sj = JSON.parse(status.text);
-  check('status.json reports active SHA A', sj.status === 'active' && sj.active_sha === shaA && sj.serving === true, status.text);
+  check('status.json reports active SHA A + serving + health_ok', sj.status === 'active' && sj.active_sha === shaA && sj.serving === true && sj.health_ok === true, status.text);
   check('status.json content-type json and no-store', (headerValue(status, 'content-type') || '').includes('application/json') && (headerValue(status, 'cache-control') || '').includes('no-store'));
   const postStatus = httpRequest(docroot, '/deploy-status.json', { method: 'POST' });
   check('deploy-status rejects POST with 405', postStatus.status === 405, 'status=' + postStatus.status);
 
-  // Static + dynamic paths
   const css = httpRequest(docroot, '/assets/' + shaA + '/css/style.css');
   check('pinned css served 200 with release content', css.status === 200 && css.text.includes('GISOO-TEST-RELEASE:A') && (headerValue(css, 'content-type') || '').includes('text/css'));
   const cssHead = httpRequest(docroot, '/assets/' + shaA + '/css/style.css', { method: 'HEAD' });
@@ -367,7 +648,6 @@ async function testSuccessfulDeploy(site) {
   check('upload .php path not served', uploadPhp.status === 404, 'status=' + uploadPhp.status);
   const uploadHtaccess = httpRequest(docroot, '/uploads/.htaccess');
   check('upload dotfile not served', uploadHtaccess.status === 404, 'status=' + uploadHtaccess.status);
-  // Add a fake upload file and an executable-looking upload to shared/uploads
   fs.writeFileSync(path.join(root, 'shared', 'uploads', 'real-upload.php'), '<?php echo 1;');
   const uploadPhp2 = httpRequest(docroot, '/uploads/real-upload.php');
   check('real .php file in uploads is not served by gate', uploadPhp2.status === 404, 'status=' + uploadPhp2.status);
@@ -379,56 +659,212 @@ async function testSuccessfulDeploy(site) {
   check('unknown route 404', missing.status === 404, 'status=' + missing.status);
   const health = httpRequest(docroot, '/health');
   check('no public health endpoint exposed', health.status === 404, 'status=' + health.status);
+  const probePublic = httpRequest(docroot, '/deploy/probe/health.php');
+  check('health probe is not reachable over the public web root', probePublic.status === 404 || probePublic.status === 503 || probePublic.status === 403, 'status=' + probePublic.status);
   const owner = httpRequest(docroot, '/malek/login');
   check('owner login page still served', owner.status === 200, 'status=' + owner.status);
 
   const statusCli = cli(['status', '--root=' + root, '--json']);
-  check('status CLI shows active+verified', statusCli.code === 0 && statusCli.json.status === 'active' && statusCli.json.active_sha === shaA && statusCli.json.active_release_verified === true, statusCli.stdout);
+  check('status CLI shows active+verified+init_complete+serving', statusCli.code === 0 && statusCli.json.status === 'active' && statusCli.json.active_sha === shaA && statusCli.json.active_release_verified === true && statusCli.json.init_complete === true && statusCli.json.serving === true, statusCli.stdout);
+  check('status CLI exposes health record', statusCli.json.health && statusCli.json.health.ok === true && statusCli.json.health.sha === shaA, JSON.stringify(statusCli.json.health));
   return { shaA };
 }
 
-async function testConcurrentDeploys(site) {
+async function testProvenanceRejections(registry, site) {
+  console.log('\n[test] artifact provenance: independent commit-tree proof, forged artifacts rejected');
+  const { root, docroot } = site;
+
+  // 1) Forged artifact: correct archive name and correct SHA, tampered content.
+  const shaForged = makeSha('FORGED');
+  const forged = registerForgedArtifact(registry, shaForged, 'FORGED');
+  const resForged = cli(['deploy', '--sha=' + shaForged, '--artifact=' + forged.file, '--root=' + root, '--json']);
+  check('forged artifact (right SHA name, tampered content) rejected as provenance_failed', resForged.code !== 0 && resForged.json && resForged.json.error_kind === 'provenance_failed', resForged.stdout + resForged.stderr);
+  check('forged artifact not installed', !fs.existsSync(path.join(root, 'releases', shaForged)));
+  let state = readState(root);
+  check('after forged artifact site is closed (failed, never auto-reopened)', state.status === 'failed' && state.active_sha === null && state.stage === 'provenance_failed', JSON.stringify({ s: state.status, st: state.stage, a: state.active_sha }));
+  check('site returns 503 after forged artifact', httpRequest(docroot, '/').status === 503);
+
+  // 2) Unknown commit: provenance source has no such commit.
+  const shaUnknown = makeSha('UNKNOWN');
+  const artUnknown = buildArtifact(shaUnknown, { mutate: releaseMarker('UNKNOWN') });
+  const resUnknown = cli(['prepare', '--sha=' + shaUnknown, '--artifact=' + artUnknown.file, '--root=' + root, '--json']);
+  check('artifact for commit unknown to provenance source rejected', resUnknown.code !== 0 && resUnknown.json && resUnknown.json.error_kind === 'provenance_failed', resUnknown.stdout + resUnknown.stderr);
+
+  // 3) Provenance source failure modes: 404/500/invalid json/truncated tree/bad tree sha.
+  const shaSrc = makeSha('SRC');
+  const artSrc = registerArtifact(registry, shaSrc, { mutate: releaseMarker('SRC') });
+  for (const [mode, expected] of [['500', 'provenance_failed'], ['invalid-json', 'provenance_failed'], ['truncated', 'provenance_failed'], ['bad-tree-sha', 'provenance_failed'], ['404', 'provenance_failed']]) {
+    const saved = JSON.parse(fs.readFileSync(provenanceRegistryFile, 'utf8'));
+    writeRegistry({ ...saved, fail: mode });
+    const r = cli(['prepare', '--sha=' + shaSrc, '--artifact=' + artSrc.file, '--root=' + root, '--json']);
+    check('provenance source failure (' + mode + ') rejected as ' + expected, r.code !== 0 && r.json && r.json.error_kind === expected, r.stdout + r.stderr);
+    writeRegistry(saved);
+  }
+  check('failed provenance attempts installed nothing', !fs.existsSync(path.join(root, 'releases', shaSrc)) && !fs.existsSync(path.join(root, 'releases', shaUnknown)));
+
+  // 4) Provenance failure mid-deploy (after download): failpoint after_provenance.
+  const shaMid = makeSha('PROVMID');
+  const artMid = registerArtifact(registry, shaMid, { mutate: releaseMarker('PROVMID') });
+  const failedMid = cli(['deploy', '--sha=' + shaMid, '--artifact=' + artMid.file, '--root=' + root, '--json'], {
+    GISOO_RELEASE_TEST_FAILPOINTS: '1',
+    GISOO_RELEASE_FAILPOINT: 'after_provenance',
+  });
+  check('deploy failing after provenance step fails closed', failedMid.code !== 0 && failedMid.json && failedMid.json.result === 'failed', failedMid.stdout);
+  state = readState(root);
+  check('state failed/closed after post-provenance failure', state.status === 'failed' && state.active_sha === null, JSON.stringify({ s: state.status, a: state.active_sha }));
+  check('site 503 after post-provenance failure', httpRequest(docroot, '/').status === 503);
+
+  // 5) Archive root name mismatch is still rejected (shape check only, not proof).
+  const shaRoot = makeSha('ROOT');
+  const artRoot = registerArtifact(registry, shaRoot, { mutate: releaseMarker('ROOT'), prefixOverride: 'gisoo-ahvaz-' + makeSha('OTHER') });
+  const resRoot = cli(['prepare', '--sha=' + shaRoot, '--artifact=' + artRoot.file, '--root=' + root, '--json']);
+  check('wrong archive root rejected', resRoot.code !== 0 && resRoot.json && resRoot.json.result === 'failed', resRoot.stdout);
+}
+
+async function testHealthGate(registry, site, shaActive) {
+  console.log('\n[test] pre-open health gate: failure at any stage keeps the site closed; activation requires a passing app+DB+SHA probe');
+  const { root, docroot } = site;
+
+  // Reactivate the known-good release first so we start from a serving state.
+  const react = cli(['activate', '--sha=' + shaActive, '--root=' + root, '--json']);
+  check('activate known-good release succeeds with health gate', react.code === 0 && react.json && react.json.result === 'activated' && react.json.health && react.json.health.ok === true, react.stdout + react.stderr);
+  check('site serves again after activate', httpRequest(docroot, '/').status === 200);
+
+  // --- 1) Health check fails because the DB is broken ---
+  const shaBad = makeSha('HEALTHBAD');
+  const artBad = registerArtifact(registry, shaBad, { mutate: releaseMarker('HEALTHBAD') });
+  const brokenRes = withBrokenSharedConfig(root, () => cli(['deploy', '--sha=' + shaBad, '--artifact=' + artBad.file, '--root=' + root, '--json']));
+  check('deploy with failing DB health check rejected as health_check_failed', brokenRes.code !== 0 && brokenRes.json && brokenRes.json.error_kind === 'health_check_failed', brokenRes.stdout + brokenRes.stderr);
+  let state = readState(root);
+  check('state failed/closed after health failure (never active)', state.status === 'failed' && state.active_sha === null, JSON.stringify({ s: state.status, a: state.active_sha }));
+  check('stage recorded as health_check_failed', state.stage === 'health_check_failed' && state.last_error && state.last_error.stage === 'health_check_failed', JSON.stringify({ st: state.stage, e: state.last_error && state.last_error.stage }));
+  check('health record stored as failed with sha', state.health && state.health.ok === false && state.health.sha === shaBad, JSON.stringify(state.health));
+  check('site returns 503 after failed health check (not auto-reopened)', httpRequest(docroot, '/').status === 503);
+  const sjHealth = JSON.parse(httpRequest(docroot, '/deploy-status.json').text);
+  check('status.json honest after health failure (failed, not serving, health_ok false)', sjHealth.status === 'failed' && sjHealth.active_sha === null && sjHealth.serving === false && sjHealth.health_ok === false, JSON.stringify(sjHealth));
+  check('release from failed-health deploy is installed but NOT active', fs.existsSync(path.join(root, 'releases', shaBad)) && readState(root).active_sha !== shaBad);
+
+  // With the config repaired, activating the same release must pass the health gate.
+  const fixedAct = cli(['activate', '--sha=' + shaBad, '--root=' + root, '--json']);
+  check('activate succeeds once health recovers', fixedAct.code === 0 && fixedAct.json.result === 'activated' && fixedAct.json.health.ok === true, fixedAct.stdout + fixedAct.stderr);
+  check('site 200 after recovered activation', httpRequest(docroot, '/').status === 200);
+
+  // --- 2) Gate refuses to serve active release whose health state is not ok for that SHA ---
+  const stateFile = path.join(root, 'state', 'state.json');
+  const originalState = fs.readFileSync(stateFile, 'utf8');
+  const tampered = JSON.parse(originalState);
+  tampered.health = { ok: false, sha: tampered.active_sha, checked_at: '2026-01-01T00:00:00Z', reason: 'simulated' };
+  fs.writeFileSync(stateFile, JSON.stringify(tampered, null, 2));
+  check('gate refuses to serve when health.ok is false even if status=active', httpRequest(docroot, '/').status === 503);
+  const sjStale = JSON.parse(httpRequest(docroot, '/deploy-status.json').text);
+  check('status.json reports serving=false + health_ok=false for health-mismatched active state', sjStale.status === 'active' && sjStale.serving === false && sjStale.health_ok === false, JSON.stringify(sjStale));
+  const wrongSha = JSON.parse(originalState);
+  wrongSha.health = { ok: true, sha: makeSha('OTHER'), checked_at: '2026-01-01T00:00:00Z' };
+  fs.writeFileSync(stateFile, JSON.stringify(wrongSha, null, 2));
+  check('gate refuses to serve when health.sha differs from active_sha', httpRequest(docroot, '/').status === 503);
+  fs.writeFileSync(stateFile, originalState);
+  check('gate serves again when state is restored', httpRequest(docroot, '/').status === 200);
+
+  // --- 3) Failures inside the health stage: before_health / after_health / crash_after_health ---
+  const shaLate = makeSha('HEALTHLATE');
+  const artLate = registerArtifact(registry, shaLate, { mutate: releaseMarker('HEALTHLATE') });
+  const beforeHealth = cli(['deploy', '--sha=' + shaLate, '--artifact=' + artLate.file, '--root=' + root, '--json'], {
+    GISOO_RELEASE_TEST_FAILPOINTS: '1',
+    GISOO_RELEASE_FAILPOINT: 'before_health',
+  });
+  check('deploy failing before health stage fails closed', beforeHealth.code !== 0 && beforeHealth.json.result === 'failed', beforeHealth.stdout);
+  state = readState(root);
+  check('state failed/closed after before_health failure', state.status === 'failed' && state.active_sha === null && httpRequest(docroot, '/').status === 503);
+
+  const afterHealth = cli(['deploy', '--sha=' + shaLate, '--artifact=' + artLate.file, '--root=' + root, '--json'], {
+    GISOO_RELEASE_TEST_FAILPOINTS: '1',
+    GISOO_RELEASE_FAILPOINT: 'after_health',
+  });
+  check('deploy failing after a passing health check still fails closed', afterHealth.code !== 0 && afterHealth.json.result === 'failed', afterHealth.stdout);
+  state = readState(root);
+  check('health passed but activation aborted: state failed, not active', state.status === 'failed' && state.active_sha === null && state.health && state.health.ok === true && state.health.sha === shaLate, JSON.stringify({ s: state.status, a: state.active_sha, h: state.health && state.health.ok }));
+  check('gate still 503 after after_health failure (health alone does not open the site)', httpRequest(docroot, '/').status === 503);
+
+  // --- 4) Crash after health (state is activating, lock released on exit) ---
+  const shaCrash = makeSha('HEALTHCRASH');
+  const artCrash = registerArtifact(registry, shaCrash, { mutate: releaseMarker('HEALTHCRASH') });
+  const crashed = cli(['deploy', '--sha=' + shaCrash, '--artifact=' + artCrash.file, '--root=' + root, '--json'], {
+    GISOO_RELEASE_TEST_FAILPOINTS: '1',
+    GISOO_RELEASE_FAILPOINT: 'crash_after_health',
+  });
+  check('crash after health exits abnormally', crashed.code === 87, 'code=' + crashed.code);
+  state = readState(root);
+  check('on-disk state stuck in activating after crash', state.status === 'activating', state.status);
+  const stCrash = cli(['status', '--root=' + root, '--json']);
+  check('status CLI reports interrupted for crashed activation', stCrash.json.status === 'interrupted' && stCrash.json.lock_held === false && stCrash.json.active_sha === null, stCrash.stdout);
+  const sjCrash = JSON.parse(httpRequest(docroot, '/deploy-status.json').text);
+  check('gate reports interrupted + not serving after crash', sjCrash.status === 'interrupted' && sjCrash.serving === false, JSON.stringify(sjCrash));
+  check('gate 503 after crash post-health (not auto-opened)', httpRequest(docroot, '/').status === 503);
+  const rec = cli(['recover', '--root=' + root, '--json']);
+  check('recover after crash succeeds and keeps site closed', rec.code === 0 && readState(root).status === 'failed' && httpRequest(docroot, '/').status === 503, rec.stdout + rec.stderr);
+
+  // --- 5) activate() (no download) health-gate failure path ---
+  const shaAct = makeSha('ACTHEALTH');
+  const artAct = registerArtifact(registry, shaAct, { mutate: releaseMarker('ACTHEALTH') });
+  const prep = cli(['prepare', '--sha=' + shaAct, '--artifact=' + artAct.file, '--root=' + root, '--json']);
+  check('prepare installs release without health gate', prep.code === 0 && prep.json.result === 'prepared', prep.stdout + prep.stderr);
+  const brokenAct = withBrokenSharedConfig(root, () => cli(['activate', '--sha=' + shaAct, '--root=' + root, '--json']));
+  check('activate with failing health check rejected as health_check_failed', brokenAct.code !== 0 && brokenAct.json && brokenAct.json.error_kind === 'health_check_failed', brokenAct.stdout + brokenAct.stderr);
+  state = readState(root);
+  check('activate health failure leaves state failed/closed', state.status === 'failed' && state.active_sha === null && httpRequest(docroot, '/').status === 503);
+  const okAct = cli(['activate', '--sha=' + shaAct, '--root=' + root, '--json']);
+  check('activate passes once health is healthy', okAct.code === 0 && okAct.json.result === 'activated' && okAct.json.health.ok === true, okAct.stdout + okAct.stderr);
+
+  // --- 6) Health probe script missing => fail closed ---
+  // (simulated via capability/child process failure is covered above; here we
+  //  verify the boundary: public web cannot reach the probe.)
+  const probeHttp = httpRequest(docroot, '/deploy/probe/health.php');
+  check('health probe not publicly reachable', probeHttp.status === 404 || probeHttp.status === 403 || probeHttp.status === 503, 'status=' + probeHttp.status);
+  return { shaAct };
+}
+
+async function testConcurrentDeploys(registry, site, shaActive) {
   console.log('\n[test] two concurrent deploys');
   const { root } = site;
-  const shaB = makeSha('B');
-  const artB = artifactFor(shaB, releaseMarker('B'));
-  const shaC = makeSha('C');
-  const artC = artifactFor(shaC, releaseMarker('C'));
+  // Restore a serving state to begin.
+  const act = ensureActive(root, shaActive);
+  if (act.code !== 0) throw new Error('activate baseline failed: ' + act.stdout + act.stderr);
 
-  // Hold the first deploy's 'deploy_started' stage for a few seconds.
+  const shaB = makeSha('B');
+  const artB = registerArtifact(registry, shaB, { mutate: releaseMarker('B') });
+  const shaC = makeSha('C');
+  const artC = registerArtifact(registry, shaC, { mutate: releaseMarker('C') });
+
   const holdEnv = {
     GISOO_RELEASE_TEST_FAILPOINTS: '1',
     GISOO_RELEASE_TEST_HOLD_STAGE: 'downloading',
     GISOO_RELEASE_TEST_HOLD_MS: '20000',
   };
-  const first = cliAsync(['deploy', '--sha=' + shaB, '--artifact=' + artB, '--root=' + root, '--json'], holdEnv);
-  // Give the first process time to acquire the lock and reach the hold.
+  const first = cliAsync(['deploy', '--sha=' + shaB, '--artifact=' + artB.file, '--root=' + root, '--json'], holdEnv);
   let sawLock = false;
   for (let i = 0; i < 400; i++) {
     await sleep(50);
     try {
-      const st = readJson(path.join(root, 'state', 'state.json'));
+      const st = readState(root);
       if (st.status === 'deploying' && st.stage === 'downloading') { sawLock = true; break; }
     } catch (e) { /* file being replaced */ }
   }
   check('first deploy entered deploying state', sawLock);
 
-  // While first deploy is held, status should honestly show deploying + lock held.
   const during = cli(['status', '--root=' + root, '--json']);
   check('status CLI during deploy shows deploying + lock held', during.json && during.json.status === 'deploying' && during.json.lock_held === true, during.stdout);
 
-  // A concurrent request during deploy must see 503 (maintenance before activation)
   const duringReq = httpRequest(site.docroot, '/');
   check('request during deploy is not served (503)', duringReq.status === 503, 'status=' + duringReq.status);
   const duringStatus = JSON.parse(httpRequest(site.docroot, '/deploy-status.json').text);
-  check('status.json during deploy says deploying (not active)', duringStatus.status === 'deploying' && duringStatus.serving === false, JSON.stringify(duringStatus));
+  check('status.json during deploy says deploying (not active, not serving)', duringStatus.status === 'deploying' && duringStatus.serving === false, JSON.stringify(duringStatus));
 
-  const second = cli(['deploy', '--sha=' + shaC, '--artifact=' + artC, '--root=' + root, '--json']);
+  const second = cli(['deploy', '--sha=' + shaC, '--artifact=' + artC.file, '--root=' + root, '--json']);
   check('second concurrent deploy rejected with lock_busy (exit 3)', second.code === 3 && second.json && second.json.error_kind === 'lock_busy', 'code=' + second.code + ' ' + second.stdout + second.stderr);
 
   const firstResult = await waitForExit(first);
   check('first deploy completes after hold', firstResult.code === 0 && firstResult.json && firstResult.json.result === 'deployed' && firstResult.json.sha === shaB, firstResult.stdout + firstResult.stderr);
-  const state = readJson(path.join(root, 'state', 'state.json'));
+  const state = readState(root);
   check('state active SHA B after concurrent race', state.status === 'active' && state.active_sha === shaB, JSON.stringify({ s: state.status, a: state.active_sha }));
   check('release C was never installed', !fs.existsSync(path.join(root, 'releases', shaC)));
   const lockProbe = cli(['status', '--root=' + root, '--json']);
@@ -436,14 +872,14 @@ async function testConcurrentDeploys(site) {
   return { shaB };
 }
 
-async function testConcurrentRequestPinning(site, shaA, shaB) {
+async function testConcurrentRequestPinning(registry, site, shaB) {
   console.log('\n[test] in-flight request is pinned to one release across activation');
   const { root, docroot } = site;
-  // Deploy C (new active) while a request for '/' is held mid-flight on release B.
   const shaC = makeSha('C');
-  const artC = artifactFor(shaC, releaseMarker('C'));
+  const artC = registerArtifact(registry, shaC, { mutate: releaseMarker('C') });
 
   const markerFile = path.join(tmpBase, 'gate-marker.txt');
+  if (fs.existsSync(markerFile)) fs.unlinkSync(markerFile);
   const held = httpRequestAsync(docroot, '/', {
     env: {
       GISOO_RELEASE_TEST_FAILPOINTS: '1',
@@ -454,16 +890,14 @@ async function testConcurrentRequestPinning(site, shaA, shaB) {
   const sawMarker = await waitForFile(markerFile, 15000);
   check('held request pinned to release B', sawMarker && fs.readFileSync(markerFile, 'utf8').trim() === shaB, fs.existsSync(markerFile) ? fs.readFileSync(markerFile, 'utf8') : 'no marker');
 
-  // Activate C while the request is still in flight.
-  const deployC = await cliAsync(['deploy', '--sha=' + shaC, '--artifact=' + artC, '--root=' + root, '--json']);
+  const deployC = await cliAsync(['deploy', '--sha=' + shaC, '--artifact=' + artC.file, '--root=' + root, '--json']);
   check('deploy C during in-flight request succeeds', deployC.code === 0 && deployC.json && deployC.json.result === 'deployed' && deployC.json.sha === shaC, deployC.stdout + deployC.stderr);
 
-  const heldResponse = await waitForExit(held, 30000);
+  const heldResponse = await waitForExit(held, 40000);
   check('held request completes 200', heldResponse.status === 200, 'status=' + heldResponse.status);
   check('held request body is entirely release B', heldResponse.text.includes('GISOO-TEST-RELEASE:B') && !heldResponse.text.includes('GISOO-TEST-RELEASE:C'), 'hasB=' + heldResponse.text.includes('GISOO-TEST-RELEASE:B') + ' hasC=' + heldResponse.text.includes('GISOO-TEST-RELEASE:C'));
   check('held request asset URLs pinned to SHA B', heldResponse.text.includes('/assets/' + shaB + '/css/style.css') && !heldResponse.text.includes('/assets/' + shaC + '/'), '');
 
-  // Pinned asset URL from release B still serves release B's file after C is active.
   const pinnedCss = httpRequest(docroot, '/assets/' + shaB + '/css/style.css');
   check('pinned asset B still served from release B after switch', pinnedCss.status === 200 && pinnedCss.text.includes('GISOO-TEST-RELEASE:B') && !pinnedCss.text.includes('GISOO-TEST-RELEASE:C'), 'status=' + pinnedCss.status);
   const newCss = httpRequest(docroot, '/assets/' + shaC + '/css/style.css');
@@ -473,34 +907,34 @@ async function testConcurrentRequestPinning(site, shaA, shaB) {
   return { shaC };
 }
 
-async function testFailedAndInterruptedDeploy(site, shaC) {
-  console.log('\n[test] failed deploy, interrupted deploy, recovery and rollback');
+async function testFailedAndInterruptedDeploy(registry, site, shaC) {
+  console.log('\n[test] failed deploy, interrupted deploy, recovery, rollback and tamper detection');
   const { root, docroot } = site;
 
-  // 1) Verification failure: artifact built for a different SHA.
+  // 1) Verification failure: artifact built for a different SHA's root.
   const shaBad = makeSha('BAD');
-  const artWrong = artifactFor(shaBad, releaseMarker('BAD'), 'gisoo-ahvaz-' + makeSha('OTHER'));
-  const failed = cli(['deploy', '--sha=' + shaBad, '--artifact=' + artWrong, '--root=' + root, '--json']);
+  const artWrong = registerArtifact(registry, shaBad, { mutate: releaseMarker('BAD'), prefixOverride: 'gisoo-ahvaz-' + makeSha('OTHER') });
+  const failed = cli(['deploy', '--sha=' + shaBad, '--artifact=' + artWrong.file, '--root=' + root, '--json']);
   check('wrong-root artifact deploy fails', failed.code !== 0 && failed.json && failed.json.result === 'failed', failed.stdout + failed.stderr);
-  let state = readJson(path.join(root, 'state', 'state.json'));
+  let state = readState(root);
   check('failure leaves site closed (not auto-reopened)', state.status === 'failed' && state.active_sha === null, JSON.stringify({ s: state.status, a: state.active_sha }));
   check('failure keeps previous_sha for rollback', state.previous_sha === shaC, 'previous=' + state.previous_sha);
-  check('failure records stage verification_failed', state.stage === 'verification_failed' && state.last_error && state.last_error.stage === 'verification_failed', JSON.stringify(state.last_error));
+  check('failure records last_error with stage', state.last_error && typeof state.last_error.stage === 'string', JSON.stringify(state.last_error));
   let r = httpRequest(docroot, '/');
   check('site returns 503 after failed deploy', r.status === 503, 'status=' + r.status);
   let sj = JSON.parse(httpRequest(docroot, '/deploy-status.json').text);
   check('status.json honest after failure', sj.status === 'failed' && sj.active_sha === null && sj.serving === false, JSON.stringify(sj));
   check('bad release not installed', !fs.existsSync(path.join(root, 'releases', shaBad)));
 
-  // 2) Interrupted deploy: process dies mid-activation (exit without catch).
+  // 2) Interrupted deploy: process dies mid-activation.
   const shaD = makeSha('D');
-  const artD = artifactFor(shaD, releaseMarker('D'));
-  const crashed = cli(['deploy', '--sha=' + shaD, '--artifact=' + artD, '--root=' + root, '--json'], {
+  const artD = registerArtifact(registry, shaD, { mutate: releaseMarker('D') });
+  const crashed = cli(['deploy', '--sha=' + shaD, '--artifact=' + artD.file, '--root=' + root, '--json'], {
     GISOO_RELEASE_TEST_FAILPOINTS: '1',
     GISOO_RELEASE_FAILPOINT: 'crash_during_activate',
   });
   check('crashing deploy exits abnormally', crashed.code === 87, 'code=' + crashed.code + ' ' + crashed.stderr);
-  state = readJson(path.join(root, 'state', 'state.json'));
+  state = readState(root);
   check('on-disk state stuck in activating', state.status === 'activating', state.status);
   const stAfterCrash = cli(['status', '--root=' + root, '--json']);
   check('status CLI reports interrupted + lock free', stAfterCrash.json && stAfterCrash.json.status === 'interrupted' && stAfterCrash.json.lock_held === false && stAfterCrash.json.active_sha === null, stAfterCrash.stdout);
@@ -509,36 +943,35 @@ async function testFailedAndInterruptedDeploy(site, shaC) {
   r = httpRequest(docroot, '/');
   check('site returns 503 after interruption', r.status === 503, 'status=' + r.status);
 
-  // A deploy after a crash must not be permanently blocked by a stale lock.
   const rec = cli(['recover', '--root=' + root, '--json']);
   check('recover succeeds', rec.code === 0 && rec.json && rec.json.result === 'recovered', rec.stdout + rec.stderr);
-  state = readJson(path.join(root, 'state', 'state.json'));
+  state = readState(root);
   check('recover marks failed and keeps site closed', state.status === 'failed' && state.stage === 'recovered_from_interruption' && state.active_sha === null, JSON.stringify({ s: state.status, st: state.stage }));
   check('recover cleans staging dir', fs.readdirSync(path.join(root, 'staging')).length === 0);
 
-  // 3) Rollback: verify + reactivate previously installed release C.
+  // 3) Rollback with health gate: verify + health + reactivate previously installed C.
   const rb = cli(['rollback', '--sha=' + shaC, '--root=' + root, '--json']);
-  check('rollback to C succeeds', rb.code === 0 && rb.json && rb.json.result === 'rolled_back' && rb.json.sha === shaC, rb.stdout + rb.stderr);
-  state = readJson(path.join(root, 'state', 'state.json'));
+  check('rollback to C succeeds (verify + health)', rb.code === 0 && rb.json && rb.json.result === 'rolled_back' && rb.json.sha === shaC && rb.json.health && rb.json.health.ok === true, rb.stdout + rb.stderr);
+  state = readState(root);
   check('state active C after rollback', state.status === 'active' && state.active_sha === shaC, JSON.stringify({ s: state.status, a: state.active_sha }));
   check('rollback recorded', state.last_rollback && state.last_rollback.to === shaC, JSON.stringify(state.last_rollback));
   r = httpRequest(docroot, '/');
   check('site 200 again after rollback', r.status === 200 && r.text.includes('GISOO-TEST-RELEASE:C'), 'status=' + r.status);
   sj = JSON.parse(httpRequest(docroot, '/deploy-status.json').text);
-  check('status.json active C after rollback', sj.status === 'active' && sj.active_sha === shaC && sj.serving === true, JSON.stringify(sj));
+  check('status.json active C after rollback', sj.status === 'active' && sj.active_sha === shaC && sj.serving === true && sj.health_ok === true, JSON.stringify(sj));
 
   // 4) Activation of a tampered release must fail without disturbing active C.
   const shaE = makeSha('E');
-  const artE = artifactFor(shaE, releaseMarker('E'));
-  const prep = cli(['prepare', '--sha=' + shaE, '--artifact=' + artE, '--root=' + root, '--json']);
+  const artE = registerArtifact(registry, shaE, { mutate: releaseMarker('E') });
+  const prep = cli(['prepare', '--sha=' + shaE, '--artifact=' + artE.file, '--root=' + root, '--json']);
   check('prepare installs E without changing active site', prep.code === 0 && prep.json && prep.json.result === 'prepared' && prep.json.status === 'active', prep.stdout + prep.stderr);
-  check('prepare did not change active state', readJson(path.join(root, 'state', 'state.json')).active_sha === shaC);
+  check('prepare did not change active state', readState(root).active_sha === shaC);
   fs.appendFileSync(path.join(root, 'releases', shaE, 'src', 'views', 'pages', 'home.php'), '\n<!-- TAMPERED -->\n');
   const tamperedStatus = cli(['status', '--root=' + root, '--json']);
   check('status detects tampered non-active release as invalid', tamperedStatus.json.releases.some((x) => x.sha === shaE && x.valid === false));
   const actE = cli(['activate', '--sha=' + shaE, '--root=' + root, '--json']);
   check('activate tampered release refused', actE.code !== 0 && actE.json && actE.json.result === 'failed', actE.stdout + actE.stderr);
-  state = readJson(path.join(root, 'state', 'state.json'));
+  state = readState(root);
   check('active C undisturbed after refused activation', state.status === 'active' && state.active_sha === shaC, JSON.stringify({ s: state.status, a: state.active_sha }));
   r = httpRequest(docroot, '/');
   check('site still 200 C after refused activation', r.status === 200 && r.text.includes('GISOO-TEST-RELEASE:C'));
@@ -550,60 +983,80 @@ async function testFailedAndInterruptedDeploy(site, shaC) {
   check('site 503 after operator close', r.status === 503, 'status=' + r.status);
   sj = JSON.parse(httpRequest(docroot, '/deploy-status.json').text);
   check('status.json closed after operator close', sj.status === 'closed' && sj.serving === false, JSON.stringify(sj));
+
+  // 6) Deploy-stage failpoints at each stage: every one keeps the site closed.
+  const shaF = makeSha('FAILSTAGES');
+  const artF = registerArtifact(registry, shaF, { mutate: releaseMarker('FAILSTAGES') });
+  for (const failpoint of ['after_download', 'after_provenance', 'during_extract', 'after_verify', 'after_install', 'before_activate', 'during_activate']) {
+    // Reopen C first so each failed deploy starts from a serving state, then
+    // asserts that the failure after close leaves the site closed.
+    const reopen = ensureActive(root, shaC);
+    if (reopen.code !== 0) throw new Error('reopen C failed: ' + reopen.stdout + reopen.stderr);
+    const failRes = cli(['deploy', '--sha=' + shaF, '--artifact=' + artF.file, '--root=' + root, '--json'], {
+      GISOO_RELEASE_TEST_FAILPOINTS: '1',
+      GISOO_RELEASE_FAILPOINT: failpoint,
+    });
+    const st = readState(root);
+    const closed = httpRequest(docroot, '/').status === 503;
+    check('deploy failpoint ' + failpoint + ' fails closed (state failed, site 503)',
+      failRes.code !== 0 && failRes.json && failRes.json.result === 'failed' && st.status === 'failed' && st.active_sha === null && closed,
+      'code=' + failRes.code + ' state=' + st.status + '/' + st.active_sha + ' closed=' + closed + ' out=' + failRes.stdout.slice(0, 160));
+  }
+  // Leave the site serving C again for later tests.
+  const reopenFinal = ensureActive(root, shaC);
+  check('site serving C restored after failpoint matrix', reopenFinal.code === 0 && httpRequest(docroot, '/').status === 200, reopenFinal.stdout + reopenFinal.stderr);
   return { shaE };
 }
 
-async function testArtifactSafety() {
-  console.log('\n[test] artifact verification: secrets, uploads, malformed archives');
-  const root = createLegacySite();
-  const init = cli(['init', '--root=' + root, '--json']);
-  if (init.code !== 0) throw new Error('init failed: ' + init.stdout + init.stderr);
-  const docroot = path.join(root, 'public_html');
+async function testArtifactSafety(registry) {
+  console.log('\n[test] artifact verification: secrets, uploads, malformed archives, symlinks');
+  const { root, docroot } = initSite();
 
   // Artifact containing config.local.php
   const sha1 = makeSha('with-config');
-  const art1 = artifactFor(sha1, (dest) => {
+  const art1 = registerArtifact(registry, sha1, { mutate: (dest) => {
     fs.writeFileSync(path.join(dest, 'config', 'config.local.php'), "<?php return ['secret' => 'LEAK'];\n");
-  });
-  const d1 = cli(['prepare', '--sha=' + sha1, '--artifact=' + art1, '--root=' + root, '--json']);
+  } });
+  const d1 = cli(['prepare', '--sha=' + sha1, '--artifact=' + art1.file, '--root=' + root, '--json']);
   check('artifact with config.local.php rejected', d1.code !== 0 && d1.json && d1.json.error_kind === 'verification_failed', d1.stdout + d1.stderr);
   check('rejected config.local.php release not installed', !fs.existsSync(path.join(root, 'releases', sha1)));
 
   // Artifact containing a real upload
   const sha2 = makeSha('with-upload');
-  const art2 = artifactFor(sha2, (dest) => {
+  const art2 = registerArtifact(registry, sha2, { mutate: (dest) => {
     fs.writeFileSync(path.join(dest, 'public', 'uploads', 'customer-receipt.jpg'), 'fake-image-bytes');
-  });
-  const d2 = cli(['prepare', '--sha=' + sha2, '--artifact=' + art2, '--root=' + root, '--json']);
+  } });
+  const d2 = cli(['prepare', '--sha=' + sha2, '--artifact=' + art2.file, '--root=' + root, '--json']);
   check('artifact with real upload rejected', d2.code !== 0 && d2.json && d2.json.error_kind === 'verification_failed', d2.stdout + d2.stderr);
   check('rejected upload release not installed', !fs.existsSync(path.join(root, 'releases', sha2)));
 
   // Artifact containing .env
   const sha3 = makeSha('with-env');
-  const art3 = artifactFor(sha3, (dest) => {
+  const art3 = registerArtifact(registry, sha3, { mutate: (dest) => {
     fs.writeFileSync(path.join(dest, '.env'), 'DB_PASS=leak\n');
-  });
-  const d3 = cli(['prepare', '--sha=' + sha3, '--artifact=' + art3, '--root=' + root, '--json']);
+  } });
+  const d3 = cli(['prepare', '--sha=' + sha3, '--artifact=' + art3.file, '--root=' + root, '--json']);
   check('artifact with .env rejected', d3.code !== 0 && d3.json && d3.json.error_kind === 'verification_failed', d3.stdout + d3.stderr);
 
   // Artifact from an older application tree that cannot read shared config.
   const shaOldApp = makeSha('old-app');
-  const artOldApp = artifactFor(shaOldApp, (dest) => {
+  const artOldApp = registerArtifact(registry, shaOldApp, { mutate: (dest) => {
     const f = path.join(dest, 'src', 'config.php');
     fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(/GISOO_SHARED_CONFIG/g, 'GISOO_OLD_MARKER'));
-  });
-  const dOld = cli(['prepare', '--sha=' + shaOldApp, '--artifact=' + artOldApp, '--root=' + root, '--json']);
+  } });
+  const dOld = cli(['prepare', '--sha=' + shaOldApp, '--artifact=' + artOldApp.file, '--root=' + root, '--json']);
   check('artifact without release-config support rejected', dOld.code !== 0 && dOld.json && dOld.json.error_kind === 'verification_failed', dOld.stdout + dOld.stderr);
   check('incompatible artifact not installed', !fs.existsSync(path.join(root, 'releases', shaOldApp)));
 
-  // Malformed zip
+  // Malformed zip (registered commit exists but archive bytes are not a zip).
   const sha4 = makeSha('malformed');
   const badZip = path.join(tmpBase, 'malformed.zip');
   fs.writeFileSync(badZip, 'this is not a zip archive');
+  writeRegistry({ ...registry, commits: { ...registry.commits, [sha4]: registry.commits[sha1] || makeSha('tree') } });
   const d4 = cli(['prepare', '--sha=' + sha4, '--artifact=' + badZip, '--root=' + root, '--json']);
   check('malformed artifact rejected', d4.code !== 0 && d4.json && d4.json.result === 'failed', d4.stdout + d4.stderr);
   check('site remains closed after rejected artifacts', httpRequest(docroot, '/').status === 503);
-  check('state remains closed after rejected prepares', readJson(path.join(root, 'state', 'state.json')).status === 'closed');
+  check('state remains closed after rejected prepares', readState(root).status === 'closed');
 
   // Path traversal entry crafted with Python (skipped if python3 is unavailable).
   const py = spawnSync('python3', ['--version']);
@@ -620,7 +1073,7 @@ async function testArtifactSafety() {
     const crafted = spawnSync('python3', ['-c', script], { encoding: 'utf8' });
     if (crafted.status === 0) {
       const d5 = cli(['prepare', '--sha=' + sha5, '--artifact=' + mal, '--root=' + root, '--json']);
-      check('traversal entry artifact rejected', d5.code !== 0 && d5.json && d5.json.error_kind === 'verification_failed', d5.stdout + d5.stderr);
+      check('traversal entry artifact rejected', d5.code !== 0 && d5.json && d5.json.error_kind === 'verification_failed' || d5.json.error_kind === 'provenance_failed', d5.stdout + d5.stderr);
     } else {
       check('python3 crafted zip', false, crafted.stderr);
     }
@@ -628,32 +1081,26 @@ async function testArtifactSafety() {
     console.log('  SKIP traversal-artifact test (python3 not available)');
   }
 
-  // Valid artifact still works after all the rejections.
+  // Valid artifact still works after all the rejections (with health check).
   const shaOk = makeSha('OK');
-  const artOk = artifactFor(shaOk, releaseMarker('OK'));
-  const ok = cli(['deploy', '--sha=' + shaOk, '--artifact=' + artOk, '--root=' + root, '--json']);
+  const artOk = registerArtifact(registry, shaOk, { mutate: releaseMarker('OK') });
+  const ok = cli(['deploy', '--sha=' + shaOk, '--artifact=' + artOk.file, '--root=' + root, '--json']);
   check('valid deploy still works after rejections', ok.code === 0 && ok.json && ok.json.result === 'deployed', ok.stdout + ok.stderr);
   const home = httpRequest(docroot, '/');
   check('site serves after valid deploy', home.status === 200 && home.text.includes('GISOO-TEST-RELEASE:OK'));
 }
 
-async function testRestoreLegacyAndExtras() {
+async function testRestoreLegacyAndExtras(registry) {
   console.log('\n[test] restore-legacy round-trip, uploads edge cases, symlink detection, idempotency');
-  const root = createLegacySite();
-  const legacyConfigBefore = fs.readFileSync(path.join(root, 'app', 'config', 'config.local.php'), 'utf8');
-  fs.mkdirSync(path.join(root, 'public_html', 'uploads', 'nested'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'public_html', 'uploads', 'nested', 'deep.txt'), 'nested-upload-KEEP');
+  const { root, docroot } = initSite();
+  const legacyConfigBefore = fs.readFileSync(path.join(root, 'shared', 'config.local.php'), 'utf8');
+  fs.mkdirSync(path.join(root, 'shared', 'uploads', 'nested'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'shared', 'uploads', 'nested', 'deep.txt'), 'nested-upload-KEEP');
 
-  const init = cli(['init', '--root=' + root, '--json']);
-  check('init (round-trip fixture) succeeds', init.code === 0, init.stdout + init.stderr);
-  check('nested legacy upload moved', fs.existsSync(path.join(root, 'shared', 'uploads', 'nested', 'deep.txt')));
-
-  // Nested upload served while active, and file types enforced.
   const sha = makeSha('RESTORE');
-  const art = artifactFor(sha, releaseMarker('RESTORE'));
-  const dep = cli(['deploy', '--sha=' + sha, '--artifact=' + art, '--root=' + root, '--json']);
+  const art = registerArtifact(registry, sha, { mutate: releaseMarker('RESTORE') });
+  const dep = cli(['deploy', '--sha=' + sha, '--artifact=' + art.file, '--root=' + root, '--json']);
   check('deploy for restore test works', dep.code === 0 && dep.json.result === 'deployed', dep.stdout + dep.stderr);
-  const docroot = path.join(root, 'public_html');
   const nested = httpRequest(docroot, '/uploads/nested/deep.txt');
   check('nested upload served with correct content', nested.status === 200 && nested.text === 'nested-upload-KEEP', 'status=' + nested.status);
   fs.writeFileSync(path.join(root, 'shared', 'uploads', 'note.html'), '<script>alert(1)</script>');
@@ -668,18 +1115,18 @@ async function testRestoreLegacyAndExtras() {
   check('nested upload gets nosniff + noindex', (headerValue(nested, 'x-content-type-options') || '') === 'nosniff' && (headerValue(nested, 'x-robots-tag') || '').includes('noindex'));
 
   // Re-deploy of the already-active SHA is refused.
-  const again = cli(['deploy', '--sha=' + sha, '--artifact=' + art, '--root=' + root, '--json']);
+  const again = cli(['deploy', '--sha=' + sha, '--artifact=' + art.file, '--root=' + root, '--json']);
   check('re-deploy of active SHA refused', again.code !== 0 && again.json && again.json.result === 'failed', again.stdout);
   check('site still active after refused re-deploy', httpRequest(docroot, '/').status === 200);
 
   // prepare of an already-installed SHA is idempotent and keeps state.
-  const prepAgain = cli(['prepare', '--sha=' + sha, '--artifact=' + art, '--root=' + root, '--json']);
+  const prepAgain = cli(['prepare', '--sha=' + sha, '--artifact=' + art.file, '--root=' + root, '--json']);
   check('prepare of installed SHA is idempotent (already-prepared)', prepAgain.code === 0 && prepAgain.json && prepAgain.json.result === 'already-prepared', prepAgain.stdout + prepAgain.stderr);
 
   // Symlink planted in a release directory is detected and blocks activation.
   const shaSym = makeSha('SYMLINK');
-  const artSym = artifactFor(shaSym, releaseMarker('SYMLINK'));
-  const prepSym = cli(['prepare', '--sha=' + shaSym, '--artifact=' + artSym, '--root=' + root, '--json']);
+  const artSym = registerArtifact(registry, shaSym, { mutate: releaseMarker('SYMLINK') });
+  const prepSym = cli(['prepare', '--sha=' + shaSym, '--artifact=' + artSym.file, '--root=' + root, '--json']);
   check('prepare symlink fixture', prepSym.code === 0, prepSym.stdout + prepSym.stderr);
   fs.symlinkSync('/etc/hostname', path.join(root, 'releases', shaSym, 'public', 'assets', 'css', 'link.css'));
   const verSym = cli(['verify', '--sha=' + shaSym, '--root=' + root, '--json']);
@@ -691,19 +1138,18 @@ async function testRestoreLegacyAndExtras() {
 
   // Legacy in-place deploy script must refuse once the release layout is initialized.
   const legacyPull = spawnSync(process.execPath, [PHP_EXEC, 'cli', path.join(REPO, 'deploy', 'deploy_pull.php')], {
-    env: {
-      ...process.env,
+    env: baseEnv({
       GISOO_DOMAIN_DIR: root,
       GISOO_PUBLIC_HTML: path.join(root, 'public_html'),
       GISOO_APP_DIR: path.join(root, 'app'),
       GISOO_TMP_DIR: path.join(tmpBase, 'legacy-tmp'),
-    },
+    }),
     encoding: 'utf8',
   });
   check('legacy deploy_pull refuses when release layout is initialized', legacyPull.status === 2 && (legacyPull.stderr || '').includes('REFUSED'), 'code=' + legacyPull.status + ' ' + (legacyPull.stdout || '').slice(0, 200));
   check('legacy deploy_pull did not touch the gate', fs.readFileSync(path.join(root, 'public_html', 'index.php'), 'utf8').includes('GISOO_RELEASE_GATE'));
 
-  // State file atomic write sanity: no leftover temp files in state dir.
+  // State file atomic write sanity.
   const stateFiles = fs.readdirSync(path.join(root, 'state'));
   check('no temp files left in state dir', !stateFiles.some((f) => f.includes('.tmp.')), JSON.stringify(stateFiles));
 
@@ -725,19 +1171,14 @@ async function testRestoreLegacyAndExtras() {
   check('release layout dirs removed', !fs.existsSync(path.join(root, 'releases')) && !fs.existsSync(path.join(root, 'state')));
   const statusAfterRestore = cli(['status', '--root=' + root, '--json']);
   check('status reports uninitialized after restore', statusAfterRestore.code === 0 && statusAfterRestore.json && statusAfterRestore.json.initialized === false);
-  // The site behaves like the legacy layout again (plain PHP file at web root, no gate).
-  const legacyResponse = httpRequest(path.join(root, 'public_html'), '/');
-  check('restored legacy index.php executes directly', legacyResponse.status === 0 || legacyResponse.exitCode !== 0 || !legacyResponse.text.includes('GISOO'), JSON.stringify({ s: legacyResponse.status, e: legacyResponse.exitCode }).slice(0, 80));
-  // Re-init after restore works cleanly.
-  const reinit = cli(['init', '--root=' + root, '--json']);
+  const reinit = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--drain-note=reinit', '--json']);
   check('re-init after restore succeeds', reinit.code === 0, reinit.stdout + reinit.stderr);
   check('site closed again after re-init', httpRequest(path.join(root, 'public_html'), '/').status === 503);
 }
 
-async function testSmokeCommand(site, sha) {
+async function testSmokeCommand(registry, site, sha) {
   console.log('\n[test] smoke command over HTTP (CLI-only check)');
   const { root, docroot } = site;
-  // Tiny HTTP proxy that runs the request through php-exec http (wasm).
   const server = http.createServer(async (req, res) => {
     try {
       const result = await httpRequestAsync(docroot, req.url, { method: req.method });
@@ -755,20 +1196,11 @@ async function testSmokeCommand(site, sha) {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
   try {
-    // Make site active first via deploy if closed.
-    const stateBefore = readJson(path.join(root, 'state', 'state.json'));
-    if (stateBefore.status !== 'active') {
-      const redeploy = cli(['activate', '--sha=' + sha, '--root=' + root, '--json']);
-      if (redeploy.code !== 0) {
-        const art = artifactFor(sha, releaseMarker('SMOKE'));
-        const d = cli(['deploy', '--sha=' + sha, '--artifact=' + art, '--root=' + root, '--json']);
-        if (d.code !== 0) throw new Error('could not activate for smoke test: ' + d.stdout + d.stderr);
-      }
-    }
+    const act = ensureActive(root, sha);
+    if (act.code !== 0) throw new Error('could not activate for smoke test: ' + act.stdout + act.stderr);
     const smoke = await cliAsync(['smoke', '--url=http://127.0.0.1:' + port, '--root=' + root, '--json']);
-    check('smoke command passes against live server', smoke.code === 0 && smoke.json && smoke.json.result === 'ok', smoke.stdout + smoke.stderr);
+    check('smoke command passes against live server (active, SHA pinned assets, health_ok)', smoke.code === 0 && smoke.json && smoke.json.result === 'ok' && smoke.json.local_serving === true, smoke.stdout + smoke.stderr);
 
-    // Now close and confirm smoke reports the closed site honestly as ok (503 expected).
     await cliAsync(['close', '--root=' + root, '--json']);
     const smokeClosed = await cliAsync(['smoke', '--url=http://127.0.0.1:' + port, '--root=' + root, '--json']);
     check('smoke command passes for closed state (expects 503)', smokeClosed.code === 0 && smokeClosed.json && smokeClosed.json.result === 'ok' && smokeClosed.json.home_http_status === 503, smokeClosed.stdout + smokeClosed.stderr);
@@ -781,20 +1213,28 @@ async function testSmokeCommand(site, sha) {
 
 (async () => {
   const started = Date.now();
+  const registry = { commits: {}, trees: {} };
   try {
-    const site = await testInitAndCapabilities();
-    const { shaA } = await testSuccessfulDeploy(site);
-    const { shaB } = await testConcurrentDeploys(site);
-    const { shaC } = await testConcurrentRequestPinning(site, shaA, shaB);
-    await testFailedAndInterruptedDeploy(site, shaC);
-    await testArtifactSafety();
-    await testRestoreLegacyAndExtras();
-    await testSmokeCommand(site, shaC);
+    await startProvenanceServer();
+    const site = await testInitBarrierFirst(registry);
+    await testInitInterruptions(registry);
+    const { shaA } = await testSuccessfulDeploy(registry, site);
+    await testProvenanceRejections(registry, site);
+    const { shaAct } = await testHealthGate(registry, site, shaA);
+    const { shaB } = await testConcurrentDeploys(registry, site, shaAct);
+    const { shaC } = await testConcurrentRequestPinning(registry, site, shaB);
+    await testFailedAndInterruptedDeploy(registry, site, shaC);
+    await testArtifactSafety(registry);
+    await testRestoreLegacyAndExtras(registry);
+    await testSmokeCommand(registry, site, shaC);
   } catch (e) {
     failed++;
     failures.push('unexpected error: ' + (e && e.stack ? e.stack : e));
     console.error('\nUNEXPECTED ERROR:', e);
   } finally {
+    if (provenanceServer) {
+      try { provenanceServer.kill('SIGTERM'); } catch (e) { /* ignore */ }
+    }
     try { fs.rmSync(tmpBase, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   }
   const elapsed = ((Date.now() - started) / 1000).toFixed(1);

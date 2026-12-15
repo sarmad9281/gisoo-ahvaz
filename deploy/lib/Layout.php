@@ -153,6 +153,12 @@ final class Layout
         return is_string($gate) && strpos($gate, 'GISOO_RELEASE_GATE') !== false;
     }
 
+    public function gateHtaccessInstalled(): bool
+    {
+        $htaccess = @file_get_contents($this->publicHtaccess());
+        return is_string($htaccess) && strpos($htaccess, 'GISOO_RELEASE_GATE_HTACCESS') !== false;
+    }
+
     public function initialized(): bool
     {
         return is_file($this->stateFile()) && $this->gateInstalled();

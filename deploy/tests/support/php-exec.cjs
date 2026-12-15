@@ -18,7 +18,7 @@
 'use strict';
 
 const path = require('path');
-const { PHP } = require('@php-wasm/universal');
+const { PHP, sandboxedSpawnHandlerFactory } = require('@php-wasm/universal');
 const { loadNodeRuntime, useHostFilesystem } = require('@php-wasm/node');
 
 const mode = process.argv[2];
@@ -34,6 +34,17 @@ async function runCli() {
   const script = path.resolve(process.argv[3]);
   const args = process.argv.slice(4);
   const php = await makePhp(1);
+  // Provide a PHP spawn handler so the release tool can run its isolated PHP
+  // CLI child process (capability ping, gate barrier probe, health probe)
+  // exactly as it would on a host with a real PHP CLI binary.
+  let childSeq = 1;
+  await php.setSpawnHandler(sandboxedSpawnHandlerFactory(async () => {
+    // A fresh wasm PHP instance per spawn: php-wasm children keep the argv of
+    // their first run, so reusing one would replay stale arguments/output.
+    childSeq++;
+    const childPhp = await makePhp(childSeq);
+    return { php: childPhp, reap: () => {} };
+  }));
   let out;
   try {
     out = await php.cli(['php', script, ...args], { env: { ...process.env } });

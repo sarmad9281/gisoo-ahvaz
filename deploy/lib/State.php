@@ -16,6 +16,7 @@ final class State
     public const STATUS_DEPLOYING = 'deploying';
     public const STATUS_ACTIVATING = 'activating';
     public const STATUS_FAILED = 'failed';
+    public const STATUS_INITIALIZING = 'initializing';
 
     /** @return array<string, mixed> */
     public static function blank(): array
@@ -34,6 +35,9 @@ final class State
             'last_error' => null,
             'last_deploy' => null,
             'last_rollback' => null,
+            'init' => null,
+            'health' => null,
+            'switch' => null,
             'created_at' => Util::now(),
             'updated_at' => Util::now(),
             'activated_at' => null,
@@ -59,6 +63,7 @@ final class State
             self::STATUS_DEPLOYING,
             self::STATUS_ACTIVATING,
             self::STATUS_FAILED,
+            self::STATUS_INITIALIZING,
         ];
         if (!in_array($state['status'] ?? null, $allowed, true)) {
             throw new ReleaseException('State contains an unknown status.');
@@ -72,7 +77,47 @@ final class State
                 throw new ReleaseException('State contains an invalid ' . $key . '.');
             }
         }
+        if (isset($state['init']) && !is_array($state['init'])) {
+            throw new ReleaseException('State contains an invalid init record.');
+        }
+        foreach (['health', 'switch'] as $nullableObject) {
+            if (isset($state[$nullableObject]) && !is_array($state[$nullableObject])) {
+                throw new ReleaseException('State contains an invalid ' . $nullableObject . ' record.');
+            }
+        }
         return $state;
+    }
+
+    /**
+     * True when the state describes a verified-healthy active release for the
+     * given SHA. The gate refuses to serve otherwise.
+     *
+     * @param array<string, mixed> $state
+     */
+    public static function healthMatches(array $state, ?string $sha): bool
+    {
+        $health = $state['health'] ?? null;
+        if (!is_array($health) || $sha === null) {
+            return false;
+        }
+        return ($health['ok'] ?? false) === true && ($health['sha'] ?? null) === $sha;
+    }
+
+    /**
+     * True when the one-time init migration has completed (barrier installed,
+     * config/uploads migrated, legacy leftovers snapshotted and removed).
+     *
+     * @param array<string, mixed> $state
+     */
+    public static function initComplete(array $state): bool
+    {
+        $init = $state['init'] ?? null;
+        if (is_array($init)) {
+            return ($init['complete'] ?? false) === true;
+        }
+        // State written by a build without init tracking: an initialized
+        // closed/active state with the gate installed is treated as complete.
+        return $state['status'] !== self::STATUS_INITIALIZING && $state['stage'] !== 'init';
     }
 
     /** @param array<string, mixed> $state */
@@ -131,7 +176,7 @@ final class State
 
     public static function effectiveStatus(string $status, bool $lockHeld): string
     {
-        if (($status === self::STATUS_DEPLOYING || $status === self::STATUS_ACTIVATING) && !$lockHeld) {
+        if (in_array($status, [self::STATUS_DEPLOYING, self::STATUS_ACTIVATING, self::STATUS_INITIALIZING], true) && !$lockHeld) {
             return 'interrupted';
         }
         return $status;

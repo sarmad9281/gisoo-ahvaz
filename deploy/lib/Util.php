@@ -16,6 +16,18 @@ final class LockBusyException extends ReleaseException
 {
 }
 
+final class HealthCheckException extends ReleaseException
+{
+}
+
+class VerificationException extends ReleaseException
+{
+}
+
+final class ProvenanceException extends VerificationException
+{
+}
+
 final class Util
 {
     public static function now(): string
@@ -213,6 +225,51 @@ final class Util
         }
         sort($files, SORT_STRING);
         return $files;
+    }
+
+    /**
+     * Compute the sha256, git blob SHA-1 and size of a file in one streaming pass.
+     *
+     * @return array{sha256: string, git_blob: string, size: int}
+     */
+    public static function fileHashes(string $path): array
+    {
+        $size = @filesize($path);
+        if ($size === false) {
+            throw new ReleaseException('Cannot stat file: ' . $path);
+        }
+        $fp = @fopen($path, 'rb');
+        if ($fp === false) {
+            throw new ReleaseException('Cannot read file: ' . $path);
+        }
+        $sha256 = hash_init('sha256');
+        $sha1 = hash_init('sha1');
+        hash_update($sha1, 'blob ' . $size . "\0");
+        $read = 0;
+        try {
+            while (!feof($fp)) {
+                $chunk = fread($fp, 65536);
+                if ($chunk === false) {
+                    throw new ReleaseException('Read failed for file: ' . $path);
+                }
+                if ($chunk === '') {
+                    continue;
+                }
+                $read += strlen($chunk);
+                hash_update($sha256, $chunk);
+                hash_update($sha1, $chunk);
+            }
+        } finally {
+            fclose($fp);
+        }
+        if ($read !== $size) {
+            throw new ReleaseException('File size changed while hashing: ' . $path);
+        }
+        return [
+            'sha256' => hash_final($sha256),
+            'git_blob' => hash_final($sha1),
+            'size' => (int) $size,
+        ];
     }
 
     public static function testFailpoint(string $name): bool

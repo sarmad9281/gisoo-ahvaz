@@ -10,13 +10,13 @@
 
 ```
 /home/gisooahv/domains/gisooahvaz.ir/
-├── public_html/                ← فقط دو فایل: index.php (gate) و .htaccess
+├── public_html/                ← فقط دو فایل: index.php (gate) و .htaccess (+ .well-known حفظ می‌شود)
 ├── releases/<sha>/             ← هر نسخه یک پوشهٔ تغییرناپذیر: public/ src/ config/ database/ docs/ + release.json
 ├── shared/
 │   ├── config.local.php        ← تنها config واقعی (بیرون از web root و بیرون از releases)
 │   └── uploads/                ← آپلودهای واقعی کاربران (بیرون از web root)
 ├── state/
-│   ├── state.json              ← وضعیت/مرحله/SHA فعال (به‌صورت atomic نوشته می‌شود)
+│   ├── state.json              ← وضعیت/مرحله/SHA فعال/سلامت (به‌صورت atomic نوشته می‌شود)
 │   ├── deploy.lock             ← قفل flock برای جلوگیری از deploy هم‌زمان
 │   └── events.log              ← گزارش رویدادها (بدون راز)
 ├── staging/                    ← محل موقت دانلود/استخراج
@@ -30,15 +30,74 @@
 - در هر درخواست `state/state.json` را **یک بار** می‌خواند و درخواست را به **یک SHA واحد** سنجاق (pin) می‌کند؛ همهٔ کد پویا از `releases/<sha>/src` و همهٔ استاتیک‌ها از `releases/<sha>/public/assets` خوانده می‌شوند. اگر فعال‌سازی در میانهٔ درخواست رخ دهد، درخواست همچنان از همان نسخهٔ اول می‌خواند و **هرگز فایل‌های دو نسخه را مخلوط نمی‌کند**.
 - آدرس استاتیک‌ها به شکل `/assets/<sha>/...` ساخته می‌شود (`src/helpers.php` → `asset()` وقتی `GISOO_RELEASE_SHA` تعریف شده باشد). چون هر نسخه تغییرناپذیر است، فایل‌های نسخهٔ قبلی از URL سنجاق‌شدهٔ خودش قابل سرو هستند و یک بارگذاری صفحه فقط از یک نسخه تغذیه می‌شود.
 - آپلودها فقط از `shared/uploads` و فقط با پسوندهای بی‌خطر (jpg/jpeg/png/webp/gif/pdf/txt) با `nosniff` و `Content-Disposition: inline` سرو می‌شوند؛ فایل PHP/HTML در uploads هرگز اجرا یا سرو نمی‌شود.
-- **fail closed**: اگر state وجود نداشته باشد، `status` یکی از `closed/deploying/activating/failed/interrupted` باشد، یا فایل‌های نسخهٔ فعال یا `shared/config.local.php` ناقص باشند، پاسخ **503 صفحهٔ نگهداری** است. gate هرگز خودش به نسخهٔ قبلی برنمی‌گردد.
-- `/deploy-status.json` فقط یک JSON ثابت و کم‌خطر است: `status`, `stage`, `active_sha`, `pending_sha`, `serving`, `updated_at`, `generated_at`. هیچ health check، دیتابیس، مسیر فایل‌سیستم، پیام خطا یا رازی در آن نیست. فقط `GET/HEAD`؛ متد دیگر 405 و همه‌جا `no-store` و `noindex`.
-- درخواست health check عمومی وجود ندارد؛ بررسی سلامت فقط از CLI و به‌صورت loopback/داخلی انجام می‌شود (`release.php smoke`).
+- **fail closed**: اگر state وجود نداشته باشد، `status` یکی از `closed/deploying/activating/initializing/failed/interrupted` باشد، یا فایل‌های نسخهٔ فعال یا `shared/config.local.php` ناقص باشند، پاسخ **503 صفحهٔ نگهداری** است. gate هرگز خودش به نسخهٔ قبلی برنمی‌گردد.
+- **سلامت پیش از بازکردن**: gate فقط وقتی نسخه‌ای را سرو می‌کند که در state برای **همان SHA** یک بررسی سلامت موفق ثبت شده باشد (`health.ok === true && health.sha === active_sha`). اگر این شرط برقرار نباشد، حتی با `status=active` هم 503 برمی‌گردد.
+- `/deploy-status.json` فقط یک JSON ثابت و کم‌خطر است: `status`, `stage`, `active_sha`, `pending_sha`, `serving`, `health_ok`, `updated_at`, `generated_at`. هیچ health check، دیتابیس، مسیر فایل‌سیستم، پیام خطا یا رازی در آن نیست. فقط `GET/HEAD`؛ متد دیگر 405 و همه‌جا `no-store` و `noindex`.
+- درخواست health check عمومی وجود ندارد. بررسی سلامت **فقط** از CLI و در یک پردازهٔ فرزند PHP روی مسیر مستقیم `releases/<sha>` انجام می‌شود (نه از وب)؛ اسکریپت probe بیرون web root است و در artifact/انتشار هم کپی نمی‌شود.
 
 ### حفظ config و uploads
 
-- `init` یک‌بار `app/config/config.local.php` قبلی را به `shared/config.local.php` منتقل می‌کند (کپی + بررسی بایت‌به‌بایت) و `public_html/uploads/*` واقعی را به `shared/uploads/` منتقل می‌کند (با بررسی عدم تعارض).
+- `init` پس از نصب و اثبات gate، `app/config/config.local.php` قبلی را به `shared/config.local.php` منتقل می‌کند (کپی + بررسی بایت‌به‌بایت) و `public_html/uploads/*` واقعی را به `shared/uploads/` منتقل می‌کند (با بررسی عدم تعارض و هش هر فایل).
 - `src/config.php` ابتدا `shared/config.local.php` (از طریق ثابت `GISOO_SHARED_CONFIG` که gate تعریف می‌کند) را می‌خواند، سپس `config/config.local.php` محلی، سپس `config.example.php`. بنابراین در چیدمان جدید و قدیم کار می‌کند.
 - artifact هرگز `config.local.php` یا فایل‌های واقعی `public/uploads/` یا `.env` یا `.git` یا `*.log` را وارد انتشار نمی‌کند؛ اگر artifact چنین چیزی داشته باشد، **پیش از نصب رد می‌شود** (`prepare`/`deploy` با `verification_failed`).
+
+## ۱) `init` — ابتدا سد (barrier)، بعد مهاجرت؛ با تأیید صریح drain
+
+`init` دیگر بدون تأیید صریح اجرا نمی‌شود و **هیچ فایل قدیمی را پیش از وجود یک سد مؤثر جابه‌جا نمی‌کند**:
+
+```bash
+php deploy/release.php init --root=$ROOT \
+  --legacy-drained-confirmed \
+  --drain-note="چطور مطمئن شدید کارگرهای قدیمی تمام شده‌اند (مثلاً توقف ترافیک + restart PHP-FPM)"
+```
+
+- بدون `--legacy-drained-confirmed` یا بدون `--drain-note` غیرخالی، `init` **پیش از هر تغییری** رد می‌شود (حتی پوشهٔ `state/` ساخته نمی‌شود). دلیل اجباری‌بودن این تأیید: کد جدید نمی‌تواند ثابت کند workerهای قدیمی تمام شده‌اند و خاموش‌بودن cron یا انتظار ثابت مدرک drain نیست (بخش محدودیت‌ها).
+- ترتیب مراحل (هر مرحله در `state.json` ثبت می‌شود و `init` قابل ادامه/تکرار است):
+  1. `init_barrier`: فایل‌های ورودی قدیمی (`index.php`/`.htaccess`) **ابتدا فقط کپی** می‌شوند به `backup/legacy-public_html-<ts>/` (با hash برابر)، سپس gate و `.htaccess` gate با نوشتن atomic جای آن‌ها را می‌گیرند. هیچ حذف/جابه‌جایی دیگری انجام نمی‌شود.
+  2. `init_barrier_verify`: **اثبات اثربخشی سد پیش از هر مهاجرت** — با یک پردازهٔ فرزند PHP (`deploy/probe/health.php gate <root> /` و `/deploy-status.json`) مسیر واقعی gate اجرا می‌شود و باید 503 صفحهٔ نگهداری و JSON وضعیت صادق برگرداند. اگر این اثبات شکست بخورد، `init` با خطا متوقف می‌شود و **هیچ فایل config/uploads/web-root قدیمی جابه‌جا نشده است** (تست شده).
+  3. `init_config`: کپی اتمیک `app/config/config.local.php` به `shared/config.local.php` و بررسی بایت‌به‌بایت. نسخهٔ قدیمی هنوز حذف نمی‌شود.
+  4. `init_uploads`: انتقال فایل‌های واقعی `public_html/uploads/*` به `shared/uploads/` (rename، در صورت شکست copy + hash، تعارض → خطا؛ symlink رد می‌شود). شمارندهٔ انتقال در state ذخیره می‌شود تا ادامه پس از قطع، دوباره‌شماری نکند.
+  5. `init_legacy_webroot`: بقیهٔ محتوای قدیمی `public_html` (assets، uploads خالی، ...) **کپی** به backup می‌شود، با `backupCovers()` (هر فایل مبدأ باید در backup با همان sha256 باشد) تأیید می‌شود و سپس اصل حذف می‌شود. `.well-known` (ACME/گواهی TLS) حفظ می‌شود. کپی/حذف برای هر ورودی طوری است که اجرای مجدد پس از قطع، backup را کامل می‌کند (superset مجاز است).
+  6. `init_verify`: اثبات دوبارهٔ gate و بررسی اینکه web root فقط `index.php` + `.htaccess` (+ `.well-known`) دارد. **فقط در این نقطه** نسخهٔ قدیمی `config.local.php` (اگر با shared یکسان باشد) حذف می‌شود.
+  7. ثبت نهایی: `status=closed`, `stage=initialized`, `init.complete=true`, `init.completed_at`.
+- در هر خطا/قطع در هر مرحله از `init`، وضعیت `failed` (یا `interrupted` اگر قفل آزاد باشد و state روی `initializing` مانده باشد)记录下来 و سایت **503** می‌ماند؛ `init` هرگز نسخه‌ای را فعال نمی‌کند.
+- `init` نیمه‌کاره با اجرای دوبارهٔ همان دستور (با تأیید drain) **از همان‌جا ادامه می‌یابد**؛ `resumed: true` در خروجی. `recover` هم وضعیت را `failed` می‌کند ولی gate را برنمی‌دارد و `init` همچنان قابل ادامه است.
+- `deploy`/`prepare`/`activate` تا وقتی `init.complete=true` نشده باشد رد می‌شوند.
+- فایل‌های موقت `state`/`shared` (باقی‌ماندهٔ نوشتن atomic پس از قطع) در شروع `init` پاک‌سازی می‌شوند.
+
+> اگر هاست نتواند این تضمین‌ها را فراهم کند (مثلاً `proc_open` یا PHP CLI برای اثبات سد/سلامت موجود نباشد یا `flock`/atomic rename کار نکند)، `init`/`deploy`/`activate` **رد می‌شوند** و چیزی تغییر نمی‌کند. این رفتار عمدی است: بدون سد قابل اثبات، عملیات انجام نمی‌شود.
+
+## ۲) منشأ artifact (provenance) — اثبات مستقل از نام فایل و manifest خودساخته
+
+`prepare`/`deploy` پیش از استخراج، آرشیو را با یک **منبع مستقل و مورد اعتماد** مقایسه می‌کند: API داده‌های Git در GitHub (پیش‌فرض `https://api.github.com`، قابل تغییر فقط از CLI با `GISOO_RELEASE_API_BASE` و در صورت نیاز `GISOO_GITHUB_TOKEN`).
+
+آنچه بررسی می‌شود (`deploy/lib/Provenance.php`):
+
+1. commit مربوط به `<sha>` از منبع provenance گرفته می‌شود و باید `sha` یکسان و `tree.sha` معتبر برگرداند.
+2. فهرست بازگشتی (recursive) آن tree گرفته می‌شود و باید **truncated=false** و `sha` برابر tree اعلامی باشد؛ همهٔ آرگومان‌های ناامن (مسیر مطلق، `..`، بک‌اسلش، NUL، تکراری) رد می‌شوند؛ submodule و symlink در tree رد می‌شوند.
+3. **شیءهای tree بازسازی و هش می‌شوند**: برای هر دایرکتوری (ریشه و تودرتو) هش git tree محاسبه و با SHA اعلامی مقایسه می‌شود؛ یک فهرست دست‌خورده/ناسازگار رد می‌شود.
+4. برای هر ورودی آرشیو، محتوا خوانده و **git blob SHA-1** آن با blob اعلامی همان مسیر در commit tree مقایسه می‌شود؛ مجموعهٔ فایل‌های آرشیو باید دقیقاً برابر مجموعهٔ فایل‌های commit tree باشد (فایل اضافه/کم → رد). سقف تعداد فایل (۲۰٬۰۰۰) و حجم (۲۵۶ MiB) هم اعمال می‌شود.
+5. نام ریشهٔ آرشیو (`gisoo-ahvaz-<sha>/`) هم بررسی می‌شود، اما فقط به‌عنوان **بررسی شکل** و نه مدرک منشأ.
+
+نتیجه: یک artifact محلی که نام درست `gisoo-ahvaz-<sha>.zip` دارد و SHA درست را یدک می‌کشد ولی محتوایش دست‌خورده است، **با `provenance_failed` رد می‌شود** (تست شده است، از جمله حالت‌های خطای منبع provenance: 404/500/JSON نامعتبر/truncated/tree ناسازگار). خطای منبع provenance = رد انتشار (fail closed). manifest هر نسخه (`release.json`) خلاصهٔ provenance را نگه می‌دارد: `source=github-api-commit-tree`, `api_base`, `commit_sha`, `tree_sha`, `archive_sha256`, `verified_at`؛ `verifyRelease` وجود این رکورد را الزامی می‌داند.
+
+> پیامد عملی: برای `--artifact=PATH` هم به دسترسی خروجی به `api.github.com` (یا یک منبع سازگار از طریق `GISOO_RELEASE_API_BASE` روی CLI) نیاز است. اگر هاست به GitHub دسترسی ندارد، باید یک آینهٔ API سازگار محلی فراهم شود؛ در غیر این صورت `prepare`/`deploy` رد می‌شود. این محدودیت عمدی است: بدون اثبات مستقل، آرشیو قابل اعتماد نیست.
+
+## ۳) بررسی سلامت پیش از بازکردن سایت (health gate)
+
+پیش از آنکه یک نسخه در state `active` شود، **یک بررسی سلامت واقعی از برنامه + دیتابیس + SHA** اجرا می‌شود:
+
+- اجرا در پردازهٔ فرزند PHP CLI (`proc_open` + یک باینری PHP) روی `deploy/probe/health.php release <sha> <releaseRoot> <sharedConfig> <sharedUploads>` — یعنی همان کدی که gate در یک درخواست واقعی اجرا می‌کند، ولی **بدون وب‌سرور و بدون مسیر عمومی**؛ در این لحظه state هنوز `activating`/بسته است و سایت 503 می‌دهد.
+- probe این‌ها را بررسی می‌کند و یک خط `GISOO_HEALTH_RESULT:{json}` برمی‌گرداند: رندر صفحهٔ خانه با `http_code=200` و `</html>` و URLهای asset سنجاق‌شده به همان SHA (`/assets/<sha>/`)، نبود Throwable/fatal، اینکه `AppConfig::sourceFile()` دقیقاً `shared/config.local.php` است (نه کپی داخل انتشار یا `config.example.php`)، اتصال PDO برقرار است، `SELECT 1` جواب می‌دهد و جدول‌های `settings`, `categories`, `products` قابل خواندن‌اند.
+- `ReleaseManager::runHealthCheck()` نتیجه را با SHA درخواستی تطبیق می‌دهد (SHA متفاوت → شکست) و رکورد `health` را در state ذخیره می‌کند: `ok, sha, checked_at, reason, http_code, has_html, has_sha_assets, config_source_ok, db_connected, db_query_ok, db_tables_ok, elapsed_ms`.
+- **ترتیب `deploy`**: بستن سایت (closed) → `deploying` → دانلود → provenance → استخراج/verify/نصب → `activating` → verify نهایی → `stage=health_check` → اجرای probe → اگر ok نبود `HealthCheckException` (وضعیت `failed`/`stage=health_check_failed`، سایت **بسته** می‌ماند) → در صورت ok، **یک نوشتن atomic state** که هم `status=active`/`active_sha` و هم رکورد `health` را با هم ثبت می‌کند.
+- **ترتیب `activate`/`rollback`**: verify نسخهٔ هدف → ورود به `activating` با `active_sha=null` (بسته) → verify نهایی → health check → نوشتن atomic نهایی.
+- **هیچ مسیر عمومی برای health وجود ندارد**؛ probe در `deploy/probe/` (بیرون web root و بیرون artifact) است و حتی اگر کسی آدرس آن را از وب صدا بزند، `PHP_SAPI !== 'cli'` → 403.
+- gate فقط وقتی سرو می‌کند که `state.status === 'active'`, `active_sha` موجود, فایل‌های نسخه و `shared/config.local.php` موجود, و `health.ok === true && health.sha === active_sha` باشند. یعنی حتی `state.json` دست‌کاری‌شده بدون رکورد سلامت معتبر برای همان SHA باعث 503 می‌شود (تست شده).
+- در `/deploy-status.json` فیلد `health_ok` اضافه شده (فقط boolean؛ بدون جزئیات). `status`/`smoke` هم رکورد سلامت را نشان می‌دهند و `smoke` ناسازگاری `serving`/`health_ok` عمومی با وضعیت محلی و سنجاق‌نبودن assetها به SHA فعال را خطا می‌گیرد.
+- اگر دیتابیس در زمان deploy خراب باشد، health شکست می‌خورد و سایت **بسته** می‌ماند تا مشکل رفع و `activate` دوباره اجرا شود (این fail-closed عمدی است؛ انتشار بدون اثبات سلامت باز نمی‌شود).
+
+**پیش‌نیاز جدید هاست:** یک باینری PHP CLI قابل اجرا با `proc_open`. مسیر آن خودکار حدس زده می‌شود (`PHP_BINARY`, `PATH`, مسیرهای رایج DirectAdmin مثل `/opt/alt/php84/usr/bin/php`, `/usr/local/bin/php`, `/usr/bin/php`) و با `GISOO_PHP_BIN` قابل تعیین قطعی است (اگر مقدار نامعتبر باشد، ابزار **رد می‌کند** و به باینری دیگری سوییچ نمی‌کند). `capabilities` نتیجهٔ `child_php` (نسخه/SAPI) را نشان می‌دهد. اگر `proc_open` غیرفعال یا PHP CLI در دسترس نباشد، `init`/`deploy`/`activate` رد می‌شوند و چیزی تغییر نمی‌کند.
 
 ## بررسی قابلیت‌های هاست (بدون فرض)
 
@@ -48,11 +107,10 @@
 - امکان atomic rename در `state/` و `releases/` (نوشتن فایل موقت + `rename` + خواندن مجدد)
 - قابلیت `flock` واقعی در همان پوشه‌ها (قفل موقت گرفته و آزاد می‌شود)
 - قابلیت نوشتن در `shared/`, `staging/`, `backup/` پس از init
-- برای دانلود از GitHub: وجود `curl` یا `allow_url_fopen` (اگر artifact را با `--artifact=PATH` بدهید لازم نیست)
+- **پردازهٔ فرزند PHP**: وجود `proc_open` و اجرای موفق `health.php ping` (نسخه و SAPI گزارش می‌شود) — لازم برای اثبات سد در `init` و بررسی سلامت پیش از فعال‌سازی
+- برای دانلود از GitHub و provenance: وجود `curl` یا `allow_url_fopen` (اگر artifact را با `--artifact=PATH` بدهید، دانلود لازم نیست ولی provenance همچنان به HTTP نیاز دارد)
 
 هیچ‌کدام از این‌ها به SSH، کنترل PHP-FPM، symlink، systemd یا تنظیمات وب‌سرور نیاز ندارد. `init`/`deploy`/`activate` با همان کاربر وب (همان کاربری که cron/CLI استفاده می‌کند) اجرا می‌شوند و فقط به نوشتن در پوشهٔ دامنه نیاز دارند. **حداقل دسترسی:** یک کاربر لینوکسی که مالک دامنه است و می‌تواند `php` را از خط فرمان (یا cron) اجرا کند؛ نیازی به root یا دسترسی خارج از دامنه نیست.
-
-> اگر هاست symlink/atomic rename را پشتیبانی نکند یا `flock` کار نکند، `capabilities` شکست می‌خورد و چیزی تغییر نمی‌کند؛ در آن صورت این طرح روی آن هاست قابل استفاده نیست.
 
 ## دستورهای عملیات
 
@@ -73,15 +131,22 @@ cron قدیمی `deploy_pull.php` را **ما تغییر نداده‌ایم**؛
 ### ۲) انتشار امن سایت: init، سپس اولین deploy با SHA
 
 ```bash
-# گام ۱ — بررسی قابلیت‌ها (هیچ تغییری نمی‌دهد)
+# گام ۱ — بررسی قابلیت‌ها (هیچ تغییری نمی‌دهد؛ child_php را هم ببینید)
 $PHP $TOOL capabilities --root=$ROOT --json
 
-# گام ۲ — یک‌بار: ساخت چیدمان، انتقال config.local.php و uploads، پشتیبان web root قدیمی، نصب gate
+# گام ۲ — یک‌بار: سد را نصب و اثبات کن، سپس config/uploads را منتقل کن، web root قدیمی را پشتیبان بگیر
+# (اجباری: تأیید صریح اینکه workerهای قدیمی drain شده‌اند)
 # (سایت بلافاصله به حالت closed/503 می‌رود — هنوز نسخه‌ای فعال نیست)
-$PHP $TOOL init --root=$ROOT --json
+$PHP $TOOL init --root=$ROOT --legacy-drained-confirmed \
+  --drain-note="چطور drain را تأیید کردید" --json
+
+# اگر init در میانه قطع شد: همان دستور را دوباره بزنید؛ از همان مرحله ادامه می‌دهد
+# یا اول وضعیت را ببینید و در صورت تمایل recover (سایت را باز نمی‌کند):
+$PHP $TOOL status --root=$ROOT --json
+$PHP $TOOL recover --root=$ROOT --json
 
 # گام ۳ — انتشار اولین نسخهٔ ثابت با SHA کامل ۴۰ رقمی
-# artifact از GitHub دانلود می‌شود، مگر --artifact بدهید:
+# artifact از GitHub دانلود می‌شود، مگر --artifact بدهید (provenance در هر دو حالت بررسی می‌شود):
 $PHP $TOOL deploy --root=$ROOT --sha=<40-hex-commit-sha> --json
 # یا با artifact محلی که خودتان ساخته/بازبینی کرده‌اید:
 $PHP $TOOL deploy --root=$ROOT --sha=<40-hex> --artifact=/path/to/gisoo-ahvaz-<sha>.zip --json
@@ -92,40 +157,42 @@ $PHP $TOOL smoke --root=$ROOT --url=https://gisooahvaz.ir --json
 curl -fsS https://gisooahvaz.ir/deploy-status.json
 ```
 
-تا وقتی گام ۳ موفق نشود، سایت 503 است. این عمدی است: سایت **به‌طور خودکار** به نسخهٔ قبلی باز نمی‌شود.
+تا وقتی گام ۳ (شامل provenance و health) موفق نشود، سایت 503 است. این عمدی است: سایت **به‌طور خودکار** به نسخهٔ قبلی باز نمی‌شود.
 
 ### ۳) انتشار نسخهٔ بعدی (بدون تعطیلی طولانی)
 
 ```bash
-# آماده‌سازی در حالی که نسخهٔ فعلی در حال سرو است (سایت فعال می‌ماند):
+# آماده‌سازی در حالی که نسخهٔ فعلی در حال سرو است (سایت فعال می‌ماند؛ provenance+verify انجام می‌شود):
 $PHP $TOOL prepare --root=$ROOT --sha=<new-sha> --json
 $PHP $TOOL verify  --root=$ROOT --sha=<new-sha> --json
 
-# سوییچ اتمیک (فقط یک جایگزینی atomic فایل state؛ درخواست‌ها یا نسخهٔ قبلی را می‌بینند یا جدید):
+# سوییچ: بستن کوتاه → health check → نوشتن atomic state (درخواست‌ها یا نسخهٔ قبلی را می‌بینند یا جدید):
 $PHP $TOOL activate --root=$ROOT --sha=<new-sha> --json
 $PHP $TOOL status --root=$ROOT --json
 $PHP $TOOL smoke --root=$ROOT --url=https://gisooahvaz.ir --json
 ```
 
-یا یک‌مرحله‌ای با پنجرهٔ کوتاه تعمیر (close → prepare → activate):
+توجه: `activate` هم قبل از بازکردن، verify و health check را اجرا می‌کند؛ در زمان اجرای آن سایت بسته (503) است.
+
+یا یک‌مرحله‌ای با پنجرهٔ کوتاه تعمیر (close → prepare → health → activate):
 
 ```bash
 $PHP $TOOL deploy --root=$ROOT --sha=<new-sha> --json
 ```
 
-`deploy` اول سایت را closed می‌کند، سپس آماده‌سازی/بررسی/فعال‌سازی را زیر همان قفل انجام می‌دهد. هر خطا از لحظهٔ close به بعد، وضعیت را `failed` و سایت را بسته نگه می‌دارد.
+`deploy` اول سایت را closed می‌کند، سپس دانلود/provenance/verify/نصب/health را زیر همان قفل انجام می‌دهد. هر خطا از لحظهٔ close به بعد، وضعیت را `failed` و سایت را بسته نگه می‌دارد.
 
 ### ۴) rollback بررسی‌شده
 
 ```bash
-$PHP $TOOL releases --root=$ROOT --json          # فهرست نسخه‌ها با valid true/false
-$PHP $TOOL verify --root=$ROOT --sha=<old-sha>   # بررسی صحت نسخهٔ قدیمی (manifest + hash همهٔ فایل‌ها)
-$PHP $TOOL rollback --root=$ROOT --sha=<old-sha> --json
+$PHP $TOOL releases --root=$ROOT --json          # فهرست نسخه‌ها با valid و خلاصهٔ provenance
+$PHP $TOOL verify --root=$ROOT --sha=<old-sha>   # بررسی صحت نسخهٔ قدیمی (manifest + provenance + hash همهٔ فایل‌ها)
+$PHP $TOOL rollback --root=$ROOT --sha=<old-sha> --json   # verify + health + سوییچ
 $PHP $TOOL status --root=$ROOT --json
 $PHP $TOOL smoke --root=$ROOT --url=https://gisooahvaz.ir --json
 ```
 
-- rollback همان مسیر `activate` است با ثبت `last_rollback`؛ **قبل از هر تغییری** نسخهٔ هدف verify می‌شود. اگر نسخهٔ قبلی ناقص/دست‌خورده باشد، rollback رد می‌شود و سایت بدون تغییر می‌ماند.
+- rollback همان مسیر `activate` است با ثبت `last_rollback`؛ **قبل از هر تغییری** نسخهٔ هدف verify می‌شود و پیش از بازکردن، health check اجرا می‌شود. اگر نسخهٔ قبلی ناقص/دست‌خورده باشد یا health شکست بخورد، rollback رد می‌شود و سایت بسته می‌ماند.
 - `releases/<sha>` تغییرناپذیر است؛ `verify`/`status` هرگونه تغییر فایل (hash/size/فایل اضافه/کم/سیملینک) را تشخیص می‌دهد.
 - اگر نسخهٔ هدف سالم باشد، سوییچ اتمیک است و درخواست‌های در حال اجرا روی نسخهٔ قبلی تمام می‌شوند.
 
@@ -139,11 +206,11 @@ $PHP $TOOL close --root=$ROOT --json
 
 ### ۶) بازیابی پس از قطع عملیات (crash/kill)
 
-اگر deploy یا activate در میانهٔ کار قطع شود (برق، kill، timeout کرون):
+اگر deploy، activate یا init در میانهٔ کار قطع شود (برق، kill، timeout کرون):
 
 ```bash
 $PHP $TOOL status --root=$ROOT --json
-# status "deploying"/"activating" را وقتی قفل آزاد است به‌صورت "interrupted" نشان می‌دهد.
+# status «deploying»/«activating»/«initializing» را وقتی قفل آزاد است به‌صورت «interrupted» نشان می‌دهد.
 $PHP $TOOL recover --root=$ROOT --json   # وضعیت را failed ثبت می‌کند و staging را پاک می‌کند؛ هرگز چیزی را فعال نمی‌کند
 $PHP $TOOL releases --root=$ROOT --json
 $PHP $TOOL rollback --root=$ROOT --sha=<last-good-sha> --json   # اگر می‌خواهید سرویس برگردد
@@ -151,7 +218,7 @@ $PHP $TOOL rollback --root=$ROOT --sha=<last-good-sha> --json   # اگر می‌
 $PHP $TOOL deploy --root=$ROOT --sha=<sha> --json
 ```
 
-- `recover` هیچ‌وقت خودکار باز نمی‌کند؛ فقط وضعیت را صادقانه `failed` می‌کند و leftovers را پاک می‌کند.
+- `recover` هیچ‌وقت خودکار باز نمی‌کند؛ فقط وضعیت را صادقانه `failed` می‌کند و leftovers را پاک می‌کند. اگر قطع در `init` رخ داده باشد، gate سر جایش می‌ماند و `init --legacy-drained-confirmed --drain-note=...` از همان مرحله ادامه می‌دهد.
 - قفل `flock` با مرگ پردازه توسط کرنل آزاد می‌شود؛ قفل کهنهٔ دستی وجود ندارد.
 - `deploy` بعدی روی وضعیت `failed`/`interrupted` کار می‌کند (قفل مانع نمی‌شود) و اگر نسخهٔ قبلی سالم باشد، `previous_sha` برای rollback حفظ می‌شود.
 
@@ -164,7 +231,7 @@ $PHP $TOOL close --root=$ROOT --json
 $PHP $TOOL restore-legacy --root=$ROOT --json
 ```
 
-`restore-legacy` فقط وقتی مجاز است که نسخه‌ای فعال نباشد؛ `config.local.php` را به `app/config/` و uploads را به `public_html/uploads/` برمی‌گرداند، gate را برمی‌دارد و آخرین پشتیبان `public_html` را بازمی‌گرداند. تست round-trip آن در `deploy/tests/run.cjs` است.
+`restore-legacy` فقط وقتی مجاز است که نسخه‌ای فعال نباشد؛ `config.local.php` را به `app/config/` و uploads را به `public_html/uploads/` برمی‌گرداند، gate را برمی‌دارد و آخرین پشتیبان `public_html` را بازمی‌گرداند (شامل `index.php`/`.htaccess` قدیمی که پیش از نصب gate در backup ذخیره شده بود). `.well-known` هم در جای خود می‌ماند. تست round-trip آن در `deploy/tests/run.cjs` است.
 
 ## `deploy-status.json` — معنای صادقانهٔ وضعیت
 
@@ -172,23 +239,25 @@ $PHP $TOOL restore-legacy --root=$ROOT --json
 |---|---|---|
 | `uninitialized` | state وجود ندارد (طرح اجرا نشده) | 503 (اگر gate نصب باشد) |
 | `closed` | عمداً بسته (init/close) | 503 |
+| `initializing` | init در جریان است و قفل گرفته شده | 503 |
 | `deploying` | deploy در جریان است و قفل گرفته شده | 503 |
-| `activating` | فعال‌سازی در جریان است و قفل گرفته شده | 503 |
-| `interrupted` | نوشتهٔ state `deploying/activating` است ولی قفل آزاد است (قطع عملیات) | 503 |
+| `activating` | فعال‌سازی (verify/health) در جریان است و قفل گرفته شده | 503 |
+| `interrupted` | نوشتهٔ state `initializing/deploying/activating` است ولی قفل آزاد است (قطع عملیات) | 503 |
 | `failed` | آخرین عملیات شکست خورد | 503 |
-| `active` | نسخهٔ `active_sha` فعال و فایل‌هایش موجود است | 200 از همان SHA |
+| `active` | نسخهٔ `active_sha` فعال است، فایل‌هایش موجودند و health برای همان SHA ok است | 200 از همان SHA |
 | `invalid` | فایل state ناقص/ناشناخته | 503 |
 
-`serving` فقط وقتی `true` است که `status=active` و `active_sha` مقدار داشته باشد و فایل‌های نسخه و `shared/config.local.php` موجود باشند.
+`serving` فقط وقتی `true` است که `status=active`, `active_sha` مقدار داشته باشد, فایل‌های نسخه و `shared/config.local.php` موجود باشند و `health.ok=true` برای همان SHA ثبت شده باشد. `health_ok` فقط همان شرط سلامت است (boolean).
 
-`stage` مرحلهٔ دقیق آخرین عملیات است (مثلاً `downloading`, `extracting`, `verifying`, `installing`, `activating`, `verification_failed`, `recovered_from_interruption`).
+`stage` مرحلهٔ دقیق آخرین عملیات است (مثلاً `downloading`, `verifying_provenance`, `provenance_verified`, `extracting`, `verifying`, `installing`, `activating`, `health_check`, `health_check_failed`, `provenance_failed`, `verification_failed`, `recovered_from_interruption`, `init_barrier`, `init_barrier_verify`, `init_config`, `init_uploads`, `init_legacy_webroot`, `init_verify`, `initialized`).
 
-نکته: اگر بعد از توقف پردازه قفل آزاد شود ولی state هنوز `activating` باشد، gate خودش `interrupted` را محاسبه و اعلام می‌کند (بدون نوشتن state). `status`/`smoke` CLI هم همین را می‌بینند.
+نکته: اگر بعد از توقف پردازه قفل آزاد شود ولی state هنوز `activating`/`initializing`/`deploying` باشد، gate خودش `interrupted` را محاسبه و اعلام می‌کند (بدون نوشتن state). `status`/`smoke` CLI هم همین را می‌بینند.
 
 ## محافظت در برابر deploy هم‌زمان
 
 - هر عملیات تغییردهنده (`init`, `prepare`, `deploy`, `activate`, `rollback`, `close`, `recover`, `restore-legacy`) اول `state/deploy.lock` را با `flock(LOCK_EX | LOCK_NB)` می‌گیرد.
 - عملیات دوم بلافاصله با پیام `lock_busy` و کد خروج ۳ رد می‌شود و **هیچ تغییری** در state یا فایل‌ها نمی‌دهد.
+- `init` پیش از گرفتن قفل هم تأیید drain و وضعیت state را بررسی می‌کند تا رد شدن آن حتی فایل قفل نسازد.
 - `status`/`releases`/`verify`/`smoke` قفل نمی‌گیرند و فقط می‌خوانند؛ `status` نشان می‌دهد `lock_held` true/false است.
 - قفل با بستن پردازه/مرگ آن خودکار آزاد می‌شود (flock کرنل)؛ فایل قفل فقط محل قفل است و وجودش به‌تنهایی «قفل‌بودن» نیست.
 
@@ -197,16 +266,17 @@ $PHP $TOOL restore-legacy --root=$ROOT --json
 `prepare`/`deploy` با SHA کامل (یا ref که با GitHub API به SHA حل می‌شود):
 
 1. artifact از `https://github.com/<repo>/archive/<sha>.zip` دانلود می‌شود (یا `--artifact=PATH`).
-2. zip با `ZipArchive::CHECKCONS` باز و **همهٔ** ورودی‌ها بررسی می‌شوند:
+2. **provenance** با منبع مستقل (GitHub Git Data API) بررسی می‌شود: commit → tree، بازسازی و هش همهٔ tree objectها، مقایسهٔ git blob SHA-1 هر فایل آرشیو با commit tree، و برابری دقیق مجموعهٔ فایل‌ها. هر خطا/عدم تطابق → `provenance_failed`.
+3. zip با `ZipArchive::CHECKCONS` باز و **همهٔ** ورودی‌ها بررسی می‌شوند:
    - ریشهٔ همهٔ ورودی‌ها دقیقاً `gisoo-ahvaz-<sha>/` است؛ هر ریشهٔ دیگر یا عدم تطابق SHA رد می‌شود.
    - نام امن (بدون `..`، مسیر مطلق، بک‌اسلش، کاراکتر NUL، ورودی تکراری)، بدون رمزنگاری، بدون symlink (از external attributes).
    - سقف تعداد ورودی (۲۰٬۰۰۰) و حجم بازشده (۲۵۶ MiB).
-3. فقط `public/`, `src/`, `config/`, `database/`, `docs/` استخراج می‌شوند. `deploy/`، `.github/`، مستندات ریشه و... وارد انتشار نمی‌شوند. `public/uploads/` وارد انتشار نمی‌شود.
-4. ممنوعیت‌ها: `config.local.php`، `.env*` (به‌جز `.env.example`)، `.git/.svn/.hg`، `*.log`، `storage/`، `logs/`، هر فایل واقعی در `public/uploads/`؛ هر کدام باعث رد artifact می‌شود.
-5. فایل‌های لازم (`public/index.php`, `public/.htaccess`, `src/bootstrap.php`, `src/config.php`, `config/config.example.php`, `database/schema.sql`) باید موجود باشند.
-6. هر فایل `.php` باید با `token_get_all(..., TOKEN_PARSE)` بدون خطای نگارشی باشد.
-7. برای همهٔ فایل‌ها SHA-256 و اندازه گرفته و در `release.json` با `tree_hash` نوشته می‌شود.
-8. پیش از نصب و پیش از فعال‌سازی و در `verify`/`status`، درخت روی دیسک دوباره با `release.json` مقایسه می‌شود (فایل کم/اضافه/تغییریافته/سیملینک → رد).
+4. فقط `public/`, `src/`, `config/`, `database/`, `docs/` استخراج می‌شوند. `deploy/`، `.github/`، مستندات ریشه و... وارد انتشار نمی‌شوند. `public/uploads/` وارد انتشار نمی‌شود.
+5. ممنوعیت‌ها: `config.local.php`، `.env*` (به‌جز `.env.example`)، `.git/.svn/.hg`، `*.log`، `storage/`، `logs/`، هر فایل واقعی در `public/uploads/`؛ هر کدام باعث رد artifact می‌شود.
+6. فایل‌های لازم (`public/index.php`, `public/.htaccess`, `src/bootstrap.php`, `src/config.php`, `config/config.example.php`, `database/schema.sql`) باید موجود باشند.
+7. هر فایل `.php` باید با `token_get_all(..., TOKEN_PARSE)` بدون خطای نگارشی باشد.
+8. برای همهٔ فایل‌ها SHA-256 و اندازه گرفته و در `release.json` با `tree_hash` نوشته می‌شود.
+9. پیش از نصب و پیش از فعال‌سازی و در `verify`/`status`، درخت روی دیسک دوباره با `release.json` مقایسه می‌شود (فایل کم/اضافه/تغییریافته/سیملینک → رد).
 
 `releases/<sha>` دیگر بازنویسی نمی‌شود: اگر همان SHA با محتوای متفاوت موجود باشد، نصب رد می‌شود.
 
@@ -214,20 +284,29 @@ $PHP $TOOL restore-legacy --root=$ROOT --json
 
 - از لحظه‌ای که `deploy` سایت را close می‌کند، هر استثنا/خطا وضعیت را `failed` با `stage` مربوطه ثبت می‌کند و `active_sha` را null نگه می‌دارد → سایت 503 می‌ماند و **خودکار باز نمی‌شود**.
 - `close` قبل از دانلود نوشته می‌شود؛ پس حتی اگر پردازه در همان ابتدا kill شود، state روی `closed`/`deploying` است و gate 503 می‌دهد.
-- اگر پردازه در `activating` kill شود، state روی `activating` می‌ماند ولی قفل آزاد می‌شود → gate `interrupted` اعلام می‌کند و 503 می‌دهد.
-- خطاهای پیش از close (مثلاً SHA نامعتبر، قفل مشغول، «همین SHA فعال است») هیچ تغییری در سایت/state نمی‌دهند (تست شده).
-- rollback/activate ناموفق (نسخهٔ ناقص) وضعیت فعال را دست نمی‌زند (تست شده).
+- اگر پردازه در `activating` (از جمله در حین health check یا بلافاصله بعد از آن) kill شود، state روی `activating` می‌ماند ولی قفل آزاد می‌شود → gate `interrupted` اعلام می‌کند و 503 می‌دهد.
+- در `init`، هر قطعی پیش از نصب gate هیچ فایل قدیمی را تغییر نداده؛ قطعی بعد از نصب gate سایت را 503 نگه می‌دارد و با اجرای دوبارهٔ `init` (با تأیید drain) ادامه می‌یابد.
+- خطاهای پیش از close (مثلاً SHA نامعتبر، قفل مشغول، «همین SHA فعال است») هیچ تغییری در سایت/state نمی‌دهند.
+- rollback/activate ناموفق (نسخهٔ ناقص یا health ناموفق) وضعیت فعال را دست نمی‌زند اگر خطا پیش از ورود به `activating` باشد؛ پس از ورود، سایت بسته می‌ماند.
 
 ## تست‌ها
 
-`deploy/tests/run.cjs` یک مجموعهٔ خودکار است (۱۳۷ بررسی) که روی یک دامنهٔ موقت واقعی اجرا می‌شود:
-- موفق: init، انتقال config/uploads به shared، نصب gate، deploy با SHA، سرو 200، asset سنجاق‌شده به SHA، مسیر پویا، 404/405، عدم افشای راز.
-- خطا: artifact با ریشهٔ اشتباه/SHA دیگر، artifact حاوی `config.local.php`/upload/`.env`/ورودی traversal، zip خراب، فعال‌سازی نسخهٔ دست‌خورده، symlink در انتشار.
-- قطع عملیات: exit ناگهانی در activating، تشخیص `interrupted`، `recover` (بدون بازکردن خودکار)، سپس rollback.
-- deploy هم‌زمان: قفل باعث `lock_busy` (کد ۳) برای دومی می‌شود و اولی سالم تمام می‌شود؛ در حین deploy درخواست‌ها 503 و status صادقانه‌اند.
-- درخواست هم‌زمان: درخواست در حال اجرا روی نسخهٔ قدیمی کامل می‌شود و assetهای همان SHA را سرو می‌کند، در حالی که فعال‌سازی نسخهٔ جدید رخ می‌دهد.
-- بازیابی/rollback: rollback بررسی‌شده به نسخهٔ سالم، رد rollback به نسخهٔ ناقص، operator close، restore-legacy round-trip.
-- مسیرهای پویا و استاتیک: `/`, `/category/perfume`, `/malek/login`, `/does-not-exist`, `/health` (404)، `/assets/<sha>/...`, `/uploads/...`, `/deploy-status.json`.
+`deploy/tests/run.cjs` یک مجموعهٔ خودکار است (**۲۴۴ بررسی**) که روی دامنه‌های موقت واقعی اجرا می‌شود. برای اجرای واقعی PHP از `@php-wasm/node` استفاده می‌شود (بدون نیاز به PHP سیستمی) و برای provenance یک سرور محلی سازگار با Git Data API (`support/provenance-server.cjs` + `support/git-tree.cjs` با محاسبهٔ واقعی git blob/tree SHA) به‌کار می‌رود. برای health check، دیتابیس با یک fixture SQLite از روی `database/schema.sql` ساخته می‌شود (`support/mkdb.php`) چون MySQL در این محیط نیست.
+
+پوشش تست‌ها:
+
+- **init**: رد شدن بدون تأیید drain (بدون هیچ تغییری)، نصب سد پیش از هر مهاجرت، اثبات gate با probe (`/` → 503 و `/deploy-status.json` → JSON صادق)، شکست probe سد → **هیچ فایل قدیمی جابه‌جا نمی‌شود**، ادامهٔ init پس از شکست، حفظ config/uploads، پشتیبان web root، حفظ `.well-known`، حذف نسخهٔ قدیمی config فقط پس از verify نهایی، رد init دوم.
+- **قطع init در هر مرحله**: crash بلافاصله بعد از سد (`crash_during_init`)، شکست بعد از config (`init_after_config`)، شکست بعد از uploads (`init_after_uploads`)، crash دیرهنگام (`crash_during_init_late`) — در همه: سایت 503، هیچ فایل قدیمی گم نمی‌شود، `status`/gate وضعیت `interrupted`/`initializing` را صادقانه نشان می‌دهند، `init` ادامه می‌دهد و کامل می‌شود؛ `recover` هم سایت را باز نمی‌کند و init همچنان قابل ادامه است.
+- **موفق**: deploy با SHA، provenance تأییدشده (commit_sha/tree_sha/archive_sha256 در manifest)، health check موفق (app+DB+SHA)، سرو 200، asset سنجاق‌شده به SHA، مسیر پویا، 404/405، عدم افشای راز، عدم دسترسی عمومی به probe.
+- **provenance**: artifact جعلی (نام/SHA درست، محتوای دست‌خورده) → `provenance_failed`، commit ناشناخته، خطای منبع provenance (404/500/JSON نامعتبر/tree truncated/tree ناسازگار)، شکست بعد از provenance در deploy، ریشهٔ اشتباه آرشیو.
+- **health gate**: دیتابیس خراب → `health_check_failed`، وضعیت `failed`، سایت 503، رکورد `health.ok=false`؛ gate با `state=active` ولی `health.ok=false` یا `health.sha` متفاوت → 503؛ شکست `before_health`/`after_health`، crash بعد از health (`crash_after_health`) → `interrupted`/503؛ مسیر `activate` بدون دانلود؛ مسیر موفق پس از رفع مشکل؛ عدم دسترسی عمومی probe.
+- **خطا/قطع در deploy**: artifact با ریشهٔ اشتباه، artifact حاوی `config.local.php`/upload/`.env`/ورودی traversal/zip خراب، فعال‌سازی نسخهٔ دست‌خورده، symlink در انتشار، و ماتریس failpoint هر مرحلهٔ deploy (`after_download`, `after_provenance`, `during_extract`, `after_verify`, `after_install`, `before_activate`, `during_activate`) که در همه سایت بسته می‌ماند.
+- **قطع در activating**: exit ناگهانی، تشخیص `interrupted`، `recover` (بدون بازکردن خودکار)، سپس rollback با health.
+- **deploy هم‌زمان**: قفل باعث `lock_busy` (کد ۳) برای دومی می‌شود و اولی سالم تمام می‌شود؛ در حین deploy درخواست‌ها 503 و status صادقانه‌اند.
+- **درخواست هم‌زمان**: درخواست در حال اجرا روی نسخهٔ قدیمی کامل می‌شود و assetهای همان SHA را سرو می‌کند، در حالی که فعال‌سازی نسخهٔ جدید رخ می‌دهد.
+- **rollback/بازیابی**: rollback بررسی‌شده، رد rollback به نسخهٔ ناقص، operator close، restore-legacy round-trip و re-init.
+- **مسیرهای پویا و استاتیک**: `/`, `/category/perfume`, `/malek/login`, `/does-not-exist`, `/health` (404), `/assets/<sha>/...`, `/uploads/...`, `/deploy-status.json`.
+- **smoke**: بررسی HTTP روی سرور محلی (active + سنجاق asset + `local_serving`) و حالت closed.
 
 اجرا:
 
@@ -237,40 +316,51 @@ npm install          # فقط ابزار توسعه: @php-wasm/node برای ا�
 node run.cjs         # یا: npm test
 ```
 
-نتیجهٔ اجرای اخیر روی همین شاخه: `TOTAL: 137 checks | PASS: 137 | FAIL: 0` (حدود ۸۳ ثانیه). تست‌ها PHP ‏8.3 را از طریق `@php-wasm/node` (بدون نیاز به PHP سیستمی) اجرا می‌کنند و درخواست‌های HTTP را از طریق یک پروکسی محلی که gate را با همان منطق rewrite وب‌سرور صدا می‌زند شبیه‌سازی می‌کنند.
+نتیجهٔ اجرای اخیر روی همین شاخه: `TOTAL: 244 checks | PASS: 244 | FAIL: 0` (حدود ۳ دقیقه).
 
-> `deploy/tests/` و `node_modules` هرگز وارد artifact/انتشار نمی‌شوند (هم در artifact فقط پوشه‌های مشخص استخراج می‌شوند و هم `deploy/` در انتشار نیست). این ابزار توسعه است و روی هاست لازم نیست.
+> **محدودیت‌های صریح تست‌های خودکار:**
+> - PHP از طریق `@php-wasm/node` (PHP 8.3 CLI در WebAssembly) اجرا می‌شود؛ نسخه/SAPI وب‌سرور واقعی و رفتار Apache/LiteSpeed/DirectAdmin بررسی نشده است.
+> - درخواست‌های HTTP با صدا زدن مستقیم `public_html/index.php` و شبیه‌سازی قواعد `.htaccess` (`support/router.php`) انجام می‌شوند، نه از طریق وب‌سرور واقعی. قواعد `.htaccess` (rewrite، منع dotfile/PHP، `.well-known`) باید روی هاست واقعی با `smoke` و چند درخواست دستی تأیید شوند.
+> - provenance با یک سرور محلی سازگار با Git Data API آزمایش شده است، نه با `api.github.com` واقعی؛ مسیر کد PHP یکی است ولی اتصال واقعی شبکه/rate limit هاست باید یک بار با `prepare` روی هاست بررسی شود.
+> - دیتابیس تست SQLite است (fixture از schema)؛ رفتار MySQL/MariaDB (PDO، جدول‌ها، حذف `UNIX_TIMESTAMP` در sqlite) باید روی هاست با دیتابیس واقعی تأیید شود. health probe در MySQL باید همان `ok:true` را بدهد.
+> - `proc_open`/پردازهٔ فرزند در wasm با یک spawn handler شبیه‌سازی می‌شود؛ روی هاست واقعی `capabilities` باید `child_php.ok=true` و نسخهٔ درست را نشان دهد.
+> - `deploy/tests/` و `node_modules` هرگز وارد artifact/انتشار نمی‌شوند (هم در artifact فقط پوشه‌های مشخص استخراج می‌شوند و هم `deploy/` در انتشار نیست). این ابزار توسعه است و روی هاست لازم نیست.
 
 ## محدودیت انتقال نخست (باید صریح خوانده شود)
 
-1. **کد جدید نمی‌تواند ثابت کند که workerهای قدیمی تمام شده‌اند.** بین لحظه‌ای که `init` فایل `public_html/index.php` قدیمی را برمی‌دارد/جابه‌جا می‌کند و لحظه‌ای که اولین درخواست با gate پردازش می‌شود، ممکن است درخواست‌های PHP قدیمی (که قبلاً `public/index.php`/`app/src/bootstrap.php` قدیمی را load کرده‌اند) هنوز در حال اجرا باشند. آن‌ها کد قدیمی را از مسیرهای قدیمی (`public_html/`/`app/`) می‌خوانند. `init` پوشهٔ `public_html` قدیمی را پشتیبان می‌گیرد و gate را می‌نشاند، اما **نمی‌تواند** با اطمینان ثابت کند هیچ پردازهٔ PHP قدیمی در حال اجرا نیست.
-   - این پنجره در تست‌ها با «درخواست در حال اجرا» شبیه‌سازی و برای **چیدمان جدید** اثبات شده (درخواست جدید pin می‌شود)، اما برای **گذار از سیستم قدیمی** توسط PHP ثابت‌شدنی نیست.
+1. **کد جدید نمی‌تواند ثابت کند که workerهای قدیمی تمام شده‌اند.** بین لحظه‌ای که `init` فایل `public_html/index.php` قدیمی را با gate جایگزین می‌کند و لحظه‌ای که اولین درخواست با gate پردازش می‌شود، ممکن است درخواست‌های PHP قدیمی (که قبلاً `public/index.php`/`app/src/bootstrap.php` قدیمی را load کرده‌اند) هنوز در حال اجرا باشند. آن‌ها کد قدیمی را از مسیرهای قدیمی (`public_html/`/`app/`) می‌خوانند. `init` پوشهٔ `public_html` قدیمی را پشتیبان می‌گیرد و gate را می‌نشاند و **اثربخشی gate را برای درخواست‌های جدید با پرچم می‌سنجد**، اما **نمی‌تواند** با اطمینان ثابت کند هیچ پردازهٔ PHP قدیمی در حال اجرا نیست.
+   - به همین دلیل `init` بدون `--legacy-drained-confirmed --drain-note="..."` اجرا نمی‌شود و اگر هاست نتواند سد را اثبات کند (مثلاً `proc_open`/PHP CLI نباشد)، `init` به‌طور صریح **مسدود** می‌شود.
    - **انتظار ثابت یا خاموش بودن cron مدرک drain نیست.** خاموش‌بودن cron فقط یعنی دیگر deploy قدیمی زمان‌بندی نمی‌شود؛ دربارهٔ درخواست‌های وب در حال اجرا یا پردازه‌های PHP-FPM چیزی اثبات نمی‌کند.
    - برای انتقال نخست، یکی از این‌ها را انجام دهید: (الف) در پنجرهٔ کم‌ترافیک `init` کنید و چند ثانیه/دقیقه بر اساس `max_execution_time` و ترافیک واقعی صبر کنید، یا (ب) اگر دسترسی دارید، بعد از `init` سرویس PHP را restart/graceful reload کنید یا در صورت پشتیبانی هاست، workerها را drain کنید. **ما این دسترسی‌ها را فرض نمی‌کنیم.** اگر نمی‌دانید چه مدت طول می‌کشد، پیش از `init` سایت را از طریق close/نگهداری متوقف کنید و مطمئن شوید ترافیک وب قطع است.
-2. **`init` خودش نسخه‌ای را فعال نمی‌کند**؛ تا اولین `deploy` موفق سایت 503 است. این پنجرهٔ قطعی عمدی است تا هیچ درخواستی با ترکیب قدیم/جدید سرو نشود.
+   - در حین `init`، ترتیب عمدی است: **اول** gate نصب و اثبات می‌شود؛ فقط بعد از آن config/uploads/web-root قدیمی جابه‌جا یا حذف می‌شوند. اگر سد اثبات نشود، هیچ فایل قدیمی جابه‌جا نمی‌شود (تست‌شده).
+2. **`init` خودش نسخه‌ای را فعال نمی‌کند**؛ تا اولین `deploy` موفق (با provenance و health) سایت 503 است. این پنجرهٔ قطعی عمدی است تا هیچ درخواستی با ترکیب قدیم/جدید سرو نشود.
 3. **پشتیبان‌گیری از `public_html` قدیمی** فقط یک snapshot در `backup/legacy-public_html-<ts>` است؛ restore-legacy آن را برمی‌گرداند، ولی خودکار انجام نمی‌شود.
 4. **اولین artifact باید از commit شما باشد** که gate و `deploy/` را دارد. اگر هنوز چیزی در GitHub با این تغییرات نیست، اول این شاخه باید بازبینی/ادغام شود و سپس SHA آن commit را deploy کنید. (تست‌ها artifact را از فایل‌های همین شاخه می‌سازند.)
+5. **سلامت با CLI SAPI سنجیده می‌شود، نه با PHP-FPM/Apache**: probe همان کد برنامه را در PHP CLI اجرا می‌کند. این برنامه+DB+SHA را پیش از بازکردن اثبات می‌کند، ولی اثبات نمی‌کند که وب‌سرور واقعی gate را درست اجرا می‌کند؛ برای آن `smoke` و بررسی دستی بعد از بازشدن لازم است. همچنین اگر PHP CLI هاست نسخه‌ای متفاوت از PHP وب داشته باشد (DirectAdmin چند نسخه دارد)، `capabilities` نسخهٔ child را نشان می‌دهد و باید با نسخهٔ وب یکی باشد؛ در غیر این صورت `GISOO_PHP_BIN` را روی همان نسخه تنظیم کنید.
 
 ## محدودیت‌های حل‌نشده / نیازمند تصمیم یا بررسی روی هاست
 
-- **دسترسی و مسیر واقعی PHP در cron/CLI هاست**: باید روی هاست بررسی شود (`php -v`, `which php`). ما فرض نکرده‌ایم `/usr/local/bin/php` همان است.
+- **دسترسی و مسیر واقعی PHP در cron/CLI هاست** و **PHP CLI برای اثبات سد و health**: باید روی هاست با `capabilities` بررسی شود (`child_php.ok`, `child_php.version`, `child_php.binary`). ما فرض نکرده‌ایم `/usr/local/bin/php` همان است.
+- **دسترسی خروجی هاست به GitHub** برای دانلود artifact و **provenance** (`api.github.com`): باید بررسی شود. اگر مسدود بود، `prepare`/`deploy` رد می‌شود؛ برای دانلود می‌شود `--artifact=PATH` داد ولی provenance هم به HTTP نیاز دارد (یا آینهٔ API محلی با `GISOO_RELEASE_API_BASE` روی CLI). این DESIGN عمدی است (بدون اثبات مستقل، آرشیو پذیرفته نمی‌شود).
+- **`opcache` / `realpath_cache` روی هاست**: gate با `require` مسیر مطلق `releases/<sha>/public/index.php` را load می‌کند؛ نسخه‌ها مسیر یکتا دارند پس cache بین نسخه‌ها مخلوط نمی‌شود. `state.json` با `file_get_contents` خوانده می‌شود، نه opcache. با این حال تست روی webserver واقعی هاست هنوز انجام نشده و باید smoke روی همان هاست انجام شود.
 - **اجرای tool از کجا**: در چیدمان فعلی، `deploy/` در `app/` است. برای اجرای امن، `deploy/` را از جایی که می‌خواهید نگه دارید (بیرون web root) اجرا کنید. اگر `app/deploy` قدیمی بعد از init باقی بماند، خودش ضرری ندارد (بیرون web root است) اما بهتر است بعد از انتقال پاک یا به‌روز شود.
-- **`opcache` / `realpath_cache` روی هاست**: gate با `require` مسیر مطلق `releases/<sha>/public/index.php` را load می‌کند؛ نسخه‌ها مسیر یکتا دارند پس cache بین نسخه‌ها مخلوط نمی‌شود. اگر هاست `opcache.validate_timestamps=0` باشد، فایل‌های یک SHA تغییری نمی‌کنند و مشکلی نیست؛ ولی تغییر `state.json` با `file_get_contents` خوانده می‌شود، نه opcache. با این حال تست روی webserver واقعی هاست (Apache/LiteSpeed DirectAdmin) هنوز انجام نشده و باید smoke روی همان هاست انجام شود.
-- **هنگام deploy/download از GitHub روی هاست**: دسترسی خروجی هاست به `github.com` / `codeload.github.com` باید بررسی شود. اگر مسدود است از `--artifact=PATH` استفاده کنید (آپلود دستی zip که خودتان با SHA ساخته‌اید).
-- **فلک آپلود در uploads واقعی**: در این فاز آپلود واقعی هنوز در کد پیاده‌سازی نشده؛ `shared/uploads` آماده است و gate فقط پسوندهای inert را سرو می‌کند. اگر بعداً آپلود رسید/تصویر اضافه شد، باید در کد به `GISOO_SHARED_UPLOADS`/URL `/uploads/...` توجه شود.
-- **state.json و `/deploy-status.json` عمومی**: طبق خواسته، وضعیت/SHA/مرحله عمومی و صادقانه است. این شامل SHA فعال است که معمولاً افشای حساسی نیست ولی آگاهانه انتخاب شده. اگر بخواهید می‌توان آن را فقط برای IP/احراز هویت خاص کرد (تغییر کوچک در gate)، ولی پیش‌فرض فعلی ساده و قابل بررسی است.
+- **health probe و DB در MySQL**: probe `SELECT 1` و `SELECT 1 FROM settings/categories/products LIMIT 1` را اجرا می‌کند؛ اگر جدولی در هاست نام دیگری داشته باشد یا دیتابیس در دسترس نباشد، health شکست می‌خورد و سایت بسته می‌ماند (fail closed). این را باید یک بار با `capabilities`/`deploy` روی خود هاست تأیید کنید.
+- **هنگام deploy با DB از کار افتاده**: سایت بسته می‌ماند (حتی اگر نسخهٔ فعال قبلی سالم بود، چون `deploy` قبل از هر کار سایت را می‌بندد و خودکار بازنمی‌کند). بازیابی: رفع مشکل DB و `activate --sha=<last-good>` یا `rollback`. این رفتار عمدی (fail closed) است و باید در رویهٔ عملیاتی در نظر گرفته شود.
+- **فلک آپلود در uploads واقعی**: در این فاز آپلود واقعی هنوز در کد پیاده‌سازی نشده؛ `shared/uploads` آماده است و gate فقط پسوندهای inert را سرو می‌کند. اگر بعداً آپلود واقعی اضافه شد، باید در کد به `GISOO_SHARED_UPLOADS`/URL `/uploads/...` توجه شود.
+- **state.json و `/deploy-status.json` عمومی**: طبق خواسته، وضعیت/SHA/مرحله/سلامت(bool) عمومی و صادقانه است. این شامل SHA فعال است که معمولاً افشای حساسی نیست ولی آگاهانه انتخاب شده. اگر بخواهید می‌توان آن را فقط برای IP/احراز هویت خاص کرد (تغییر کوچک در gate)، ولی پیش‌فرض فعلی ساده و قابل بررسی است.
 - **پاک‌سازی نسخه‌های قدیمی**: retention/پاک‌سازی خودکار نیست؛ `releases/` با زمان پر می‌شود. می‌توان بعداً `release.php prune` اضافه کرد؛ عمداً در این PR اضافه نشد تا حذف نسخهٔ rollback به‌صورت ناخواسته رخ ندهد.
-- **تست روی Apache/LiteSpeed واقعی DirectAdmin**: تست‌ها با PHP 8.3 (wasm) و شبیه‌ساز منطق .htaccess اجرا شده‌اند. قواعد `.htaccess` gate نوشته شده (منع dotfile/PHP جز gate، rewrite به index.php) اما اعتبارسنجی نهایی باید روی خود هاست با `smoke` و چند درخواست دستی انجام شود.
 - **`deploy_bootstrap.php` قدیمی** که از main نسخهٔ `deploy_pull.php` را می‌گیرد: بعد از init/انتقال، دیگر نباید اجرا شود (cron را خودتان خاموش کنید). فایل‌های قدیمی را حذف نکرده‌ایم چون خارج از محدودهٔ این PR/محافظت از رفتار فعلی است، ولی guard داخلشان اضافه شده.
 - **فروش و تنظیمات تولید**: هیچ تغییری در تنظیمات فروش/پرداخت/دیتابیس/سایت زنده داده نشده و فروش باز نشده است.
 
 ## فایل‌های این تغییر
 
 - `deploy/release.php` — CLI اصلی (init/prepare/deploy/activate/rollback/close/recover/status/releases/verify/smoke/events/restore-legacy/capabilities)
-- `deploy/gate/index.php` و `deploy/gate/.htaccess` — gate ثابت web root
-- `deploy/lib/{Util,Layout,State,Capabilities,Artifact,ReleaseManager}.php` — منطق انتشار
-- `src/config.php` — خواندن `shared/config.local.php` (ثابت `GISOO_SHARED_CONFIG`) با حفظ رفتار قبلی
+- `deploy/gate/index.php` و `deploy/gate/.htaccess` — gate ثابت web root (با شرط سلامت برای سرو، و استثنای `.well-known` برای ACME)
+- `deploy/probe/health.php` — probe فقط-CLI: اثبات سد gate (`gate`) و بررسی سلامت انتشار (`release`: app+DB+SHA) و `ping` قابلیت پردازهٔ فرزند
+- `deploy/lib/{Util,Layout,State,Capabilities,Http,PhpProcess,Provenance,Artifact,ReleaseManager}.php` — منطق انتشار (شامل provenance و health gate)
+- `src/config.php` — خواندن `shared/config.local.php` (ثابت `GISOO_SHARED_CONFIG`) با حفظ رفتار قبلی + `sourceFile()`
+- `src/db.php` — امکان `db.dsn` (برای تست/توسعه) و timeout اتصال MySQL
 - `src/helpers.php` — `asset()` در چیدمان انتشار، URL سنجاق‌شده به `/assets/<sha>/...`
 - `deploy/deploy_pull.php`, `deploy/deploy.sh` — guard رد اجرای deploy قدیمی وقتی چیدمان انتشار فعال است
-- `deploy/tests/` — تست‌های خودکار و ابزار توسعه (وارد artifact نمی‌شوند)
+- `deploy/tests/` — تست‌های خودکار و ابزار توسعه (وارد artifact نمی‌شوند): `run.cjs`, `support/{php-exec.cjs,router.php,cgi-bin.php,mkdb.php,provenance-server.cjs,git-tree.cjs}`
 - `.gitignore` — نادیده‌گرفتن `node_modules` ابزار تست

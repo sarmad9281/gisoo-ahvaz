@@ -14,24 +14,88 @@ final class ReleaseManager
     }
 
     /**
-     * One-time migration: create the release layout, move real config and
-     * user uploads out of the legacy web-visible locations, back up the legacy
-     * web root, and install the stable gate. Leaves the site "closed".
+     * One-time migration: install an effective fail-closed barrier FIRST, then
+     * migrate real config and uploads, then move the remaining legacy web root
+     * out of public_html, verify the barrier, and only then complete.
      *
+     * The barrier is the gate itself: its index.php returns 503 for everything
+     * except /deploy-status.json (unless a verified release is active) and the
+     * installed .htaccess blocks dotfiles and any other PHP/CGI file. Until
+     * step 1 completes nothing on disk has been touched, so a failure or
+     * interruption before the barrier is in place changes nothing at all.
+     *
+     * After the barrier is in place, every failure or interruption leaves the
+     * site closed (503) and `init` resumes idempotently by inspecting the
+     * current state. It never reopens the legacy site on its own.
+     *
+     * Requires explicit confirmation that the legacy PHP workers have been
+     * drained (see --legacy-drained-confirmed): new code alone cannot prove
+     * old workers have finished, and a fixed wait or cron being off is not
+     * evidence of drain.
+     *
+     * @param array<string, mixed> $opts
      * @return array<string, mixed>
      */
-    public function init(): array
+    public function init(array $opts = []): array
     {
         $layout = $this->layout;
-        $problems = Capabilities::problems($layout, false);
-        if ($problems !== []) {
-            throw new ReleaseException('Host capabilities insufficient: ' . implode(' | ', $problems));
+        $confirmed = !empty($opts['legacy_drained_confirmed']);
+        $confirmationNote = isset($opts['drain_note']) && is_string($opts['drain_note'])
+            ? Util::sanitizeError($opts['drain_note'])
+            : '';
+        if ($confirmed && $confirmationNote === '') {
+            throw new UsageException('--legacy-drained-confirmed requires --drain-note="how legacy workers were drained".');
+        }
+
+        // Refuse before touching the filesystem (the lock file itself creates
+        // state/), so a refused init leaves the domain directory unchanged.
+        $preState = State::load($layout);
+        if (is_file($layout->stateFile()) && $preState === null) {
+            throw new ReleaseException('State file exists but is unreadable; refusing to re-run init.');
+        }
+        if ($preState !== null && State::initComplete($preState)) {
+            throw new ReleaseException('Release layout is already initialized (state file exists).');
+        }
+        if (!$confirmed) {
+            if ($preState !== null) {
+                throw new ReleaseException(
+                    'init is incomplete (status ' . $preState['status'] . ', stage ' . $preState['stage'] . '). '
+                    . 'The barrier is already installed and the site is closed. '
+                    . 'Confirm the legacy workers are drained and re-run: init --legacy-drained-confirmed --drain-note="...".'
+                );
+            }
+            throw new ReleaseException(
+                'init requires explicit confirmation that legacy PHP workers have been drained: '
+                . 'new code cannot prove old workers finished, and cron being off or a fixed wait is not evidence of drain. '
+                . 'Re-run with: init --legacy-drained-confirmed --drain-note="how drain was verified".'
+            );
         }
 
         $lock = State::acquireLock($layout, 'init');
         try {
-            if (is_file($layout->stateFile())) {
+            $state = State::load($layout);
+            if (is_file($layout->stateFile()) && $state === null) {
+                throw new ReleaseException('State file exists but is unreadable; refusing to re-run init.');
+            }
+            if ($state !== null && State::initComplete($state)) {
                 throw new ReleaseException('Release layout is already initialized (state file exists).');
+            }
+            $inProgress = $state !== null && !State::initComplete($state);
+
+            // Gate source must be readable before anything is touched.
+            $gateSource = dirname(__DIR__) . '/gate/index.php';
+            $htaccessSource = dirname(__DIR__) . '/gate/.htaccess';
+            $gateCode = @file_get_contents($gateSource);
+            $htaccessCode = @file_get_contents($htaccessSource);
+            if (!is_string($gateCode) || $gateCode === '' || !is_string($htaccessCode) || $htaccessCode === '') {
+                throw new ReleaseException('Gate source files are missing from the deploy toolkit; nothing was changed.');
+            }
+
+            if (!$inProgress) {
+                $problems = Capabilities::problems($layout, false, true);
+                if ($problems !== []) {
+                    throw new ReleaseException('Host capabilities insufficient: ' . implode(' | ', $problems));
+                }
             }
 
             Util::ensureDir($layout->stateDir(), 0755);
@@ -41,122 +105,517 @@ final class ReleaseManager
             Util::ensureDir($layout->stagingDir(), 0755);
             Util::ensureDir($layout->backupDir(), 0755);
             Util::ensureDir($layout->publicHtml(), 0755);
+            $this->cleanSharedTempFiles();
 
-            $report = [
-                'config' => 'absent',
-                'uploads_moved' => 0,
-                'legacy_backup' => null,
-            ];
+            if (!$inProgress) {
+                $state = State::blank();
+                $state['status'] = State::STATUS_INITIALIZING;
+                $state['stage'] = 'init_starting';
+                $state['closed_at'] = Util::now();
+                $state['init'] = [
+                    'started_at' => Util::now(),
+                    'complete' => false,
+                    'drain_confirmed' => true,
+                    'drain_note' => $confirmationNote,
+                    'uploads_moved' => 0,
+                ];
+                State::save($layout, $state);
+                $this->event('init_started', ['drain_note' => $confirmationNote]);
+            } else {
+                $state['status'] = State::STATUS_INITIALIZING;
+                $state['init']['resumed_at'] = Util::now();
+                if ($state['init']['drain_confirmed'] ?? false) {
+                    $state['init']['drain_note'] = $confirmationNote;
+                } else {
+                    $state['init']['drain_confirmed'] = true;
+                    $state['init']['drain_note'] = $confirmationNote;
+                }
+                State::save($layout, $state);
+                $this->event('init_resumed', ['stage' => $state['stage'], 'drain_note' => $confirmationNote]);
+            }
+            $entered = true;
 
-            // 1) Preserve the real config.local.php outside the web root.
-            $legacyConfig = $layout->legacyConfig();
-            $sharedConfig = $layout->sharedConfig();
-            if (is_file($sharedConfig)) {
-                if (is_file($legacyConfig) && @file_get_contents($legacyConfig) !== @file_get_contents($sharedConfig)) {
+            try {
+                // ---- Step 1: install the barrier (gate + .htaccess) --------------
+                // Copy (never delete) the legacy entry files into the backup first,
+                // so restore-legacy can bring the original web root back.
+                $state['stage'] = 'init_barrier';
+                State::save($layout, $state);
+                Util::testHold('init_barrier');
+                testFailpointThrow('init_before_barrier');
+                $this->snapshotLegacyEntryFiles($state);
+                State::save($layout, $state);
+                $this->installGate();
+                if (!$layout->gateInstalled() || !$layout->gateHtaccessInstalled()) {
+                    throw new ReleaseException('Gate verification failed: the barrier files are not in place.');
+                }
+                testFailpointThrow('init_after_barrier');
+                Util::testHold('init_barrier_done');
+
+                // ---- Step 1b: PROVE the barrier is effective before any legacy
+                //      file is moved or removed. Nothing else is touched if this fails.
+                $state['stage'] = 'init_barrier_verify';
+                State::save($layout, $state);
+                $barrierProbe = $this->probeGate($layout, '/');
+                if (!$barrierProbe['ok']) {
                     throw new ReleaseException(
-                        'Both shared/config.local.php and legacy app/config/config.local.php exist with different contents; resolve manually.'
+                        'Barrier verification failed before migrating any legacy file: the installed gate did not return the closed maintenance response ('
+                        . $barrierProbe['error'] . '). No legacy config, upload or web-root file has been moved. Fix the cause and re-run init.'
                     );
                 }
-                $report['config'] = 'kept-shared';
-            } elseif (is_file($legacyConfig)) {
-                $contents = @file_get_contents($legacyConfig);
-                if (!is_string($contents) || trim($contents) === '') {
-                    throw new ReleaseException('Legacy config.local.php is unreadable or empty.');
+                $barrierStatus = $this->probeGate($layout, '/deploy-status.json');
+                if (!$barrierStatus['ok']) {
+                    throw new ReleaseException(
+                        'Barrier verification failed before migrating any legacy file: /deploy-status.json was not served honestly ('
+                        . $barrierStatus['error'] . '). No legacy config, upload or web-root file has been moved. Fix the cause and re-run init.'
+                    );
                 }
-                Util::writeFileAtomic($sharedConfig, $contents, 0640);
-                if (@file_get_contents($sharedConfig) !== $contents) {
-                    throw new ReleaseException('Failed to copy config.local.php to the shared location.');
+                if (Util::testFailpoint('fail_barrier_probe')) {
+                    throw new ReleaseException('Simulated barrier probe failure (test failpoint).');
                 }
-                @unlink($legacyConfig);
-                $report['config'] = 'migrated';
-            }
+                if (Util::testFailpoint('crash_during_init')) {
+                    exit(87);
+                }
 
-            // 2) Preserve real uploads under shared/uploads (outside the web root).
-            $legacyUploads = $layout->legacyUploads();
-            if (is_dir($legacyUploads)) {
-                foreach ($this->walkLegacyUploads($legacyUploads) as $relative) {
-                    $from = $legacyUploads . '/' . $relative;
-                    $to = $layout->sharedUploads() . '/' . $relative;
-                    if (is_link($from)) {
-                        throw new ReleaseException('Refusing to move symlink from uploads: ' . $relative);
+                // ---- Step 2: preserve the real config.local.php outside the web root
+                $state['stage'] = 'init_config';
+                State::save($layout, $state);
+                Util::testHold('init_config');
+                $report = $state['init'];
+                $report['config'] = $report['config'] ?? 'absent';
+                $legacyConfig = $layout->legacyConfig();
+                $sharedConfig = $layout->sharedConfig();
+                if (is_file($sharedConfig)) {
+                    if (is_file($legacyConfig) && @file_get_contents($legacyConfig) !== @file_get_contents($sharedConfig)) {
+                        throw new ReleaseException(
+                            'Both shared/config.local.php and legacy app/config/config.local.php exist with different contents; resolve manually.'
+                        );
                     }
-                    if (!is_file($from)) {
-                        continue;
+                    $report['config'] = 'kept-shared';
+                } elseif (is_file($legacyConfig)) {
+                    $contents = @file_get_contents($legacyConfig);
+                    if (!is_string($contents) || trim($contents) === '') {
+                        throw new ReleaseException('Legacy config.local.php is unreadable or empty.');
                     }
-                    if (is_file($to)) {
-                        if (@hash_file('sha256', $from) !== @hash_file('sha256', $to)) {
-                            throw new ReleaseException('Upload conflict between legacy and shared uploads: ' . $relative);
-                        }
-                        @unlink($from);
-                        continue;
+                    Util::writeFileAtomic($sharedConfig, $contents, 0640);
+                    if (@file_get_contents($sharedConfig) !== $contents) {
+                        throw new ReleaseException('Failed to copy config.local.php to the shared location.');
                     }
-                    Util::ensureDir(dirname($to), 0755);
-                    if (!@rename($from, $to)) {
-                        if (!@copy($from, $to) || @hash_file('sha256', $from) !== @hash_file('sha256', $to)) {
-                            throw new ReleaseException('Cannot move upload to shared storage: ' . $relative);
-                        }
-                        @unlink($from);
-                    }
-                    @chmod($to, 0644);
-                    $report['uploads_moved']++;
+                    $report['config'] = 'migrated';
                 }
-            }
+                if (!is_file($sharedConfig) && is_file($legacyConfig)) {
+                    throw new ReleaseException('shared/config.local.php is still missing after migration.');
+                }
+                $state['init'] = $report;
+                State::save($layout, $state);
+                testFailpointThrow('init_after_config');
 
-            // 3) Replace the legacy web root with the gate, keeping a backup snapshot.
-            $entries = [];
-            if (is_dir($layout->publicHtml())) {
-                foreach (scandir($layout->publicHtml()) ?: [] as $item) {
-                    if ($item === '.' || $item === '..') {
-                        continue;
-                    }
-                    if ($item === 'index.php' && $layout->gateInstalled()) {
-                        continue;
-                    }
-                    $entries[] = $item;
-                }
-            }
-            if ($entries !== []) {
-                $stamp = gmdate('Ymd\THis\Z');
-                $backup = $layout->backupDir() . '/legacy-public_html-' . $stamp;
-                Util::ensureDir($backup, 0755);
-                foreach ($entries as $item) {
-                    $from = $layout->publicHtml() . '/' . $item;
-                    $to = $backup . '/' . $item;
-                    if (!@rename($from, $to)) {
-                        if (is_dir($from) && !is_link($from)) {
-                            Util::copyTree($from, $to);
-                            Util::rrmdir($from);
-                        } else {
-                            if (!@copy($from, $to)) {
-                                throw new ReleaseException('Cannot back up legacy web root entry: ' . $item);
+                // ---- Step 3: preserve real uploads under shared/uploads -----------
+                $state['stage'] = 'init_uploads';
+                State::save($layout, $state);
+                Util::testHold('init_uploads');
+                $legacyUploads = $layout->legacyUploads();
+                $movedUploads = 0;
+                if (is_dir($legacyUploads)) {
+                    foreach ($this->walkLegacyUploads($legacyUploads) as $relative) {
+                        $from = $legacyUploads . '/' . $relative;
+                        $to = $layout->sharedUploads() . '/' . $relative;
+                        if (is_link($from)) {
+                            throw new ReleaseException('Refusing to move symlink from uploads: ' . $relative);
+                        }
+                        if (!is_file($from)) {
+                            continue;
+                        }
+                        if (is_file($to)) {
+                            if (@hash_file('sha256', $from) !== @hash_file('sha256', $to)) {
+                                throw new ReleaseException('Upload conflict between legacy and shared uploads: ' . $relative);
+                            }
+                            @unlink($from);
+                            continue;
+                        }
+                        Util::ensureDir(dirname($to), 0755);
+                        if (!@rename($from, $to)) {
+                            if (!@copy($from, $to) || @hash_file('sha256', $from) !== @hash_file('sha256', $to)) {
+                                throw new ReleaseException('Cannot move upload to shared storage: ' . $relative);
                             }
                             @unlink($from);
                         }
+                        @chmod($to, 0644);
+                        $movedUploads++;
                     }
                 }
-                $report['legacy_backup'] = $backup;
+                if ($movedUploads > 0 || !isset($state['init']['uploads_moved'])) {
+                    $state['init']['uploads_moved'] = (int) ($state['init']['uploads_moved'] ?? 0) + $movedUploads;
+                    State::save($layout, $state);
+                    $this->event('init_uploads_migrated', ['moved' => $state['init']['uploads_moved']]);
+                }
+                testFailpointThrow('init_after_uploads');
+                testFailpointThrow('init_during_uploads');
+
+                // ---- Step 4: snapshot then remove legacy web-root leftovers --------
+                $state['stage'] = 'init_legacy_webroot';
+                State::save($layout, $state);
+                Util::testHold('init_legacy_webroot');
+                $entries = [];
+                if (is_dir($layout->publicHtml())) {
+                    foreach (scandir($layout->publicHtml()) ?: [] as $item) {
+                        if ($item === '.' || $item === '..') {
+                            continue;
+                        }
+                        if ($item === 'index.php' || $item === '.htaccess') {
+                            // The barrier is already installed under these names.
+                            continue;
+                        }
+                        if ($item === '.well-known') {
+                            // ACME/TLS challenge directory: not legacy app content;
+                            // keep it in place so certificate renewal keeps working.
+                            continue;
+                        }
+                        $entries[] = $item;
+                    }
+                }
+                if ($entries !== []) {
+                    $backup = $state['init']['legacy_backup'] ?? null;
+                    if (!is_string($backup) || $backup === '' || !is_dir($backup)) {
+                        $stamp = gmdate('Ymd\THis\Z');
+                        $backup = $layout->backupDir() . '/legacy-public_html-' . $stamp;
+                        Util::ensureDir($backup, 0755);
+                        $state['init']['legacy_backup'] = $backup;
+                        State::save($layout, $state);
+                    }
+                    foreach ($entries as $item) {
+                        $from = $layout->publicHtml() . '/' . $item;
+                        $to = $backup . '/' . $item;
+                        if (is_link($from)) {
+                            @unlink($from);
+                            $state['init']['leftovers'] = array_merge($state['init']['leftovers'] ?? [], [$item . ' (symlink removed)']);
+                            continue;
+                        }
+                        if (is_dir($from)) {
+                            // Copy (resumable: fills in anything a previous
+                            // interrupted run did not finish copying) and verify
+                            // the backup before deleting the original.
+                            Util::copyTree($from, $to);
+                            if (!$this->backupCovers($from, $to)) {
+                                throw new ReleaseException('Legacy web root backup verification failed for: ' . $item);
+                            }
+                            Util::rrmdir($from);
+                        } else {
+                            if (!is_file($to) || @hash_file('sha256', $from) !== @hash_file('sha256', $to)) {
+                                if (!@copy($from, $to) || @hash_file('sha256', $from) !== @hash_file('sha256', $to)) {
+                                    throw new ReleaseException('Cannot back up legacy web root entry: ' . $item);
+                                }
+                            }
+                            if (@hash_file('sha256', $from) !== @hash_file('sha256', $to)) {
+                                throw new ReleaseException('Legacy web root backup verification failed for: ' . $item);
+                            }
+                            @unlink($from);
+                        }
+                        $state['init']['leftovers'] = array_merge($state['init']['leftovers'] ?? [], [$item]);
+                    }
+                    State::save($layout, $state);
+                }
+                testFailpointThrow('init_after_webroot');
+                if (Util::testFailpoint('crash_during_init_late')) {
+                    exit(87);
+                }
+
+                // ---- Step 5: prove the barrier is effective -----------------------
+                $state['stage'] = 'init_verify';
+                State::save($layout, $state);
+                Util::testHold('init_verify');
+                $probe = $this->probeGate($layout, '/');
+                if (!$probe['ok']) {
+                    throw new ReleaseException(
+                        'Gate verification failed: the installed barrier did not return the closed maintenance response ('
+                        . $probe['error'] . '). The site stays closed; fix the cause and re-run init.'
+                    );
+                }
+                $statusProbe = $this->probeGate($layout, '/deploy-status.json');
+                if (!$statusProbe['ok']) {
+                    throw new ReleaseException(
+                        'Gate verification failed: /deploy-status.json was not served honestly ('
+                        . $statusProbe['error'] . '). The site stays closed; fix the cause and re-run init.'
+                    );
+                }
+                $webroot = array_values(array_diff(scandir($layout->publicHtml()) ?: [], ['.', '..']));
+                sort($webroot);
+                $allowedWebroot = ['.htaccess', '.well-known', 'index.php'];
+                foreach ($webroot as $entry) {
+                    if (!in_array($entry, $allowedWebroot, true)) {
+                        throw new ReleaseException(
+                            'Web root still contains unexpected entries after init: ' . implode(', ', $webroot)
+                        );
+                    }
+                }
+                if (!in_array('.htaccess', $webroot, true) || !in_array('index.php', $webroot, true)) {
+                    throw new ReleaseException(
+                        'Web root is missing the gate files after init: ' . implode(', ', $webroot)
+                    );
+                }
+
+                // Only now (barrier installed, verified effective, and its backup
+                // verified) remove the legacy config copy if an identical copy
+                // exists in shared/. The shared copy is the single source of truth.
+                $legacyCfg = $layout->legacyConfig();
+                $sharedCfg = $layout->sharedConfig();
+                if (is_file($legacyCfg) && is_file($sharedCfg)
+                    && @hash_file('sha256', $legacyCfg) === @hash_file('sha256', $sharedCfg)) {
+                    @unlink($legacyCfg);
+                    $state['init']['legacy_config_removed'] = true;
+                }
+
+                // ---- Step 6: complete --------------------------------------------
+                $state['status'] = State::STATUS_CLOSED;
+                $state['stage'] = 'initialized';
+                $state['init']['complete'] = true;
+                $state['init']['completed_at'] = Util::now();
+                $state['last_deploy'] = [
+                    'result' => 'init',
+                    'at' => Util::now(),
+                    'config' => $state['init']['config'] ?? 'absent',
+                    'uploads_moved' => $state['init']['uploads_moved'] ?? 0,
+                ];
+                State::save($layout, $state);
+                $this->event('initialized', $state['init']);
+
+                return [
+                    'result' => 'initialized',
+                    'config' => $state['init']['config'] ?? 'absent',
+                    'uploads_moved' => $state['init']['uploads_moved'] ?? 0,
+                    'legacy_backup' => $state['init']['legacy_backup'] ?? null,
+                    'status' => $state['status'],
+                    'resumed' => $inProgress,
+                ];
+            } catch (\Throwable $e) {
+                if ($entered) {
+                    $this->recordFailure($layout, $e, 'init');
+                }
+                throw $e;
             }
-
-            // 4) Install the stable gate and its rewrite rules.
-            $this->installGate();
-
-            // 5) Persist closed initial state (no release is served).
-            $state = State::blank();
-            $state['stage'] = 'initialized';
-            $state['last_deploy'] = [
-                'result' => 'init',
-                'at' => Util::now(),
-                'config' => $report['config'],
-                'uploads_moved' => $report['uploads_moved'],
-            ];
-            State::save($layout, $state);
-            $this->event('initialized', $report);
-
-            $report['status'] = $state['status'];
-            return $report;
         } finally {
             State::releaseLock($lock);
         }
+    }
+
+    /**
+     * True when every file currently under $source has an identical copy under
+     * $backup (sha256). $backup may be a superset: this is what makes a
+     * crash-resumed backup safe after part of $source was already removed.
+     */
+    private function backupCovers(string $source, string $backup): bool
+    {
+        if (!is_dir($source) || !is_dir($backup)) {
+            return false;
+        }
+        foreach (Util::listFiles($source) as $relative) {
+            $expected = @hash_file('sha256', $source . '/' . $relative);
+            $actual = @hash_file('sha256', $backup . '/' . $relative);
+            if (!is_string($expected) || !is_string($actual) || $expected !== $actual) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Remove stale atomic-write temp files left in the shared directory by an
+     * interrupted init (they can contain a copy of the shared config).
+     */
+    private function cleanSharedTempFiles(): void
+    {
+        $dir = $this->layout->sharedDir();
+        if (!is_dir($dir)) {
+            return;
+        }
+        foreach (@scandir($dir) ?: [] as $item) {
+            if (preg_match('/\A\.config\.local\.php\.tmp\.[0-9]+\.[0-9a-f]+\z/', $item) === 1) {
+                @unlink($dir . '/' . $item);
+            }
+        }
+    }
+
+    /**
+     * Copy the existing legacy entry files (index.php / .htaccess) into the
+     * init backup before the barrier replaces them. Non-destructive: the
+     * originals stay untouched until the gate is written over them.
+     *
+     * @param array<string, mixed> $state
+     */
+    private function snapshotLegacyEntryFiles(array &$state): void
+    {
+        $layout = $this->layout;
+        $publicHtml = $layout->publicHtml();
+        $candidates = [];
+        $gate = @file_get_contents($layout->gateFile());
+        if (is_file($layout->gateFile()) && !(is_string($gate) && strpos($gate, 'GISOO_RELEASE_GATE') !== false)) {
+            $candidates[] = 'index.php';
+        }
+        $htaccess = @file_get_contents($layout->publicHtaccess());
+        if (is_file($layout->publicHtaccess()) && !(is_string($htaccess) && strpos($htaccess, 'GISOO_RELEASE_GATE_HTACCESS') !== false)) {
+            $candidates[] = '.htaccess';
+        }
+        if ($candidates === []) {
+            return;
+        }
+        $backup = $state['init']['legacy_backup'] ?? null;
+        if (!is_string($backup) || $backup === '' || !is_dir($backup)) {
+            $stamp = gmdate('Ymd\THis\Z');
+            $backup = $layout->backupDir() . '/legacy-public_html-' . $stamp;
+            Util::ensureDir($backup, 0755);
+            $state['init']['legacy_backup'] = $backup;
+        }
+        foreach ($candidates as $item) {
+            $from = $publicHtml . '/' . $item;
+            $to = $backup . '/' . $item;
+            if (is_file($to)) {
+                if (@hash_file('sha256', $from) !== @hash_file('sha256', $to)) {
+                    throw new ReleaseException('Legacy backup already holds a different ' . $item . '; refusing to overwrite the snapshot.');
+                }
+                continue;
+            }
+            $contents = @file_get_contents($from);
+            if (!is_string($contents)) {
+                throw new ReleaseException('Cannot read legacy web root entry before installing the barrier: ' . $item);
+            }
+            Util::writeFileAtomic($to, $contents, 0644);
+            if (@hash_file('sha256', $from) !== @hash_file('sha256', $to)) {
+                throw new ReleaseException('Cannot snapshot legacy web root entry before installing the barrier: ' . $item);
+            }
+        }
+        $state['init']['snapshotted'] = array_values(array_unique(array_merge($state['init']['snapshotted'] ?? [], $candidates)));
+    }
+
+    /**
+     * Run the real application health probe for a candidate release in an
+     * isolated PHP CLI child process (no web server involved, not reachable
+     * publicly). Verifies: app renders 200 with no Throwable/fatal, asset URLs
+     * pinned to the exact SHA, shared config loaded, DB connected and core
+     * tables readable.
+     *
+     * @return array{ok: bool, record: array<string, mixed>, reason: string}
+     */
+    private function runHealthCheck(string $sha): array
+    {
+        $layout = $this->layout;
+        $probe = dirname(__DIR__) . '/probe/health.php';
+        Util::testHold('health');
+        testFailpointThrow('before_health');
+        if (!is_file($probe)) {
+            $record = $this->healthRecord($sha, false, 'health_probe_missing_from_toolkit');
+            return ['ok' => false, 'record' => $record, 'reason' => 'health probe script is missing from the deploy toolkit'];
+        }
+        if (!function_exists('proc_open')) {
+            $record = $this->healthRecord($sha, false, 'proc_open_disabled');
+            return ['ok' => false, 'record' => $record, 'reason' => 'proc_open() is disabled; cannot run the pre-activation health check'];
+        }
+        $run = PhpProcess::runPhp(
+            [$probe, 'release', $sha, $layout->release($sha), $layout->sharedConfig(), $layout->sharedUploads()],
+            [],
+            60
+        );
+        $decoded = null;
+        if ($run['ok']) {
+            $position = strrpos($run['stdout'], 'GISOO_HEALTH_RESULT:');
+            if ($position !== false) {
+                $tail = substr($run['stdout'], $position + strlen('GISOO_HEALTH_RESULT:'));
+                $newline = strpos($tail, "\n");
+                $json = $newline === false ? $tail : substr($tail, 0, $newline);
+                $maybe = json_decode(trim($json), true);
+                if (is_array($maybe)) {
+                    $decoded = $maybe;
+                }
+            }
+            if (!is_array($decoded)) {
+                $reason = 'health probe produced no readable result';
+                return ['ok' => false, 'record' => $this->healthRecord($sha, false, $reason), 'reason' => $reason];
+            }
+        } else {
+            $reason = $run['timed_out']
+                ? 'health probe timed out'
+                : 'health probe process failed (exit ' . var_export($run['exit'], true) . '): '
+                    . Util::sanitizeError(trim($run['stderr'] . ' ' . $run['error'] . ' ' . $run['stdout']));
+            return ['ok' => false, 'record' => $this->healthRecord($sha, false, $reason), 'reason' => $reason];
+        }
+
+        // Guard against a probe reporting results for a different SHA.
+        if (($decoded['sha'] ?? null) !== $sha) {
+            $reason = 'health probe reported a different release SHA';
+            return ['ok' => false, 'record' => $this->healthRecord($sha, false, $reason), 'reason' => $reason];
+        }
+        $ok = ($decoded['ok'] ?? false) === true;
+        $record = [
+            'ok' => $ok,
+            'sha' => $sha,
+            'checked_at' => Util::now(),
+            'reason' => $ok ? null : Util::sanitizeError(
+                (string) ($decoded['error'] ?? 'health_checks_failed')
+                . ($decoded['throwable'] ? ' throwable=' . $decoded['throwable'] : '')
+                . ($decoded['fatal'] ? ' fatal=' . $decoded['fatal'] : '')
+            ),
+            'http_code' => isset($decoded['http_code']) ? (int) $decoded['http_code'] : null,
+            'has_html' => (bool) ($decoded['has_html'] ?? false),
+            'has_sha_assets' => (bool) ($decoded['has_sha_assets'] ?? false),
+            'config_source_ok' => (bool) ($decoded['config_source_ok'] ?? false),
+            'db_connected' => (bool) ($decoded['db_connected'] ?? false),
+            'db_query_ok' => (bool) ($decoded['db_query_ok'] ?? false),
+            'db_tables_ok' => (bool) ($decoded['db_tables_ok'] ?? false),
+            'elapsed_ms' => isset($decoded['elapsed_ms']) ? (int) $decoded['elapsed_ms'] : null,
+        ];
+        $reason = $ok ? '' : (string) ($record['reason'] ?? 'health_checks_failed');
+        return ['ok' => $ok, 'record' => $record, 'reason' => $reason];
+    }
+
+    /** @return array<string, mixed> */
+    private function healthRecord(string $sha, bool $ok, string $reason): array
+    {
+        return [
+            'ok' => $ok,
+            'sha' => $sha,
+            'checked_at' => Util::now(),
+            'reason' => Util::sanitizeError($reason),
+        ];
+    }
+
+    /**
+     * Run the installed gate in a PHP CLI child process (same code path as a
+     * web request, no web server or public endpoint involved).
+     *
+     * @return array{ok: bool, error: string, http_code: int, details: array<string, mixed>}
+     */
+    private function probeGate(Layout $layout, string $uri): array
+    {
+        $probe = dirname(__DIR__) . '/probe/health.php';
+        if (!is_file($probe)) {
+            return ['ok' => false, 'error' => 'gate probe script missing from the deploy toolkit', 'http_code' => 0, 'details' => []];
+        }
+        $run = PhpProcess::runPhp([$probe, 'gate', $layout->root(), $uri], [], 30);
+        if (!$run['ok']) {
+            $reason = $run['timed_out']
+                ? 'gate probe timed out'
+                : 'gate probe process failed (exit ' . var_export($run['exit'], true) . '): '
+                    . Util::sanitizeError(trim($run['stderr'] . ' ' . $run['error']));
+            return ['ok' => false, 'error' => $reason, 'http_code' => 0, 'details' => []];
+        }
+        $position = strrpos($run['stdout'], 'GISOO_GATE_RESULT:');
+        if ($position === false) {
+            return ['ok' => false, 'error' => 'gate probe produced no result', 'http_code' => 0, 'details' => []];
+        }
+        $tail = substr($run['stdout'], $position + strlen('GISOO_GATE_RESULT:'));
+        $newline = strpos($tail, "\n");
+        $json = $newline === false ? $tail : substr($tail, 0, $newline);
+        $decoded = json_decode(trim($json), true);
+        if (!is_array($decoded)) {
+            return ['ok' => false, 'error' => 'gate probe returned invalid JSON', 'http_code' => 0, 'details' => []];
+        }
+        return [
+            'ok' => ($decoded['ok'] ?? false) === true,
+            'error' => is_string($decoded['error'] ?? null) && $decoded['error'] !== ''
+                ? $decoded['error']
+                : (($decoded['ok'] ?? false) === true ? '' : 'gate probe reported failure'),
+            'http_code' => (int) ($decoded['http_code'] ?? 0),
+            'details' => $decoded,
+        ];
     }
 
     /**
@@ -177,6 +636,9 @@ final class ReleaseManager
             if ($state === null || !$layout->gateInstalled()) {
                 throw new ReleaseException('Release layout is not initialized. Run init first.');
             }
+            if (!State::initComplete($state)) {
+                throw new ReleaseException('init is incomplete. Resume init before preparing a release.');
+            }
             $existed = is_dir($layout->release($sha));
             if ($existed) {
                 Artifact::verifyRelease($layout->release($sha), $sha);
@@ -186,7 +648,7 @@ final class ReleaseManager
                     'status' => State::effectiveStatus($state['status'], true),
                 ];
             }
-            $problems = Capabilities::problems($layout, !isset($opts['artifact']) && !isset($opts['url']));
+            $problems = Capabilities::problems($layout, true);
             if ($problems !== []) {
                 throw new ReleaseException('Host capabilities insufficient: ' . implode(' | ', $problems));
             }
@@ -197,6 +659,7 @@ final class ReleaseManager
                 'sha' => $sha,
                 'tree_hash' => $manifest['tree_hash'] ?? null,
                 'file_count' => $manifest['file_count'] ?? null,
+                'provenance' => $this->provenanceSummary($manifest),
                 'status' => State::effectiveStatus($state['status'], true),
             ];
         } finally {
@@ -205,9 +668,12 @@ final class ReleaseManager
     }
 
     /**
-     * Full deploy: close, prepare, verify, activate — all under one lock.
-     * Any failure from closing onward leaves the site closed; it is never
-     * reopened automatically.
+     * Full deploy: close, prepare (with independent provenance proof), verify,
+     * health check (app + DB + SHA via an isolated CLI child process), and only
+     * then record the release active in one atomic state write.
+     *
+     * Any failure or interruption from the moment the site is closed leaves it
+     * closed (503). It is never reopened automatically.
      *
      * @param array<string, mixed> $opts
      * @return array<string, mixed>
@@ -224,6 +690,9 @@ final class ReleaseManager
             $state = State::load($layout);
             if ($state === null || !$layout->gateInstalled()) {
                 throw new ReleaseException('Release layout is not initialized. Run init first.');
+            }
+            if (!State::initComplete($state)) {
+                throw new ReleaseException('init is incomplete. Resume init before deploying.');
             }
             if ($state['status'] === State::STATUS_ACTIVE && $state['active_sha'] === $sha) {
                 throw new ReleaseException('Release ' . $sha . ' is already active.');
@@ -247,6 +716,7 @@ final class ReleaseManager
             $state['stage'] = 'preparing';
             $state['pending_sha'] = $sha;
             $state['last_error'] = null;
+            $state['health'] = null;
             if ($previousActive !== null && $previousActive !== $sha) {
                 $state['previous_sha'] = $previousActive;
             }
@@ -255,7 +725,9 @@ final class ReleaseManager
             $this->event('deploy_started', ['sha' => $sha]);
             Util::testHold('deploy_started');
 
-            $problems = Capabilities::problems($layout, !isset($opts['artifact']) && !isset($opts['url']));
+            // Provenance proof needs an HTTP client; the health check needs a
+            // PHP CLI child process. Both are probed, never assumed.
+            $problems = Capabilities::problems($layout, true, true);
             if ($problems !== []) {
                 throw new ReleaseException('Host capabilities insufficient: ' . implode(' | ', $problems));
             }
@@ -273,6 +745,8 @@ final class ReleaseManager
             $manifest = [];
             if (!$alreadyInstalled) {
                 $manifest = $this->prepareLocked($sha, $opts, $state, true);
+            } else {
+                $manifest = Artifact::verifyRelease($layout->release($sha), $sha);
             }
             testFailpointThrow('before_activate');
 
@@ -280,6 +754,7 @@ final class ReleaseManager
             $state['stage'] = 'activating';
             $state['staged_sha'] = $sha;
             State::save($layout, $state);
+            $this->event('activating', ['sha' => $sha]);
             Util::testHold('activating');
             if (Util::testFailpoint('during_activate')) {
                 throw new ReleaseException('Simulated failure during activation (test failpoint).');
@@ -291,7 +766,30 @@ final class ReleaseManager
             // Final integrity check of the installed release before the switch.
             $manifest = Artifact::verifyRelease($layout->release($sha), $sha);
 
+            // Pre-opening health check: real app render + DB + pinned SHA,
+            // executed in an isolated CLI child process. The release is NOT
+            // public while this runs (state is still activating/closed).
+            $state['stage'] = 'health_check';
+            State::save($layout, $state);
+            $health = $this->runHealthCheck($sha);
+            $state['health'] = $health['record'];
+            if (!$health['ok']) {
+                State::save($layout, $state);
+                throw new HealthCheckException('Pre-activation health check failed: ' . $health['reason']);
+            }
+            State::save($layout, $state);
+            $this->event('health_ok', ['sha' => $sha, 'elapsed_ms' => $health['record']['elapsed_ms'] ?? null]);
+            if (Util::testFailpoint('after_health')) {
+                throw new ReleaseException('Simulated failure after health check (test failpoint).');
+            }
+            if (Util::testFailpoint('crash_after_health')) {
+                exit(87);
+            }
+            Util::testHold('after_health');
+
+            // Single atomic state write: verified-healthy release becomes active.
             $state = $this->activateState($state, $sha, $previousActive);
+            $state['health'] = $health['record'];
             $state['last_deploy'] = [
                 'result' => 'success',
                 'sha' => $sha,
@@ -310,6 +808,8 @@ final class ReleaseManager
                 'stage' => $state['stage'],
                 'tree_hash' => $manifest['tree_hash'] ?? null,
                 'file_count' => $manifest['file_count'] ?? null,
+                'provenance' => $this->provenanceSummary($manifest),
+                'health' => $health['record'],
             ];
         } catch (\Throwable $e) {
             if ($entered) {
@@ -322,8 +822,12 @@ final class ReleaseManager
     }
 
     /**
-     * Verify an installed release and make it active. Verifies the target
-     * before touching state: an invalid target never disturbs a running site.
+     * Verify an installed release, run the pre-opening health check, then make
+     * it active. The target is verified and health-checked BEFORE any state
+     * change to serving, and the switch itself is one atomic state write.
+     *
+     * Any failure or interruption after entering activation leaves the site
+     * closed (503); it never auto-reopens.
      *
      * @return array<string, mixed>
      */
@@ -333,16 +837,22 @@ final class ReleaseManager
         if (!Util::isValidSha($sha)) {
             throw new UsageException('Invalid SHA.');
         }
+        $entered = false;
         $lock = State::acquireLock($layout, $isRollback ? 'rollback' : 'activate');
         try {
             $state = State::load($layout);
             if ($state === null || !$layout->gateInstalled()) {
                 throw new ReleaseException('Release layout is not initialized.');
             }
-            $problems = Capabilities::problems($layout, false);
+            if (!State::initComplete($state)) {
+                throw new ReleaseException('init is incomplete. Resume init before activating a release.');
+            }
+            $problems = Capabilities::problems($layout, false, true);
             if ($problems !== []) {
                 throw new ReleaseException('Host capabilities insufficient: ' . implode(' | ', $problems));
             }
+            // Verify the target before touching anything: an invalid target
+            // never disturbs a running site.
             try {
                 Artifact::verifyRelease($layout->release($sha), $sha);
             } catch (\Throwable $e) {
@@ -353,13 +863,61 @@ final class ReleaseManager
                 throw new ReleaseException('Release ' . $sha . ' is already active.');
             }
 
-            // Atomic activation: the whole switch is a single atomic state-file
-            // replacement. The gate reads the state file once per request and pins
-            // the request to whatever SHA it read, so requests see either the old
-            // release or the new one — never a closed window or a mix of both.
-            // If the write fails, the previous state file is untouched.
-            $old = $state['active_sha'];
-            $state = $this->activateState($state, $sha, State::isServing($state['status']) ? $old : null);
+            $previousActive = State::isServing($state['status']) ? $state['active_sha'] : null;
+            $old = $previousActive;
+
+            // Fail closed: enter the maintenance state first. From here on a
+            // failure or interruption leaves the site closed.
+            if ($previousActive !== null) {
+                $state['last_active_sha'] = $previousActive;
+            }
+            $state['status'] = State::STATUS_ACTIVATING;
+            $state['stage'] = 'activating';
+            $state['active_sha'] = null;
+            $state['pending_sha'] = $sha;
+            $state['staged_sha'] = $sha;
+            $state['health'] = null;
+            $state['last_error'] = null;
+            if ($previousActive !== null && $previousActive !== $sha) {
+                $state['previous_sha'] = $previousActive;
+            }
+            $state['closed_at'] = Util::now();
+            State::save($layout, $state);
+            $entered = true;
+            $this->event($isRollback ? 'rollback_started' : 'activation_started', ['sha' => $sha, 'from' => $old]);
+            Util::testHold('activating');
+            if (Util::testFailpoint('during_activate')) {
+                throw new ReleaseException('Simulated failure during activation (test failpoint).');
+            }
+            if (Util::testFailpoint('crash_during_activate')) {
+                exit(87);
+            }
+
+            // Final integrity check of the target before the switch.
+            $manifest = Artifact::verifyRelease($layout->release($sha), $sha);
+
+            // Pre-opening health check (app + DB + SHA) via isolated CLI child.
+            $state['stage'] = 'health_check';
+            State::save($layout, $state);
+            $health = $this->runHealthCheck($sha);
+            $state['health'] = $health['record'];
+            if (!$health['ok']) {
+                State::save($layout, $state);
+                throw new HealthCheckException('Pre-activation health check failed: ' . $health['reason']);
+            }
+            State::save($layout, $state);
+            $this->event('health_ok', ['sha' => $sha, 'elapsed_ms' => $health['record']['elapsed_ms'] ?? null]);
+            if (Util::testFailpoint('after_health')) {
+                throw new ReleaseException('Simulated failure after health check (test failpoint).');
+            }
+            if (Util::testFailpoint('crash_after_health')) {
+                exit(87);
+            }
+            Util::testHold('after_health');
+
+            // Single atomic write: verified-healthy release becomes active.
+            $state = $this->activateState($state, $sha, $old);
+            $state['health'] = $health['record'];
             if ($isRollback) {
                 $state['last_rollback'] = ['to' => $sha, 'from' => $old, 'at' => Util::now()];
             } else {
@@ -379,7 +937,14 @@ final class ReleaseManager
                 'from' => $old,
                 'status' => $state['status'],
                 'stage' => $state['stage'],
+                'provenance' => $this->provenanceSummary($manifest),
+                'health' => $health['record'],
             ];
+        } catch (\Throwable $e) {
+            if ($entered) {
+                $this->recordFailure($layout, $e, $isRollback ? 'rollback' : 'activate');
+            }
+            throw $e;
         } finally {
             State::releaseLock($lock);
         }
@@ -433,26 +998,39 @@ final class ReleaseManager
                 throw new ReleaseException('Release layout is not initialized.');
             }
             $actions = [];
-            if ($state['status'] === State::STATUS_DEPLOYING || $state['status'] === State::STATUS_ACTIVATING) {
-                // We hold the lock now, so the previous deploy process is gone.
+            if (in_array($state['status'], [State::STATUS_DEPLOYING, State::STATUS_ACTIVATING, State::STATUS_INITIALIZING], true)) {
+                // We hold the lock now, so the previous process is gone.
                 $interruptedStage = $state['stage'];
+                $wasInit = $state['status'] === State::STATUS_INITIALIZING;
                 $state['status'] = State::STATUS_FAILED;
                 $state['stage'] = 'recovered_from_interruption';
                 $state['active_sha'] = null;
                 $state['last_error'] = [
-                    'message' => 'Operation was interrupted before completion; site remains closed.',
+                    'message' => $wasInit
+                        ? 'init was interrupted before completion; the site remains closed. Re-run init with --legacy-drained-confirmed to finish.'
+                        : 'Operation was interrupted before completion; site remains closed.',
                     'stage' => $interruptedStage,
                     'operation' => 'recover',
                     'at' => Util::now(),
                 ];
-                $state['last_deploy'] = [
-                    'result' => 'interrupted',
-                    'sha' => $state['pending_sha'],
-                    'finished_at' => Util::now(),
-                ];
+                if ($wasInit) {
+                    if (is_array($state['init'] ?? null)) {
+                        $state['init']['complete'] = false;
+                        $state['init']['interrupted_stage'] = $interruptedStage;
+                        $state['init']['interrupted_at'] = Util::now();
+                    }
+                } else {
+                    $state['last_deploy'] = [
+                        'result' => 'interrupted',
+                        'sha' => $state['pending_sha'],
+                        'finished_at' => Util::now(),
+                    ];
+                }
                 State::save($layout, $state);
-                $this->event('recovered_interrupted_operation', ['pending_sha' => $state['pending_sha']]);
-                $actions[] = 'marked interrupted operation as failed (site stays closed)';
+                $this->event('recovered_interrupted_operation', ['pending_sha' => $state['pending_sha'], 'was_init' => $wasInit]);
+                $actions[] = $wasInit
+                    ? 'marked interrupted init as failed (site stays closed; resume with init --legacy-drained-confirmed)'
+                    : 'marked interrupted operation as failed (site stays closed)';
             }
             if ($cleanup && is_dir($layout->stagingDir())) {
                 $removed = 0;
@@ -632,6 +1210,8 @@ final class ReleaseManager
         if ($state === null) {
             return [
                 'initialized' => false,
+                'state_present' => false,
+                'init_complete' => false,
                 'gate_installed' => $gateInstalled,
                 'status' => 'uninitialized',
                 'stage' => 'uninitialized',
@@ -648,10 +1228,9 @@ final class ReleaseManager
             ];
         }
 
-        $status = $state['status'];
+        $status = State::effectiveStatus($state['status'], $lockHeld);
         $stage = $state['stage'];
-        if (($status === State::STATUS_DEPLOYING || $status === State::STATUS_ACTIVATING) && !$lockHeld) {
-            $status = 'interrupted';
+        if ($status === 'interrupted') {
             $stage = 'interrupted';
         }
 
@@ -669,11 +1248,24 @@ final class ReleaseManager
             }
         }
 
+        $initComplete = State::initComplete($state);
+        $health = is_array($state['health'] ?? null) ? $state['health'] : null;
+        $serving = $status === State::STATUS_ACTIVE
+            && $state['active_sha'] !== null
+            && $verified !== false
+            && State::healthMatches($state, $state['active_sha'])
+            && $gateInstalled
+            && $layout->gateHtaccessInstalled();
+
         return [
-            'initialized' => true,
+            'initialized' => $gateInstalled,
+            'state_present' => true,
+            'init_complete' => $initComplete,
             'gate_installed' => $gateInstalled,
+            'gate_htaccess_installed' => $layout->gateHtaccessInstalled(),
             'status' => $status,
             'stage' => $stage,
+            'serving' => $serving,
             'active_sha' => $state['active_sha'],
             'last_active_sha' => $state['last_active_sha'],
             'previous_sha' => $state['previous_sha'],
@@ -682,9 +1274,11 @@ final class ReleaseManager
             'lock_held' => $lockHeld,
             'active_release_verified' => $verified,
             'active_release_error' => $verifyError,
+            'health' => $health,
             'last_error' => $state['last_error'],
             'last_deploy' => $state['last_deploy'],
             'last_rollback' => $state['last_rollback'] ?? null,
+            'init' => $state['init'] ?? null,
             'revision' => $state['revision'],
             'updated_at' => $state['updated_at'],
             'activated_at' => $state['activated_at'],
@@ -710,11 +1304,13 @@ final class ReleaseManager
             $valid = false;
             $treeHash = null;
             $fileCount = null;
+            $provenance = null;
             try {
                 $manifest = Artifact::verifyRelease($releaseDir, $item);
                 $valid = true;
                 $treeHash = $manifest['tree_hash'];
                 $fileCount = $manifest['file_count'];
+                $provenance = $this->provenanceSummary($manifest);
             } catch (\Throwable $e) {
                 $valid = false;
             }
@@ -723,6 +1319,7 @@ final class ReleaseManager
                 'valid' => $valid,
                 'tree_hash' => $treeHash,
                 'file_count' => $fileCount,
+                'provenance' => $provenance,
             ];
         }
         usort($out, static fn (array $a, array $b): int => strcmp($a['sha'], $b['sha']));
@@ -741,6 +1338,7 @@ final class ReleaseManager
             'sha' => $sha,
             'tree_hash' => $manifest['tree_hash'],
             'file_count' => $manifest['file_count'],
+            'provenance' => $this->provenanceSummary($manifest),
         ];
     }
 
@@ -762,6 +1360,9 @@ final class ReleaseManager
             throw new ReleaseException('Release layout is not initialized.');
         }
         $effective = State::effectiveStatus($state['status'], State::isLockHeld($this->layout));
+        $localServing = $effective === State::STATUS_ACTIVE
+            && $state['active_sha'] !== null
+            && State::healthMatches($state, $state['active_sha']);
         $problems = [];
 
         $fetch = $this->httpGet($baseUrl . '/deploy-status.json');
@@ -778,12 +1379,20 @@ final class ReleaseManager
             if (($payload['active_sha'] ?? null) !== $state['active_sha']) {
                 $problems[] = 'public active_sha does not match local state';
             }
+            if (($payload['serving'] ?? null) !== $localServing) {
+                $problems[] = 'public serving flag (' . var_export($payload['serving'] ?? null, true) . ') does not match local serving state (' . var_export($localServing, true) . ')';
+            }
+            if (($payload['health_ok'] ?? null) !== $localServing) {
+                $problems[] = 'public health_ok flag does not match the verified-healthy serving state';
+            }
         }
 
         $home = $this->httpGet($baseUrl . '/');
-        if ($effective === State::STATUS_ACTIVE) {
+        if ($localServing) {
             if ($home['status'] !== 200) {
                 $problems[] = 'home page returned HTTP ' . $home['status'] . ' while active';
+            } elseif (is_string($state['active_sha']) && strpos($home['body'], '/assets/' . $state['active_sha'] . '/') === false) {
+                $problems[] = 'home page is not rendered from the active SHA (asset URLs not pinned to ' . $state['active_sha'] . ')';
             }
         } else {
             if ($home['status'] !== 503) {
@@ -794,7 +1403,9 @@ final class ReleaseManager
         return [
             'result' => $problems === [] ? 'ok' : 'failed',
             'local_status' => $effective,
+            'local_serving' => $localServing,
             'public_status' => is_array($payload) ? ($payload['status'] ?? null) : null,
+            'public_serving' => is_array($payload) ? ($payload['serving'] ?? null) : null,
             'active_sha' => $state['active_sha'],
             'home_http_status' => $home['status'],
             'problems' => $problems,
@@ -841,6 +1452,22 @@ final class ReleaseManager
             testFailpointThrow('after_download');
             Util::testHold('downloaded');
 
+            // Provenance: prove from an independent source (GitHub API commit
+            // tree) that this archive is exactly the commit <sha>'s tree.
+            // The archive name and a manifest derived from the same archive are
+            // NOT evidence of origin.
+            if ($hasState) {
+                $state['stage'] = 'verifying_provenance';
+                State::save($layout, $state);
+            }
+            Util::testHold('provenance');
+            $provenance = Provenance::verifyArchive($zipPath, $sha);
+            testFailpointThrow('after_provenance');
+            if ($hasState) {
+                $state['stage'] = 'provenance_verified';
+                State::save($layout, $state);
+            }
+
             if ($hasState) {
                 $state['stage'] = 'extracting';
                 State::save($layout, $state);
@@ -855,7 +1482,7 @@ final class ReleaseManager
                 if (Util::testFailpoint('during_extract')) {
                     throw new ReleaseException('Simulated failure during extraction (test failpoint).');
                 }
-            });
+            }, $provenance);
             Util::testHold('preparing');
 
             // Re-verify the staged tree from disk before installing.
@@ -939,6 +1566,26 @@ final class ReleaseManager
             return ['status' => (int) $m[1], 'body' => is_string($body) ? $body : ''];
         }
         throw new ReleaseException('No HTTP client available for smoke check.');
+    }
+
+    /**
+     * @param array<string, mixed> $manifest
+     * @return array<string, mixed>|null
+     */
+    private function provenanceSummary(array $manifest): ?array
+    {
+        $p = $manifest['provenance'] ?? null;
+        if (!is_array($p)) {
+            return null;
+        }
+        return [
+            'source' => $p['source'] ?? null,
+            'api_base' => $p['api_base'] ?? null,
+            'commit_sha' => $p['commit_sha'] ?? null,
+            'tree_sha' => $p['tree_sha'] ?? null,
+            'verified_at' => $p['verified_at'] ?? null,
+            'archive_sha256' => $p['archive_sha256'] ?? null,
+        ];
     }
 
     /**
@@ -1078,58 +1725,14 @@ final class ReleaseManager
         if (!is_string($slug) || preg_match('#\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z#', $slug) !== 1) {
             $slug = Artifact::REPO_SLUG_DEFAULT;
         }
-        $url = 'https://api.github.com/repos/' . $slug . '/commits/' . rawurlencode($ref);
-        $response = $this->httpGetGithub($url);
-        $sha = strtolower(trim($response['body']));
-        if (!Util::isValidSha($sha)) {
-            // Fall back to JSON parsing if we did not receive the raw SHA media type.
-            $data = json_decode($response['body'], true);
-            $sha = is_array($data) && is_string($data['sha'] ?? null) ? strtolower($data['sha']) : '';
-        }
+        $url = Http::apiBase() . '/repos/' . $slug . '/git/commits/' . rawurlencode($ref);
+        $response = Http::get($url, Http::apiHeaders());
+        $data = json_decode($response['body'], true);
+        $sha = is_array($data) && is_string($data['sha'] ?? null) ? strtolower($data['sha']) : '';
         if (!Util::isValidSha($sha)) {
             throw new ReleaseException('Cannot resolve ref to a commit SHA: ' . $ref . ' (HTTP ' . $response['status'] . ').');
         }
         return $sha;
-    }
-
-    /** @return array{status: int, body: string} */
-    private function httpGetGithub(string $url): array
-    {
-        $headers = ['Accept: application/vnd.github.sha', 'User-Agent: gisoo-release/1.0'];
-        if (function_exists('curl_init')) {
-            $ch = curl_init($url);
-            if ($ch !== false) {
-                curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-                curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-                curl_setopt($ch, CURLOPT_MAXREDIRS, 3);
-                curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 15);
-                curl_setopt($ch, CURLOPT_TIMEOUT, 30);
-                curl_setopt($ch, CURLOPT_FAILONERROR, false);
-                curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-                $body = curl_exec($ch);
-                $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-                $err = curl_error($ch);
-                curl_close($ch);
-                if ($body === false) {
-                    throw new ReleaseException('Cannot resolve ref: ' . Util::sanitizeError($err));
-                }
-                return ['status' => $code, 'body' => (string) $body];
-            }
-        }
-        if (filter_var(ini_get('allow_url_fopen'), FILTER_VALIDATE_BOOLEAN)) {
-            $ctx = stream_context_create([
-                'http' => ['timeout' => 30, 'follow_location' => 1, 'ignore_errors' => true, 'header' => implode("\r\n", $headers) . "\r\n"],
-                'https' => ['timeout' => 30, 'follow_location' => 1, 'ignore_errors' => true, 'header' => implode("\r\n", $headers) . "\r\n"],
-            ]);
-            $body = @file_get_contents($url, false, $ctx);
-            $statusLine = $http_response_header[0] ?? '';
-            $code = preg_match('#HTTP/\S+\s+(\d{3})#', (string) $statusLine, $m) === 1 ? (int) $m[1] : 0;
-            if (!is_string($body)) {
-                throw new ReleaseException('Cannot resolve ref: request failed.');
-            }
-            return ['status' => $code, 'body' => $body];
-        }
-        throw new ReleaseException('No HTTP client available to resolve refs.');
     }
 
     private function recordFailure(Layout $layout, \Throwable $e, string $operation): void
@@ -1140,7 +1743,11 @@ final class ReleaseManager
                 return;
             }
             $stage = $state['stage'];
-            if ($e instanceof VerificationException) {
+            if ($e instanceof HealthCheckException) {
+                $stage = 'health_check_failed';
+            } elseif ($e instanceof ProvenanceException) {
+                $stage = 'provenance_failed';
+            } elseif ($e instanceof VerificationException) {
                 $stage = 'verification_failed';
             }
             $state['status'] = State::STATUS_FAILED;
@@ -1156,6 +1763,13 @@ final class ReleaseManager
                 $state['last_deploy'] = [
                     'result' => 'failed',
                     'sha' => $state['pending_sha'],
+                    'finished_at' => Util::now(),
+                    'error' => Util::sanitizeError($e->getMessage()),
+                ];
+            } elseif ($operation === 'activate' || $operation === 'rollback') {
+                $state['last_rollback'] = ($operation === 'rollback' ? ($state['last_rollback'] ?? []) : ($state['last_rollback'] ?? [])) + [
+                    'result' => 'failed',
+                    'attempted_sha' => $state['pending_sha'],
                     'finished_at' => Util::now(),
                     'error' => Util::sanitizeError($e->getMessage()),
                 ];

@@ -39,15 +39,21 @@ if (PHP_SAPI !== 'cli') {
 
 require __DIR__ . '/lib/Util.php';
 require __DIR__ . '/lib/Layout.php';
+require __DIR__ . '/lib/Http.php';
 require __DIR__ . '/lib/State.php';
+require __DIR__ . '/lib/PhpProcess.php';
 require __DIR__ . '/lib/Capabilities.php';
+require __DIR__ . '/lib/Provenance.php';
 require __DIR__ . '/lib/Artifact.php';
 require __DIR__ . '/lib/ReleaseManager.php';
 
 use GisooRelease\Artifact;
 use GisooRelease\Capabilities;
+use GisooRelease\HealthCheckException;
 use GisooRelease\Layout;
 use GisooRelease\LockBusyException;
+use GisooRelease\PhpProcess;
+use GisooRelease\ProvenanceException;
 use GisooRelease\ReleaseException;
 use GisooRelease\ReleaseManager;
 use GisooRelease\UsageException;
@@ -111,11 +117,11 @@ $usage = <<<TXT
 Usage: php deploy/release.php <command> [options]
 
 Commands:
-  init                               One-time setup: create release layout, move config/uploads, install gate (site stays closed)
+  init --legacy-drained-confirmed --drain-note="..."   One-time setup: install+prove the closed gate barrier, migrate config/uploads (site stays closed)
   capabilities                       Check host filesystem/PHP capabilities required by the release flow
-  prepare   --sha=SHA                Download, verify and install a release without changing what is served
-  deploy    --sha=SHA                Full deploy: close, prepare, verify, activate
-  activate  --sha=SHA                Verify an installed release and make it active
+  prepare   --sha=SHA                Download, prove provenance, verify and install a release without changing what is served
+  deploy    --sha=SHA                Full deploy: close, prepare, verify, health-check (app+DB+SHA), then activate
+  activate  --sha=SHA                Verify, health-check and make an installed release active
   rollback  --sha=SHA                Same as activate, recorded as a rollback
   status                             Show honest state, lock status and active release integrity
   releases                           List installed releases and their verification status
@@ -146,18 +152,29 @@ try {
     $result = [];
     switch ($command) {
         case 'init':
-            $result = $manager->init();
+            $initOpts = [];
+            if (!empty($opts['legacy-drained-confirmed'])) {
+                $initOpts['legacy_drained_confirmed'] = true;
+                if (isset($opts['drain-note']) && is_string($opts['drain-note'])) {
+                    $initOpts['drain_note'] = $opts['drain-note'];
+                }
+            }
+            $result = $manager->init($initOpts);
             break;
 
         case 'capabilities':
-            $problems = Capabilities::problems($layout, true);
+            $problems = Capabilities::problems($layout, true, true);
+            $childPhp = PhpProcess::ping();
             $result = [
                 'result' => $problems === [] ? 'ok' : 'failed',
                 'php_version' => PHP_VERSION,
                 'zip_extension' => class_exists('ZipArchive'),
                 'flock' => function_exists('flock'),
+                'proc_open' => function_exists('proc_open'),
+                'child_php' => $childPhp,
                 'curl' => function_exists('curl_init'),
                 'allow_url_fopen' => filter_var(ini_get('allow_url_fopen'), FILTER_VALIDATE_BOOLEAN),
+                'provenance_source' => GisooRelease\Http::apiBase(),
                 'root' => $layout->root(),
                 'initialized' => $layout->initialized(),
                 'problems' => $problems,
@@ -242,6 +259,10 @@ try {
     gisoo_fail($e, $jsonMode, 3, 'lock_busy');
 } catch (UsageException $e) {
     gisoo_fail($e, $jsonMode, 2, 'usage_error');
+} catch (ProvenanceException $e) {
+    gisoo_fail($e, $jsonMode, 1, 'provenance_failed');
+} catch (HealthCheckException $e) {
+    gisoo_fail($e, $jsonMode, 1, 'health_check_failed');
 } catch (VerificationException $e) {
     gisoo_fail($e, $jsonMode, 1, 'verification_failed');
 } catch (ReleaseException $e) {
