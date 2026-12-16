@@ -1,0 +1,57 @@
+name: Pre-cutover readiness check
+on:
+  pull_request:
+    paths:
+      - 'tools/phase4b-precutover-check.php'
+      - '.github/workflows/precutover-check.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: ci-only-password
+          MARIADB_DATABASE: gisoo_disposable
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: zip, curl, pdo_mysql
+      - name: Set up disposable database and verified archive
+        run: |
+          set -euo pipefail
+          php -l tools/phase4b-precutover-check.php
+          d=/home/gisooahv/domains/gisooahvaz.ir/release-tool
+          root=/home/gisooahv/domains/gisooahvaz.ir
+          s=95c928bfa516d0aa269e7610b3dee81c0508c235
+          sudo mkdir -p "$d" "$root/app/config" && sudo chown -R "$(id -u):$(id -g)" /home/gisooahv
+          curl -fsSL "https://codeload.github.com/sarmad9281/gisoo-ahvaz/zip/$s" -o "$d/gisoo-ahvaz-$s.zip"
+          unzip -q "$d/gisoo-ahvaz-$s.zip" -d "$d"
+          chmod -R go-w "$d"
+          cp tools/phase4b-precutover-check.php "$d/preflight.php"
+          printf '%s\n' '<?php return ["db"=>["host"=>"127.0.0.1","port"=>3306,"name"=>"gisoo_disposable","user"=>"root","pass"=>"ci-only-password"]];' > "$root/app/config/config.local.php"
+          MYSQL_PWD=ci-only-password mysql -h 127.0.0.1 -u root gisoo_disposable < database/schema.sql
+          php "$d/preflight.php"
+          cat "$d/precutover.log"
+          php -r '$v=json_decode(file_get_contents($argv[1]),true); if (($v["result"]??"")!=="ok" || empty($v["artifact_verified"]) || empty($v["schema_ok"])) exit(1);' "$d/precutover.log"
+          test ! -e "$root/state/state.json"
+          cp "$d/precutover.log" /tmp/preflight-first.log
+          php "$d/preflight.php"
+          cmp "$d/precutover.log" /tmp/preflight-first.log
+          rm "$d/.precutover-once.lock"
+          MYSQL_PWD=ci-only-password mysql -h 127.0.0.1 -u root gisoo_disposable -e 'ALTER TABLE products DROP COLUMN inventory_version'
+          php "$d/preflight.php" && exit 1
+          grep -q 'schema_check_failed' "$d/precutover.log"
+          grep -q 'inventory_version: column missing' "$d/precutover.log"
+          test ! -e "$root/state/state.json"
