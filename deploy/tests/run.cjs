@@ -2638,6 +2638,43 @@ async function testRestoreLegacyAndExtras(registry) {
   check('restore-legacy refused while active', restoreActive.code !== 0, restoreActive.stdout);
   const closed = cli(['close', '--root=' + root, '--json']);
   check('close before restore', closed.code === 0);
+  // Missing/partial snapshots must not mutate config, uploads, gate, or state.
+  const statePath = path.join(root, 'state', 'state.json');
+  const savedState = fs.readFileSync(statePath, 'utf8');
+  const incompleteState = JSON.parse(savedState);
+  const recordedBackup = incompleteState.init.legacy_backup;
+  const gateBefore = fs.readFileSync(path.join(root, 'public_html', 'index.php'));
+  const configBefore = fs.readFileSync(path.join(root, 'shared', 'config.local.php'));
+  incompleteState.init.complete = false;
+  fs.writeFileSync(statePath, JSON.stringify(incompleteState));
+  const incompleteRestore = cli(['restore-legacy', '--root=' + root, '--json']);
+  check('restore refuses incomplete initialization without touching gate', incompleteRestore.code !== 0 &&
+    fs.readFileSync(path.join(root, 'public_html', 'index.php')).equals(gateBefore), incompleteRestore.stdout);
+  fs.writeFileSync(statePath, savedState);
+  for (const missing of ['index.php', '.htaccess']) {
+    const entry = path.join(recordedBackup, missing);
+    const saved = entry + '.test-saved';
+    fs.renameSync(entry, saved);
+    const refused = cli(['restore-legacy', '--root=' + root, '--json']);
+    check('restore refuses missing backup ' + missing, refused.code !== 0, refused.stdout);
+    check('refused restore preserves gate and shared config for ' + missing,
+      fs.readFileSync(path.join(root, 'public_html', 'index.php')).equals(gateBefore) &&
+      fs.readFileSync(path.join(root, 'shared', 'config.local.php')).equals(configBefore) &&
+      fs.existsSync(path.join(root, 'state', 'state.json')));
+    fs.renameSync(saved, entry);
+  }
+  const displacedBackup = recordedBackup + '.test-saved';
+  fs.renameSync(recordedBackup, displacedBackup);
+  const unrelatedBackup = path.join(root, 'backup', 'legacy-public_html-99999999T999999Z');
+  fs.mkdirSync(unrelatedBackup);
+  fs.writeFileSync(path.join(unrelatedBackup, 'index.php'), 'unrelated');
+  fs.writeFileSync(path.join(unrelatedBackup, '.htaccess'), 'unrelated');
+  const missingBackup = cli(['restore-legacy', '--root=' + root, '--json']);
+  check('restore refuses missing recorded backup even when another snapshot exists', missingBackup.code !== 0 &&
+    fs.readFileSync(path.join(root, 'public_html', 'index.php')).equals(gateBefore) &&
+    fs.readFileSync(path.join(root, 'shared', 'config.local.php')).equals(configBefore), missingBackup.stdout);
+  fs.rmSync(unrelatedBackup, { recursive: true });
+  fs.renameSync(displacedBackup, recordedBackup);
   const restore = cli(['restore-legacy', '--root=' + root, '--json']);
   check('restore-legacy succeeds', restore.code === 0 && restore.json && restore.json.result === 'restored-legacy', restore.stdout + restore.stderr);
   check('legacy config restored to app/config', fs.existsSync(path.join(root, 'app', 'config', 'config.local.php')) && fs.readFileSync(path.join(root, 'app', 'config', 'config.local.php'), 'utf8') === legacyConfigBefore);

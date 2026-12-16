@@ -2138,6 +2138,27 @@ final class ReleaseManager
             if (State::isServing($state['status'])) {
                 throw new ReleaseException('A release is active. Run `close` first so the site is in maintenance mode.');
             }
+            // Never choose a backup by filename or touch the gate/config/uploads
+            // before validating the snapshot belonging to this initialization.
+            // Incomplete init may not have captured the complete legacy tree.
+            if (!State::initComplete($state)) {
+                throw new ReleaseException('Cannot automatically restore an incomplete initialization; preserve the gate and investigate the snapshot manually.');
+            }
+            $backupDir = $state['init']['legacy_backup'] ?? null;
+            $backupRoot = realpath($layout->backupDir());
+            $realBackup = is_string($backupDir) ? realpath($backupDir) : false;
+            if (!is_string($backupRoot) || !is_string($realBackup)
+                || dirname($realBackup) !== $backupRoot || is_link((string) $backupDir)
+                || !str_starts_with(basename($realBackup), 'legacy-public_html-')) {
+                throw new ReleaseException('Recorded legacy backup is missing or unsafe; restore refused without changing the site.');
+            }
+            foreach (['index.php', '.htaccess'] as $entry) {
+                $file = $realBackup . '/' . $entry;
+                if (is_link($file) || !is_file($file) || !is_readable($file)) {
+                    throw new ReleaseException('Legacy backup entry is missing or unreadable: ' . $entry . '; restore refused without changing the site.');
+                }
+            }
+            $backupDir = $realBackup;
             $actions = [];
 
             // 1) Put config.local.php back where the legacy app expects it.
@@ -2189,17 +2210,6 @@ final class ReleaseManager
 
             // 3) Remove the gate and restore the most recent legacy web-root backup.
             $gateFiles = ['index.php', '.htaccess'];
-            $backupDir = null;
-            $backups = [];
-            if (is_dir($layout->backupDir())) {
-                foreach (scandir($layout->backupDir()) ?: [] as $item) {
-                    if (str_starts_with($item, 'legacy-public_html-') && is_dir($layout->backupDir() . '/' . $item)) {
-                        $backups[] = $item;
-                    }
-                }
-                sort($backups, SORT_STRING);
-                $backupDir = $backups === [] ? null : $layout->backupDir() . '/' . end($backups);
-            }
             foreach ($gateFiles as $file) {
                 $path = $layout->publicHtml() . '/' . $file;
                 if (is_file($path)) {
