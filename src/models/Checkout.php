@@ -41,7 +41,8 @@ final class Checkout
         if (!is_array($preview) || !is_string($preview['token'] ?? null) || !preg_match('/^[a-f0-9]{64}$/D', $preview['token'])) return null;
         $address = self::shippingPreviewAddress($preview['token'], $userId);
         $quote = self::shippingPreviewQuote($preview['token'], $userId);
-        if ($address === null || $quote === null || $quote['items'] === []) return null;
+        if ($address === null || $quote === null || $quote['items'] === [] || $quote['subtotal'] < 0 || $quote['shipping_toman'] < 0 || $quote['discount_toman'] > $quote['subtotal'] || !in_array($quote['shipping_method'], ['post', 'ahvaz_courier'], true)) return null;
+        foreach (['recipient_name','recipient_mobile','province','city','postal_code','address_line','note'] as $field) if (!isset($address[$field]) || !is_string($address[$field])) return null;
         return ['user_id' => $userId, 'token' => $preview['token'], 'address' => $address, 'quote' => $quote];
     }
 

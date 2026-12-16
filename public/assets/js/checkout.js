@@ -7,6 +7,9 @@
   const form=root.querySelector('[data-shipping-form]'), receipt=root.querySelector('[data-receipt-form]'); if(!form||!receipt) return;
   const one=root.querySelector('[data-step-one]'), two=root.querySelector('[data-step-two]'), input=receipt.elements.receipt, submit=receipt.querySelector('[type=submit]'), error=receipt.querySelector('[data-upload-error]'), preview=receipt.querySelector('[data-upload-preview]'), hint=receipt.querySelector('[data-upload-hint]');
   let discount=0, objectUrl=null;
+  const recipient=root.querySelector('[data-recipient-details]'); if(recipient && recipient.dataset.compact==='1') recipient.open=false;
+  const summaryDetails=root.querySelector('.checkout-summary-details'); if(summaryDetails && matchMedia('(min-width:768px)').matches) summaryDetails.open=true;
+  form.elements.coupon_code.addEventListener('input',()=>{discount=0;update();});
   const update=()=>{ const isAhvaz=form.elements.province.value==='خوزستان' && form.elements.city.value.trim()==='اهواز', cost=Number(isAhvaz?root.dataset.ahvaz:root.dataset.post), total=Number(root.dataset.subtotal)+cost-discount; root.querySelector('[data-live-shipping]').textContent=money(cost); root.querySelector('[data-live-discount]').textContent=money(discount); root.querySelector('[data-live-total]').textContent=money(total); root.querySelectorAll('[data-delivery]').forEach(b=>b.classList.toggle('is-selected',(b.dataset.delivery==='ahvaz')===isAhvaz)); };
   root.querySelectorAll('[data-delivery]').forEach(button=>button.addEventListener('click',()=>{ if(button.dataset.delivery==='ahvaz'){form.elements.province.value='خوزستان';form.elements.city.value='اهواز';} else {if(form.elements.city.value==='اهواز') form.elements.city.value='';form.elements.city.focus();} update(); }));
   ['province','city'].forEach(name=>form.elements[name].addEventListener('input',update));
