@@ -100,6 +100,22 @@ function public_upload_path(string $path): ?string
     if ($relativePath === '' || preg_match('#(?:^|/)\\.\\.(?:/|$)#', $relativePath) === 1) {
         return null;
     }
+    if (defined('GISOO_SHARED_UPLOADS')) {
+        $sharedPath = rtrim((string) constant('GISOO_SHARED_UPLOADS'), DIRECTORY_SEPARATOR);
+        if ($sharedPath === '' || is_link($sharedPath) || !is_dir($sharedPath)) {
+            return null;
+        }
+        $sharedRoot = realpath($sharedPath);
+        if (!is_string($sharedRoot)) {
+            return null;
+        }
+        $candidate = realpath($sharedRoot . DIRECTORY_SEPARATOR . $relativePath);
+        if (!is_string($candidate) || !is_file($candidate)
+            || !str_starts_with($candidate, rtrim($sharedRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR)) {
+            return null;
+        }
+        return $candidate;
+    }
     $candidates = [
         dirname(__DIR__) . '/public/uploads/' . $relativePath,
         dirname(__DIR__, 2) . '/public_html/uploads/' . $relativePath,

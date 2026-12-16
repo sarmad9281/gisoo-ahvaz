@@ -150,6 +150,18 @@ function extract_zip(string $zipFile, string $destDir): string {
     throw new RuntimeException('Extracted repo root not found');
 }
 
+// Refuse the old mutable path once the immutable release gate exists.
+$releaseState = $domainDir . '/state/state.json';
+$gateMarker = is_file($publicHtml . '/index.php')
+    ? strpos((string) @file_get_contents($publicHtml . '/index.php'), 'GISOO_RELEASE_GATE') !== false
+    : false;
+if (is_file($releaseState) || $gateMarker) {
+    $msg = 'REFUSED: immutable release layout is initialized at ' . $domainDir . '. Use deploy/release.php instead.';
+    log_line($msg);
+    fwrite(STDERR, $msg . PHP_EOL);
+    exit(2);
+}
+
 try {
     log_line('=== Gisoo deploy start ===');
 
@@ -171,11 +183,27 @@ try {
     $repoRoot = extract_zip($zipFile, $workDir);
     log_line('Repo root: ' . $repoRoot);
 
-    foreach (['public', 'src', 'config', 'database', 'docs'] as $needed) {
+    foreach (['public', 'src', 'config', 'database', 'docs', 'deploy/lib'] as $needed) {
         if (!is_dir($repoRoot . '/' . $needed)) {
             throw new RuntimeException('Missing folder in repo: ' . $needed);
         }
     }
+
+    require_once $repoRoot . '/deploy/lib/LegacyUploadProtection.php';
+    $protectionSource = $repoRoot . '/public/uploads/.htaccess';
+    $protectionContents = \GisooRelease\LegacyUploadProtection::readAndValidate($protectionSource); // fail before any in-place deletion
+    $protectionHash = hash('sha256', $protectionContents);
+    $uploadsSnapshot = \GisooRelease\LegacyUploadProtection::snapshotUploads($publicHtml . '/uploads');
+    $privateConfig = $appDir . '/config/config.local.php';
+    $privateConfigHash = is_file($privateConfig) ? @hash_file('sha256', $privateConfig) : null;
+    if (is_file($privateConfig) && !is_string($privateConfigHash)) {
+        throw new RuntimeException('Cannot verify private config before deploy; refusing to continue.');
+    }
+    // Install and verify the fail-closed policy before any in-place app/webroot mutation.
+    \GisooRelease\LegacyUploadProtection::install(
+        $protectionSource,
+        $publicHtml . '/uploads/.htaccess'
+    );
 
     // Deploy app (outside web root)
     log_line('Deploying app/src ...');
@@ -235,12 +263,22 @@ try {
         }
     }
 
-    // Ensure uploads protective files
-    if (is_file($repoRoot . '/public/uploads/.htaccess')) {
-        @copy($repoRoot . '/public/uploads/.htaccess', $publicHtml . '/uploads/.htaccess');
+    // Re-verify the exact policy installed before the in-place copy began.
+    $installedProtection = \GisooRelease\LegacyUploadProtection::readAndValidate($publicHtml . '/uploads/.htaccess');
+    if (!hash_equals($protectionHash, hash('sha256', $installedProtection))) {
+        throw new RuntimeException('Installed uploads protection differs from the validated source.');
     }
     if (is_file($repoRoot . '/public/uploads/.gitkeep') && !is_file($publicHtml . '/uploads/.gitkeep')) {
-        @copy($repoRoot . '/public/uploads/.gitkeep', $publicHtml . '/uploads/.gitkeep');
+        if (!copy($repoRoot . '/public/uploads/.gitkeep', $publicHtml . '/uploads/.gitkeep')
+            || @file_get_contents($publicHtml . '/uploads/.gitkeep') !== @file_get_contents($repoRoot . '/public/uploads/.gitkeep')) {
+            throw new RuntimeException('Cannot preserve the uploads placeholder file.');
+        }
+    }
+
+    \GisooRelease\LegacyUploadProtection::assertUploadsPreserved($uploadsSnapshot, $publicHtml . '/uploads');
+    if (is_string($privateConfigHash)
+        && (!is_file($privateConfig) || !hash_equals($privateConfigHash, (string) @hash_file('sha256', $privateConfig)))) {
+        throw new RuntimeException('Private config changed or disappeared during deploy.');
     }
 
     // Adjust entrypoint for DirectAdmin layout

@@ -132,7 +132,10 @@ jobs:
           run_test php tests/integration/phase4b-cart-merge.php
           run_test php tests/integration/phase4b-image-upload.php
           run_test php tests/integration/phase4b-image-commit-uncertainty.php
+          run_test php tests/integration/phase4b-shared-uploads.php
           run_test bash tests/integration/phase4b-deploy-preservation.sh
+          run_test php tests/integration/phase4b-legacy-deploy-protection.php
+          run_test bash tests/integration/phase4b-staging-target-guard.sh
           run_test sudo bash tests/integration/phase4b-uploads-htaccess.sh
 
       - name: Generate isolated browser upload fixtures

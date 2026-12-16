@@ -127,6 +127,37 @@ final class ProductImageStorage
 
     public static function storageDirectory(): string
     {
+        // PR #65 release gate stores uploads outside the web root and defines
+        // this constant for every application request. Never fall back to a
+        // public_html/uploads path in that layout: the gate only serves shared.
+        if (defined('GISOO_SHARED_UPLOADS')) {
+            $sharedPath = rtrim((string) constant('GISOO_SHARED_UPLOADS'), DIRECTORY_SEPARATOR);
+            if ($sharedPath === '' || is_link($sharedPath) || !is_dir($sharedPath) || !is_writable($sharedPath)) {
+                throw new RuntimeException('Shared uploads directory is missing or not writable; image changes are disabled.');
+            }
+            $sharedRoot = realpath($sharedPath);
+            if (!is_string($sharedRoot)) {
+                throw new RuntimeException('Shared uploads directory cannot be resolved safely.');
+            }
+            $documentRoot = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
+            if (is_string($documentRoot)
+                && ($sharedRoot === $documentRoot || str_starts_with($sharedRoot, rtrim($documentRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR))) {
+                throw new RuntimeException('Shared uploads must be outside the web root; image changes are disabled.');
+            }
+            $productsDirectory = $sharedRoot . DIRECTORY_SEPARATOR . 'products';
+            if (is_link($productsDirectory)
+                || (!is_dir($productsDirectory) && !@mkdir($productsDirectory, 0755, true) && !is_dir($productsDirectory))) {
+                throw new RuntimeException('Cannot create the private shared product-image directory.');
+            }
+            $resolvedProducts = realpath($productsDirectory);
+            if (!is_string($resolvedProducts)
+                || !str_starts_with($resolvedProducts, rtrim($sharedRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR)
+                || !is_writable($resolvedProducts)) {
+                throw new RuntimeException('Shared product-image directory failed its private-path check.');
+            }
+            return $resolvedProducts;
+        }
+
         $candidates = [];
         $documentRoot = rtrim((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''), DIRECTORY_SEPARATOR);
         if ($documentRoot !== '') {

@@ -1,5 +1,7 @@
 # Phase 4B deployment gates, uploads, and rollback
 
+For the proposed immutable SHA-based release method in PR #65, deployment-path differences, schema ordering, and a same-host disposable-staging procedure are documented in [`phase4b-release-compatibility.md`](phase4b-release-compatibility.md).
+
 ## Inventory migration
 
 `database/migrations/2026_12_12_0001_phase4b_inventory_version.sql` adds `products.inventory_version` as unsigned BIGINT, non-null, default 0. It checks `information_schema` and is safe to execute again on MySQL 5.7+; rows already present receive version 0. The fresh-install schema has the same column. The CI migration test uses a populated disposable database and exercises first apply, repeat apply, duplicate-column DDL failure, rollback, and data preservation.
