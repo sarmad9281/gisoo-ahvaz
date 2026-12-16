@@ -1,0 +1,39 @@
+name: One-shot capabilities verifier
+on:
+  pull_request:
+    paths:
+      - 'tools/phase4b-capabilities-once.php'
+      - '.github/workflows/capabilities-once-test.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: zip
+      - name: Test verified archive and tampering rejection
+        run: |
+          set -euo pipefail
+          php -l tools/phase4b-capabilities-once.php
+          d=/home/gisooahv/domains/gisooahvaz.ir/release-tool
+          s=95c928bfa516d0aa269e7610b3dee81c0508c235
+          sudo mkdir -p "$d" && sudo chown -R "$(id -u):$(id -g)" /home/gisooahv
+          curl -fsSL "https://codeload.github.com/sarmad9281/gisoo-ahvaz/zip/$s" -o "$d/gisoo-ahvaz-$s.zip"
+          unzip -q "$d/gisoo-ahvaz-$s.zip" -d "$d"
+          chmod -R go-w "$d"
+          cp tools/phase4b-capabilities-once.php "$d/probe.php"
+          php "$d/probe.php" || true
+          grep -q 'Archive and tool files verified' "$d/capabilities.log"
+          test -d /home/gisooahv/domains/gisooahvaz.ir/state
+          test ! -f /home/gisooahv/domains/gisooahvaz.ir/state/state.json
+          cp "$d/capabilities.log" /tmp/first-probe.log
+          php "$d/probe.php"
+          cmp /tmp/first-probe.log "$d/capabilities.log"
+          rm "$d/.capabilities-once.lock"
+          echo tamper >> "$d/gisoo-ahvaz-$s/deploy/release.php"
+          php "$d/probe.php" && exit 1
+          grep -q 'Tool files differ from verified archive' "$d/capabilities.log"
