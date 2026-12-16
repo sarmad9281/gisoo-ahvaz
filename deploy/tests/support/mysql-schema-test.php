@@ -355,6 +355,10 @@ try {
     if ($extractCode !== 0) {
         throw new RuntimeException('Cannot extract pre-4B baseline: ' . implode("\n", $extractOut));
     }
+    $baselineSchema = (string) file_get_contents($baseline . '/database/schema.sql');
+    if (str_contains($baselineSchema, '`inventory_version`')) {
+        throw new RuntimeException('Pre-4B baseline unexpectedly contains inventory_version');
+    }
     runSqlFile($pdo, $baseline . '/database/schema.sql');
 
     // ---- A) baseline release vs real MySQL schema ----
