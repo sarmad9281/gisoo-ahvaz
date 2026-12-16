@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+if (!class_exists('Jalali', false)) require_once __DIR__ . '/Jalali.php';
+
 /** Coupon validation, administration, and current-read evaluation. */
 final class Coupon
 {
@@ -50,7 +52,7 @@ final class Coupon
 
     public static function serverNow(PDO $pdo): string
     {
-        $stmt=$pdo->prepare("SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i')"); $stmt->execute(); return (string)$stmt->fetchColumn();
+        $stmt=$pdo->prepare("SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i')"); $stmt->execute(); return Jalali::formatDateTime((string)$stmt->fetchColumn(), true, true);
     }
 
     private static function integer(mixed $value, int $min, int $max, string $message): int
@@ -63,14 +65,7 @@ final class Coupon
 
     private static function date(mixed $raw): ?string
     {
-        if (!is_string($raw) && $raw !== null) throw new DomainException('تاریخ واردشده معتبر نیست.');
-        $raw=trim((string)$raw); if ($raw==='') return null;
-        if (str_contains($raw, "\0")) throw new DomainException('تاریخ واردشده معتبر نیست.');
-        foreach (['!Y-m-d\\TH:i','!Y-m-d\\TH:i:s','!Y-m-d H:i','!Y-m-d H:i:s'] as $format) {
-            $date=DateTimeImmutable::createFromFormat($format,$raw); $errors=DateTimeImmutable::getLastErrors();
-            if ($date !== false && ($errors === false || ($errors['warning_count'] === 0 && $errors['error_count'] === 0)) && $date->format(substr($format,1)) === $raw) return $date->format('Y-m-d H:i:s');
-        }
-        throw new DomainException('تاریخ واردشده معتبر نیست.');
+        return Jalali::parseDateTime($raw);
     }
 
     public static function save(PDO $pdo, array $input): int

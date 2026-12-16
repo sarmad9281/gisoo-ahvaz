@@ -40,9 +40,8 @@ final class AppConfig
         }
 
         $timezone = self::get('app.timezone', 'Asia/Tehran');
-        if (is_string($timezone) && $timezone !== '') {
-            date_default_timezone_set($timezone);
-        }
+        if (!is_string($timezone) || $timezone === '' || !in_array($timezone, timezone_identifiers_list(), true)) $timezone = 'Asia/Tehran';
+        date_default_timezone_set($timezone);
     }
 
     /** مسیر فایل کانفیگی که واقعاً بارگذاری شد (برای بررسی سلامت انتشار). */

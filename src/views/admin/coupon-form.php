@@ -9,10 +9,12 @@
     <div class="admin-grid"><div><label class="admin-label">مقدار تخفیف</label><input class="admin-input" name="value" inputmode="numeric" value="<?= e((string)$coupon['value']) ?>" required></div>
     <div><label class="admin-label">حداقل خرید (تومان)</label><input class="admin-input" name="min_order_toman" inputmode="numeric" value="<?= e((string)$coupon['min_order_toman']) ?>"></div>
     <div><label class="admin-label">سقف استفاده (خالی = نامحدود)</label><input class="admin-input" name="max_uses" inputmode="numeric" value="<?= e((string)($coupon['max_uses'] ?? '')) ?>"></div></div>
-    <p class="admin-hint">زمان فعلی سرور: <span dir="ltr"><?= e($serverNow) ?></span></p>
-    <div class="admin-grid"><div><label class="admin-label">زمان شروع</label><input class="admin-input" type="datetime-local" name="starts_at" step="1" value="<?= e($coupon['starts_at'] ? str_replace(' ','T',$coupon['starts_at']) : '') ?>"></div>
-    <div><label class="admin-label">زمان پایان</label><input class="admin-input" type="datetime-local" name="ends_at" step="1" value="<?= e($coupon['ends_at'] ? str_replace(' ','T',$coupon['ends_at']) : '') ?>"></div></div>
+<p class="admin-hint">زمان فعلی (به وقت تهران): <?= e($serverNow) ?></p>
+<?php foreach (['starts_at'=>'زمان شروع','ends_at'=>'زمان پایان'] as $pickerName=>$pickerLabel):
+    $pickerValue=$coupon[$pickerName] ?? null; $pickerRequired=false; $pickerPairWith=$pickerName==='ends_at' ? 'starts_at' : null;
+    require __DIR__ . '/../partials/jalali-picker-field.php';
+endforeach; ?>
     <?php if ($editing): ?><p>تعداد استفاده فعلی: <?= e(fa_num((int)$coupon['used_count'])) ?></p><?php endif; ?>
     <label class="admin-label"><input type="checkbox" name="is_active" value="1" <?= (int)$coupon['is_active'] ? 'checked' : '' ?>> کد فعال است</label>
-    <div class="admin-actions"><button class="admin-button">ذخیره کد تخفیف</button></div>
+    <div class="admin-actions"><button type="submit" class="admin-button">ذخیره کد تخفیف</button></div>
 </form></section>

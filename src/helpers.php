@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+if (!class_exists('Jalali', false)) require_once __DIR__ . '/models/Jalali.php';
+
 /**
  * هلپرهای عمومی — گیسو بیوتی (فاز ۰)
  */
@@ -22,6 +24,10 @@ function fa_num(mixed $value): string
     ];
     return strtr((string) $value, $map);
 }
+
+function fa_date(?string $value, bool $withMonthName = false): string { return Jalali::formatDate($value, $withMonthName); }
+function fa_datetime(?string $value, bool $withWeekday = false, bool $withMonthName = true): string { return Jalali::formatDateTime($value, $withWeekday, $withMonthName); }
+function fa_year(): string { return Jalali::toPersianDigits(Jalali::currentYear()); }
 
 /** فرمت قیمت به تومان با ارقام فارسی، مثلاً: ۱٬۲۵۰٬۰۰۰ تومان */
 function toman(int|float $amount): string

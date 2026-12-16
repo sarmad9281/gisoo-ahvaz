@@ -2,24 +2,20 @@
 
 declare(strict_types=1);
 
+if (!class_exists('Jalali', false)) require_once __DIR__ . '/Jalali.php';
+
 /** Transactional management of homepage content. */
 final class HomepageAdmin
 {
     public static function serverNow(PDO $pdo): string
     {
-        $s=$pdo->prepare("SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i')"); $s->execute(); return (string)$s->fetchColumn();
+        $s=$pdo->prepare("SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i')"); $s->execute(); return Jalali::formatDateTime((string)$s->fetchColumn(), true, true);
     }
     public static function parseDateTime(mixed $raw): ?string
     {
-        if ($raw === null || $raw === '') return null;
-        if (!is_string($raw) || str_contains($raw, "\0")) throw new DomainException('تاریخ معتبر نیست.');
-        $raw=trim($raw); if ($raw==='') return null;
-        foreach (['!Y-m-d\\TH:i','!Y-m-d\\TH:i:s','!Y-m-d H:i','!Y-m-d H:i:s'] as $format) {
-            $date=DateTimeImmutable::createFromFormat($format,$raw); $errors=DateTimeImmutable::getLastErrors();
-            if ($date && ($errors===false || (!$errors['warning_count'] && !$errors['error_count'])) && $date->format(substr($format,1))===$raw) return $date->format('Y-m-d H:i:s');
-        }
-        throw new DomainException('تاریخ معتبر نیست.');
+        return Jalali::parseDateTime($raw);
     }
+
     public static function normalizeSortOrder(mixed $raw): int
     {
         if ($raw===null || $raw==='') return 0;

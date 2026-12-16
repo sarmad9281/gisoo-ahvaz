@@ -12,7 +12,7 @@ $id = (int) $order['id'];
 </header>
 <?php if (is_string($notice) && $notice !== ''): ?><div class="admin-notice" role="status"><?= e($notice) ?></div><?php endif; ?>
 <section class="admin-card" style="overflow-wrap:anywhere">
-    <p><strong>تاریخ:</strong> <span dir="ltr"><?= e($order['created_at']) ?></span></p>
+    <p><strong>تاریخ:</strong> <?= e(fa_datetime($order['created_at'], true, true)) ?></p>
     <p><strong>وضعیت سفارش:</strong> <span class="admin-status"><?= e($statuses[$order['status']] ?? $order['status']) ?></span></p>
     <p><strong>وضعیت پرداخت:</strong> <?= e($payments[$order['payment_status']] ?? $order['payment_status']) ?></p>
     <p><strong>وضعیت موجودی:</strong> <?= e($stock[$order['stock_state']] ?? 'ثبت نشده') ?></p>

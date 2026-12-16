@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+if (!class_exists('Jalali', false)) require_once __DIR__ . '/Jalali.php';
+
 final class OrderQuoteChangedException extends RuntimeException
 {
 }
@@ -360,7 +362,7 @@ final class Order
     {
         $check = $pdo->prepare('SELECT 1 FROM `orders` WHERE `order_no` = :order_no LIMIT 1');
         for ($attempt = 0; $attempt < 5; $attempt++) {
-            $orderNo = 'GS-' . gmdate('Ymd') . '-' . strtoupper(bin2hex(random_bytes(4)));
+            $orderNo = 'GS-' . Jalali::todayYmd() . '-' . strtoupper(bin2hex(random_bytes(4)));
             $check->execute([':order_no' => $orderNo]);
             if ($check->fetchColumn() === false) {
                 return $orderNo;

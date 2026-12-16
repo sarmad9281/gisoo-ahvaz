@@ -20,6 +20,7 @@ if ((PHP_SAPI === 'cli-server' || PHP_SAPI === 'cli') && (bool) config('app.debu
     ini_set('display_errors', '0');
 }
 
+require_once $basePath . '/src/models/Jalali.php';
 require $basePath . '/src/db.php';
 require $basePath . '/src/sample_data.php';
 require $basePath . '/src/models/SettingsOrderLock.php';

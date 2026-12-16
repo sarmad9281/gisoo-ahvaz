@@ -22,7 +22,7 @@ $statusLabels = ['pending'=>'در انتظار بررسی','awaiting_payment'=>'
         <?php else: ?>
             <div class="account-order-list">
                 <?php foreach ($recentOrders as $order): ?>
-                    <a class="account-order-row" href="<?= e(url('/account/orders/' . (int) $order['id'])) ?>"><span><strong><?= e($order['order_no']) ?></strong><small><?= e($order['created_at']) ?></small></span><span><?= e($statusLabels[$order['status']] ?? 'در حال بررسی') ?></span><strong><?= e(toman((int) $order['total_toman'])) ?></strong></a>
+                    <a class="account-order-row" href="<?= e(url('/account/orders/' . (int) $order['id'])) ?>"><span><strong><?= e($order['order_no']) ?></strong><small><?= e(fa_datetime($order['created_at'])) ?></small></span><span><?= e($statusLabels[$order['status']] ?? 'در حال بررسی') ?></span><strong><?= e(toman((int) $order['total_toman'])) ?></strong></a>
                 <?php endforeach; ?>
             </div>
         <?php endif; ?>

@@ -57,6 +57,7 @@ final class Database
                 $options[PDO::ATTR_TIMEOUT] = (int) config('db.timeout', 5);
             }
             self::$pdo = new PDO($dsn, $user, $pass, $options);
+            if (str_starts_with($dsn, 'mysql:')) self::$pdo->exec("SET time_zone = '+03:30'");
         } catch (PDOException $e) {
             error_log('Gisoo DB connection failed (' . get_class($e) . ').');
             self::$pdo = null;
