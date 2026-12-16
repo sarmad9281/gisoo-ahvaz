@@ -24,6 +24,7 @@ jobs:
           d=$root/release-tool
           s=2db697f9330ba6a4e04990408f978d38256383fb
           sudo mkdir -p "$d" "$root/public_html" && sudo chown -R "$(id -u):$(id -g)" /home/gisooahv
+          chmod 755 "$d"
           echo unchanged > "$root/public_html/sentinel"
           cp tools/phase4b-install-release-tool.php "$d/install.php"
           php "$d/install.php" || { cat "$d/toolkit-install.log"; echo "::error::$(tr "\n" " " < "$d/toolkit-install.log")"; exit 1; }
