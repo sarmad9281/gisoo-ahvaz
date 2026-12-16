@@ -1,7 +1,7 @@
 /* Customer account pages: RTL, mobile-first and private-data friendly. */
 .account-page { width: min(100%, 980px); min-width: 0; padding: 24px 0 48px; color: #322a38; }
 .account-heading { margin-bottom: 20px; }
-.account-heading .eyebrow { display: block; margin-bottom: 5px; color: #8d4cbf; font-size: 12px; font-weight: 800; }
+.account-heading .eyebrow { display: block; margin-bottom: 5px; background: #EDE3F7; color: #63408A; font-size: 12px; font-weight: 800; }
 .account-heading h1 { margin: 0; font-size: clamp(23px, 6vw, 34px); line-height: 1.45; overflow-wrap: anywhere; }
 .account-heading p { margin: 5px 0 0; color: #82727d; font-size: 13px; line-height: 1.9; }
 .account-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin: 0 0 20px; padding: 6px; border: 1px solid #e7dcf0; border-radius: 17px; background: rgba(255,255,255,.78); }

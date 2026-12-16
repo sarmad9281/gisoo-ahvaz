@@ -166,7 +166,7 @@ ul { margin: 0; padding: 0; list-style: none; }
     position: sticky;
     top: 0;
     z-index: 100;
-    background: rgba(252, 253, 250, .85);
+    background: rgba(251, 249, 252, .85);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
     border-bottom: 1px solid var(--border);
@@ -619,7 +619,7 @@ ul { margin: 0; padding: 0; list-style: none; }
     inset: 0;
     display: grid;
     place-items: center;
-    background: rgba(252, 253, 250, .72);
+    background: rgba(251, 249, 252, .72);
     backdrop-filter: blur(2px);
     font-weight: 900;
     font-size: 18px;
@@ -1229,7 +1229,7 @@ html.has-js .storefront .toast-region .flash::after {
     padding: 0;
     border: 0;
     background: transparent;
-    color: #893dc4;
+    color: #6D4894;
     font: inherit;
     font-size: 19px;
     font-weight: 900;
