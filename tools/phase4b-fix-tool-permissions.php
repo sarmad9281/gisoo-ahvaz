@@ -9,8 +9,9 @@ $lock = @fopen($dir . '/.fix-tool-permissions-once.lock', 'x');
 if ($lock === false) { exit(0); }
 fclose($lock);
 ob_start();
-register_shutdown_function(static function () use ($dir): void {
-    if (ob_get_level() === 0) { return; }
+$repairComplete = false;
+register_shutdown_function(static function () use ($dir, &$repairComplete): void {
+    if ($repairComplete || ob_get_level() === 0) { return; }
     $output = (string) ob_get_contents();
     $last = error_get_last();
     if ($last !== null && in_array($last['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
@@ -64,6 +65,7 @@ try {
     // Keep the permission-repair log independent from the probe shutdown log.
     file_put_contents($dir . '/permissions-fix.log', (string) ob_get_contents(), LOCK_EX);
     ob_end_clean();
+    $repairComplete = true;
     require $probe;
 } catch (Throwable $e) {
     echo 'REFUSED: ' . $e->getMessage() . "\n";
