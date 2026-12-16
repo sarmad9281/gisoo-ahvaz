@@ -28,7 +28,7 @@ $wishlistProductName = (string) $product['name'];
         <div class="product-detail">
             <!-- گالری -->
             <div class="product-gallery reveal">
-                <div class="product-gallery__main">
+                <div class="product-gallery__main<?= str_ends_with(strtolower((string) $mainImage['path']), '.svg') ? ' product-gallery__main--svg' : '' ?>">
                     <img src="<?= e(asset((string) $mainImage['path'])) ?>" alt="<?= e($mainImage['alt'] ?? $product['name']) ?>">
                     <?php require __DIR__ . '/../partials/wishlist-button.php'; ?>
                     <span class="product-card__badges">
@@ -54,8 +54,8 @@ $wishlistProductName = (string) $product['name'];
             </div>
 
             <!-- اطلاعات محصول -->
-            <div class="product-info reveal">
-                <span class="product-info__brand"><?= e($product['brand'] ?? '') ?></span>
+            <div class="product-info">
+                <?php if (trim((string) ($product['brand'] ?? '')) !== ''): ?><span class="product-info__brand"><?= e($product['brand']) ?></span><?php endif; ?>
                 <h1 class="product-info__title"><?= e($product['name']) ?></h1>
 
                 <div class="product-info__meta">
@@ -70,12 +70,12 @@ $wishlistProductName = (string) $product['name'];
                     <?php endif; ?>
                 </div>
 
-                <p class="product-info__short"><?= e($product['short_description'] ?? '') ?></p>
+                <?php if (trim((string) ($product['short_description'] ?? '')) !== ''): ?><p class="product-info__short"><?= e($product['short_description']) ?></p><?php endif; ?>
 
                 <div class="product-info__price">
                     <?php if ($discount > 0): ?>
                         <del class="price-old"><?= toman((int) $product['price_toman']) ?></del>
-                        <span class="badge badge--discount"><?= fa_num($discount) ?>٪</span>
+                        <span class="badge badge--discount"><?= fa_num($discount) ?>٪ تخفیف</span>
                     <?php endif; ?>
                     <span class="price-now price-now--lg"><?= toman($price) ?></span>
                 </div>
@@ -137,17 +137,18 @@ $wishlistProductName = (string) $product['name'];
         </div>
 
         <!-- توضیحات -->
+        <?php if (trim((string) ($product['description'] ?? '')) !== ''): ?>
         <section class="product-desc reveal">
             <h2>توضیحات محصول</h2>
-            <p><?= e($product['description'] ?? '') ?></p>
+            <p><?= nl2br(e(trim((string) $product['description'])), false) ?></p>
         </section>
+        <?php endif; ?>
 
         <!-- محصولات مرتبط -->
         <?php if ($related !== []): ?>
             <section class="section">
                 <div class="section__head reveal">
                     <div>
-                        <span class="section__eyebrow">پیشنهاد گیسو</span>
                         <h2 class="section__title">محصولات مرتبط</h2>
                     </div>
                 </div>
