@@ -45,6 +45,9 @@ function cart(PDO $pdo, int $user, int $product, string $session): void {
     $stmt = $pdo->prepare('INSERT INTO cart_items(cart_id,product_id,quantity,unit_price_toman) VALUES(?,?,1,100)');
     $stmt->execute([(int) $pdo->lastInsertId(), $product]);
 }
+ini_set('session.use_cookies', '0');
+session_id('phase4ccheckouttest');
+session_start();
 $pdo = conn(); Database::$connection = $pdo;
 $category = $product = 0; $users = []; $orders = [];
 try {
@@ -69,7 +72,8 @@ try {
     cart($pdo, $users[0], $product, 'phase4c-user-1');
     $_SESSION = ['user_id' => $users[0]];
     $pdo->prepare('UPDATE categories SET is_active=0 WHERE id=?')->execute([$category]);
-    check(Checkout::cartSummary()['items'] === [], 'Inactive category allowed in summary.');
+    $summary = Checkout::cartSummary();
+    check($summary['items'] === [] && count($summary['warnings']) === 1, 'Inactive category allowed in summary.');
     try { Order::createFromCart($users[0], address(), quote($product)); throw new RuntimeException('Inactive category ordered.'); }
     catch (DomainException) {}
     $pdo->prepare('UPDATE categories SET is_active=1 WHERE id=?')->execute([$category]);
