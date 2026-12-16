@@ -8,8 +8,8 @@
 <?php if (is_string($notice) && $notice !== ''): ?><div class="admin-notice" role="status"><?= e($notice) ?></div><?php endif; ?>
 <section class="admin-card">
     <h2>وضعیت فروش</h2>
-    <p><span class="admin-status">ثبت سفارش در این نسخه همیشه بسته است</span></p>
-    <p>در این بسته هیچ گزینه‌ای برای فعال‌کردن فروش وجود ندارد. تنظیم کارت به‌تنهایی تغییری در این وضعیت ایجاد نمی‌کند.</p>
+    <p><span class="admin-status"><?= !empty($salesEnabled) ? 'فروش فعال است' : 'فروش فعلاً بسته است' ?></span></p>
+    <p>وضعیت فروش را می‌توانید در تنظیمات تغییر دهید.</p>
 </section>
 <section class="admin-card">
     <h2>تنظیمات مجاز</h2>

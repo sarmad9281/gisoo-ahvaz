@@ -99,6 +99,8 @@ jobs:
           run_test tests/integration/phase4a-lock.php
           run_test tests/integration/phase4a-cart-session.php
           run_test tests/integration/phase4b-migration.php
+          run_test tests/integration/phase4c-orders.php
+          run_test tests/integration/phase4c-checkout.php
 
       - name: Create ephemeral admin configuration
         run: php tests/support/create-ci-config.php

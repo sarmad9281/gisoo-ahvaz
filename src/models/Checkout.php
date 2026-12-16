@@ -5,17 +5,26 @@ declare(strict_types=1);
 /** Checkout calculations and the single source of truth for card-transfer readiness. */
 final class Checkout
 {
-    /** Phase 4A hard gate: there is intentionally no runtime setting or input that opens sales. */
-    public static function salesEnabled(): bool
+    public static function salesEnabled(?PDO $currentReadPdo = null): bool
     {
-        return false;
+        return ($currentReadPdo === null
+            ? Setting::get('sales_enabled', false)
+            : Setting::getForUpdate($currentReadPdo, 'sales_enabled', false)) === true;
     }
 
     /** @return array{ready:bool,card_number:string,card_owner:string,reason:?string} */
-    public static function cardTransferReady(): array
+    public static function cardTransferReady(?PDO $currentReadPdo = null): array
     {
-        // Never read or expose the configured card while the code-level sales gate is closed.
-        return ['ready' => false, 'card_number' => '', 'card_owner' => '', 'reason' => 'sales_closed'];
+        $closed = ['ready' => false, 'card_number' => '', 'card_owner' => '', 'reason' => 'sales_closed'];
+        if (!self::salesEnabled($currentReadPdo)) return $closed;
+        $number = $currentReadPdo === null ? Setting::get('card_number', '') : Setting::getForUpdate($currentReadPdo, 'card_number', '');
+        $owner = $currentReadPdo === null ? Setting::get('card_owner', '') : Setting::getForUpdate($currentReadPdo, 'card_owner', '');
+        if (!is_string($number) || preg_match('/^[0-9]{16}$/D', $number) !== 1
+            || !is_string($owner) || !AdminSettings::cardPairConfigured($number, $owner)) {
+            $closed['reason'] = 'card_not_configured';
+            return $closed;
+        }
+        return ['ready' => true, 'card_number' => $number, 'card_owner' => trim($owner), 'reason' => null];
     }
 
     /** Store a validated address snapshot in the server-side session for the confirmation step. */
@@ -187,7 +196,8 @@ final class Checkout
         foreach ($items as $item) {
             $quantity = (int) ($item['quantity'] ?? 0);
             $stock = (int) ($item['stock'] ?? 0);
-            $active = (int) ($item['product_is_active'] ?? 0) === 1;
+            $active = (int) ($item['product_is_active'] ?? 0) === 1
+                && (int) ($item['category_is_active'] ?? 0) === 1;
             if (!$active || $stock < 1 || $quantity < 1 || $quantity > $stock || empty($item['catalog_product_id'])) {
                 $warnings[] = (string) ($item['name'] ?? 'یک محصول') . ' در حال حاضر قابل سفارش نیست.';
                 continue;

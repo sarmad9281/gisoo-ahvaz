@@ -27,8 +27,9 @@ final class Order
             // Earlier request routing may have primed Setting's static cache before this transaction.
             // Reload only after the shared mutex so quote comparison uses the serialized current values.
             Setting::invalidateCache();
-            if (!Checkout::salesEnabled()) {
-                throw new DomainException('ثبت سفارش در این نسخه غیرفعال است.');
+            $card = Checkout::cardTransferReady($pdo);
+            if (!$card['ready']) {
+                throw new DomainException('ثبت سفارش در حال حاضر امکان‌پذیر نیست.');
             }
 
             $cartStmt = $pdo->prepare('SELECT `id` FROM `carts` WHERE `user_id` = :user_id LIMIT 1 FOR UPDATE');
@@ -40,10 +41,12 @@ final class Order
 
             $rowsStmt = $pdo->prepare(
                 'SELECT ci.`id` AS `item_id`, ci.`product_id`, ci.`quantity`,
-                        p.`name`, p.`price_toman`, p.`sale_price_toman`, p.`stock`, p.`is_active`
+                        p.`name`, p.`price_toman`, p.`sale_price_toman`, p.`stock`, p.`is_active`,
+                        c.`is_active` AS `category_is_active`
                  FROM `cart_items` ci
                  INNER JOIN `products` p ON p.`id` = ci.`product_id`
-                 WHERE ci.`cart_id` = :cart_id ORDER BY ci.`id` FOR UPDATE'
+                 INNER JOIN `categories` c ON c.`id` = p.`category_id`
+                 WHERE ci.`cart_id` = :cart_id ORDER BY ci.`product_id` ASC FOR UPDATE'
             );
             $rowsStmt->execute([':cart_id' => $cartId]);
             $rows = $rowsStmt->fetchAll();
@@ -52,7 +55,7 @@ final class Order
             foreach ($rows as $row) {
                 $quantity = (int) $row['quantity'];
                 $stock = (int) $row['stock'];
-                if ((int) $row['is_active'] !== 1 || $stock < 1 || $quantity < 1 || $quantity > $stock) {
+                if ((int) $row['is_active'] !== 1 || (int) $row['category_is_active'] !== 1 || $stock < 1 || $quantity < 1 || $quantity > $stock) {
                     continue;
                 }
                 $price = final_price($row);
@@ -91,12 +94,18 @@ final class Order
                 throw new RuntimeException('Order amount overflow.');
             }
             $total = $subtotal + $shipping['cost'];
+            $deduct = $pdo->prepare('UPDATE `products` SET `stock` = `stock` - :qty,
+                `inventory_version` = `inventory_version` + 1 WHERE `id` = :id AND `stock` >= :minimum');
+            foreach ($valid as $item) {
+                $deduct->execute([':qty' => $item['quantity'], ':minimum' => $item['quantity'], ':id' => $item['product_id']]);
+                if ($deduct->rowCount() !== 1) throw new DomainException('موجودی یکی از محصولات کافی نیست یا تغییر کرده است.');
+            }
 
             $insertOrder = $pdo->prepare(
-                'INSERT INTO `orders` (`order_no`,`user_id`,`status`,`payment_method`,`payment_status`,
+                'INSERT INTO `orders` (`order_no`,`user_id`,`status`,`payment_method`,`payment_status`,`stock_state`,
                  `subtotal_toman`,`discount_toman`,`shipping_toman`,`total_toman`,`shipping_method`,
                  `recipient_name`,`recipient_mobile`,`province`,`city`,`address_line`,`postal_code`,`note`)
-                 VALUES (:order_no,:user_id,\'awaiting_payment\',\'card_transfer\',\'pending\',
+                 VALUES (:order_no,:user_id,\'awaiting_payment\',\'card_transfer\',\'unpaid\',\'deducted\',
                  :subtotal,0,:shipping,:total,:shipping_method,:recipient_name,:recipient_mobile,
                  :province,:city,:address_line,:postal_code,:note)'
             );
@@ -144,7 +153,7 @@ final class Order
             $insertPayment->execute([
                 ':order_id' => $orderId,
                 ':amount' => $total,
-                ':meta_json' => '{"source":"checkout"}',
+                ':meta_json' => json_encode(['source' => 'checkout', 'card_number' => $card['card_number'], 'card_owner' => $card['card_owner']], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             ]);
 
             $deleteCart = $pdo->prepare('DELETE FROM `cart_items` WHERE `cart_id` = :cart_id');
@@ -184,6 +193,9 @@ final class Order
         );
         $items->execute([':order_id' => (int) $order['id']]);
         $order['items'] = $items->fetchAll();
+        $payment = $pdo->prepare("SELECT `meta_json` FROM `payments` WHERE `order_id` = :id AND `gateway` = 'card_transfer' ORDER BY `id` DESC LIMIT 1");
+        $payment->execute([':id' => (int) $order['id']]);
+        $order['payment_meta_json'] = $payment->fetchColumn();
         return $order;
     }
 

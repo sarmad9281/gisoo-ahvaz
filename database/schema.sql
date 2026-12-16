@@ -177,6 +177,7 @@ CREATE TABLE IF NOT EXISTS `orders` (
   `status` ENUM('pending','awaiting_payment','processing','shipped','completed','cancelled','refunded') NOT NULL DEFAULT 'pending',
   `payment_method` ENUM('zarinpal','card_transfer') NULL,
   `payment_status` ENUM('unpaid','pending','paid','rejected','refunded') NOT NULL DEFAULT 'unpaid',
+  `stock_state` ENUM('none','deducted','restored') NOT NULL DEFAULT 'none',
   `subtotal_toman` BIGINT UNSIGNED NOT NULL DEFAULT 0,
   `discount_toman` BIGINT UNSIGNED NOT NULL DEFAULT 0,
   `shipping_toman` BIGINT UNSIGNED NOT NULL DEFAULT 0,

@@ -164,8 +164,8 @@ final class CheckoutController extends Controller
         } catch (OrderQuoteChangedException) {
             flash_set('error', 'مبلغ یا روش ارسال تغییر کرده است؛ لطفاً نشانی را دوباره بررسی و تأیید کنید.');
             redirect('/checkout');
-        } catch (DomainException) {
-            flash_set('error', 'سبد خرید تغییر کرده است یا محصولات آن دیگر قابل سفارش نیستند. لطفاً سبد را بررسی کنید.');
+        } catch (DomainException $exception) {
+            flash_set('error', $exception->getMessage());
             redirect('/checkout');
         } catch (Throwable $exception) {
             error_log('Order placement failed: ' . get_class($exception));
@@ -186,10 +186,25 @@ final class CheckoutController extends Controller
                 $this->render('pages/404', ['title' => 'صفحه پیدا نشد'], 404);
                 return;
             }
+            $card = ['ready' => false];
+            if ($order['status'] === 'awaiting_payment' && in_array($order['payment_status'], ['unpaid', 'rejected'], true)) {
+                $meta = json_decode((string) ($order['payment_meta_json'] ?? ''), true);
+                if (is_array($meta) && array_key_exists('card_number', $meta)) {
+                    if (AdminSettings::cardPairConfigured($meta['card_number'], $meta['card_owner'] ?? null)) {
+                        $card = ['ready' => true, 'card_number' => $meta['card_number'], 'card_owner' => $meta['card_owner']];
+                    }
+                } else {
+                    $number = Setting::get('card_number', '');
+                    $owner = Setting::get('card_owner', '');
+                    if (AdminSettings::cardPairConfigured($number, $owner)) $card = ['ready' => true, 'card_number' => $number, 'card_owner' => $owner];
+                }
+            }
+            header('Cache-Control: private, no-store, max-age=0');
+            header('X-Robots-Tag: noindex, nofollow');
             $this->render('pages/order-success', [
                 'title' => 'سفارش ثبت شد | گیسو بیوتی',
                 'order' => $order,
-                'cardTransfer' => Checkout::cardTransferReady(),
+                'cardTransfer' => $card,
                 'canonicalUrl' => null,
                 'ogUrl' => false,
                 'metaRobots' => 'noindex, nofollow',
