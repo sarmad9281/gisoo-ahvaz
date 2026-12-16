@@ -16,6 +16,10 @@ $router->get('/admin/login', [AdminController::class, 'login']);
 $router->post('/admin/login', [AdminController::class, 'authenticate']);
 $router->post('/admin/logout', [AdminController::class, 'logout']);
 $router->get('/admin', [AdminController::class, 'dashboard']);
+$router->get('/admin/reviews', [AdminController::class, 'reviews']);
+$router->post('/admin/reviews/{id}/approve', [AdminController::class, 'approveReview']);
+$router->post('/admin/reviews/{id}/reject', [AdminController::class, 'rejectReview']);
+$router->post('/admin/reviews/{id}/delete', [AdminController::class, 'deleteReview']);
 $router->get('/admin/orders', [AdminController::class, 'orders']);
 $router->get('/admin/orders/{id}', [AdminController::class, 'orderDetail']);
 $router->get('/admin/orders/{id}/receipt', [AdminController::class, 'orderReceipt']);
@@ -77,6 +81,7 @@ $router->get('/', [HomeController::class, 'index']);
 $router->get('/categories', [CategoriesController::class, 'index']);
 $router->get('/products', [ProductController::class, 'index']);
 $router->get('/category/{slug}', [CategoryController::class, 'show']);
+$router->post('/product/{id}/review', [ReviewController::class, 'store']);
 $router->get('/product/{slug}', [ProductController::class, 'show']);
 
 // سبد / تسویه (فاز ۲)

@@ -8,10 +8,12 @@ final class WishlistController extends Controller
     public function index(): void
     {
         $userId = $this->currentUserId();
+        $wishlistItems = $userId === null ? [] : Wishlist::itemsForUser($userId);
+        Review::primeSummaries(array_column($wishlistItems, 'id'));
         $this->render('pages/wishlist', [
             'title' => 'علاقه‌مندی‌های من | گیسو بیوتی',
             'isAuthenticated' => $userId !== null,
-            'wishlistItems' => $userId === null ? [] : Wishlist::itemsForUser($userId),
+            'wishlistItems' => $wishlistItems,
         ]);
     }
 

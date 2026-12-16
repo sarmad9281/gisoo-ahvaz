@@ -15,11 +15,13 @@ final class ProductController extends Controller
             $sort = 'newest';
         }
 
+        $products = Product::allActive($sort);
+        Review::primeSummaries(array_column($products, 'id'));
         $this->render('pages/products', [
             'title' => 'همه محصولات | گیسو بیوتی',
             'metaDescription' => 'همه‌ی محصولات آرایشی، بهداشتی، عطر و اکسسوری گیسو بیوتی را یک‌جا ببین و با قیمت و تخفیف روز خرید کن.',
             'canonicalUrl' => url('/products'),
-            'products' => Product::allActive($sort),
+            'products' => $products,
             'sort' => $sort,
         ]);
     }
@@ -53,6 +55,11 @@ final class ProductController extends Controller
             $image = 'img/hero.jpg';
         }
 
+        $related = Product::related((int) $product['category_id'], (int) $product['id'], 4);
+        $productId = (int) $product['id'];
+        Review::primeSummaries(array_merge([$productId], array_column($related, 'id')));
+        $rawUser = $_SESSION['user_id'] ?? null;
+        $userId = is_scalar($rawUser) ? filter_var((string) $rawUser, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]) : false;
         $this->render('pages/product', [
             'title' => (string) $product['name'] . ' | گیسو بیوتی',
             'metaDescription' => $description,
@@ -62,7 +69,11 @@ final class ProductController extends Controller
             'ogImage' => $image,
             'product' => $product,
             'images' => Product::images($product),
-            'related' => Product::related((int) $product['category_id'], (int) $product['id'], 4),
+            'related' => $related,
+            'reviewSummary' => Review::summaryForProduct($productId),
+            'reviews' => Review::approvedForProduct($productId),
+            'myReview' => $userId !== false ? Review::forUserAndProduct((int) $userId, $productId) : null,
+            'reviewUserId' => $userId !== false ? (int) $userId : 0,
         ]);
     }
 }
