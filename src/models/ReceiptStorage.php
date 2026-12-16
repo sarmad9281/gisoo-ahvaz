@@ -126,12 +126,12 @@ final class ReceiptStorage
         return $filename;
     }
 
-    public static function storageDirectory(): string
+    public static function storageDirectory(bool $create = true): string
     {
         $path = defined('GISOO_SHARED_CONFIG')
             ? dirname((string) constant('GISOO_SHARED_CONFIG')) . '/receipts'
             : dirname(__DIR__, 2) . '/storage/receipts';
-        if (is_link($path) || (!is_dir($path) && !@mkdir($path, 0750, true) && !is_dir($path))) {
+        if (is_link($path) || (!is_dir($path) && (!$create || (!@mkdir($path, 0750, true) && !is_dir($path))))) {
             throw new RuntimeException('پوشه امن رسید در دسترس نیست.');
         }
         $dir = realpath($path);
@@ -144,7 +144,7 @@ final class ReceiptStorage
             throw new RuntimeException('مسیر امن رسید نامعتبر است.');
         }
         $protection = $dir . '/.htaccess';
-        if (!is_file($protection) && @file_put_contents($protection, "<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n</IfModule>\n", LOCK_EX) === false) {
+        if ($create && !is_file($protection) && @file_put_contents($protection, "<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n</IfModule>\n", LOCK_EX) === false) {
             throw new RuntimeException('حفاظت پوشه رسید ایجاد نشد.');
         }
         return $dir;
@@ -158,7 +158,7 @@ final class ReceiptStorage
     public static function resolvePath(string $filename): ?string
     {
         if (!self::isValidFilename($filename)) return null;
-        $dir = self::storageDirectory();
+        try { $dir = self::storageDirectory(false); } catch (RuntimeException) { return null; }
         $path = realpath($dir . DIRECTORY_SEPARATOR . $filename);
         return is_string($path) && str_starts_with($path, $dir . DIRECTORY_SEPARATOR) && is_file($path) ? $path : null;
     }
