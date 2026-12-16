@@ -105,6 +105,17 @@ const { chromium } = require('playwright');
     assert.match(imageResponse.headers()['content-type'], /image\/jpeg/);
     assert.notEqual(managedImageUrl, originalImageUrl, 'Successful replacement must change only the primary image.');
 
+    // Add and delete an extra image through its separate CSRF-protected forms.
+    const galleryCount = await page.locator('form[action$="/delete"]').count();
+    await page.locator('input[name="gallery_image"]').setInputFiles(uploadFixture('PHASE4B_TEST_PNG'));
+    await Promise.all([page.waitForURL(productEditUrl), page.locator('form[action$="/gallery/add"] button').click()]);
+    assert.equal(await page.locator('form[action$="/delete"]').count(), galleryCount + 1);
+    const galleryDialog = page.waitForEvent('dialog').then(dialog => dialog.accept());
+    await Promise.all([page.waitForURL(productEditUrl), page.locator('form[action$="/delete"]').last().locator('button').click()]);
+    await galleryDialog;
+    assert.equal(await page.locator('form[action$="/delete"]').count(), galleryCount);
+
+
     await page.locator('input[name="main_image"]').setInputFiles(uploadFixture('PHASE4B_TEST_BAD_IMAGE'));
     await Promise.all([page.waitForURL(productEditUrl), page.locator('button[name="image_action"][value="keep"]').click()]);
     assert.match(await page.locator('body').innerText(), /فقط تصویر JPEG، PNG یا WebP/);

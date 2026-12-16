@@ -281,7 +281,7 @@ final class AdminController extends Controller
             $path=ProductImageStorage::encodeUploadedTemp($file['tmp_name']);
             AdminManagement::addGallery($pdo,(int)$id,$path);
             $_SESSION['_admin_notice']='تصویر به گالری اضافه شد.';
-        } catch (DomainException $e) { $_SESSION['_admin_notice']=$e->getMessage(); }
+        } catch (DomainException|GalleryCommitUncertainException $e) { $_SESSION['_admin_notice']=$e->getMessage(); }
         catch (PDOException $e) { error_log('Gallery database error: ' . $e->getCode()); $_SESSION['_admin_notice']='ذخیره تصویر انجام نشد؛ لطفاً دوباره تلاش کنید.'; }
         catch (Throwable $e) { error_log('Gallery upload failed: ' . get_class($e)); $_SESSION['_admin_notice']='ذخیره تصویر ممکن نشد. نتیجه را بررسی و دوباره تلاش کنید.'; }
         redirect('/admin/products/' . $id);

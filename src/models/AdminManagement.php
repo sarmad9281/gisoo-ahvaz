@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+final class GalleryCommitUncertainException extends RuntimeException {}
+
 /** Small, prepared queries shared by the admin dashboard and customer management. */
 final class AdminManagement
 {
@@ -72,7 +74,7 @@ final class AdminManagement
             $transaction->commit($pdo);
         } catch (Throwable $exception) {
             $outcome = $transaction->recoverAfterFailure($pdo, $path, $productId, $exception);
-            if ($outcome === 'ambiguous') throw new RuntimeException(ProductImageWriteTransaction::failureNotice($outcome, ''), 0, $exception);
+            if ($outcome === 'ambiguous') throw new GalleryCommitUncertainException(ProductImageWriteTransaction::failureNotice($outcome, ''), 0, $exception);
             throw $exception;
         }
     }
