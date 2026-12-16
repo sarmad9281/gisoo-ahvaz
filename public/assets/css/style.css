@@ -1443,3 +1443,25 @@ body.storefront .product-page .product-desc p { color:#4A4054; line-height:2; ma
 .review-badge--buyer { background:#E6F7EE; color:#16653B; border:1px solid #9ADBB8; }
 .review-badge--nonbuyer { background:#FFF3DC; color:#8A4B00; border:1px solid #F2C57C; }
 @media (max-width:479px) { .product-reviews { padding:14px; } .review-summary { gap:10px; } }
+
+/* Phase 7A — selectable variants and product specifications */
+.variant-swatches-mini { display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin:5px 0; color:#685d73; font-size:11px; }
+.variant-swatches-mini > span, .variant-chip__dot { flex:0 0 auto; }
+.variant-picker { margin:18px 0 12px; min-width:0; }
+.variant-picker p { color:#51445d; margin:0 0 9px; }
+.variant-chip { display:inline-flex; align-items:center; gap:7px; max-width:100%; white-space:normal; overflow-wrap:anywhere; padding:8px 12px; margin:0 0 7px 5px; border:1px solid #ded2e7; border-radius:12px; background:#fff; color:#51445d; cursor:pointer; font:inherit; }
+.variant-chip.is-active { border-color:#8050ae; background:#f5effa; color:#56347c; box-shadow:0 0 0 1px #8050ae; }
+.variant-chip.is-out { border-style:dashed; color:#817989; background:#f7f5f8; }
+.variant-chip:focus-visible { outline:3px solid #c9a7e1; outline-offset:2px; }
+.variant-label-pill { display:inline-block; max-width:100%; padding:2px 8px; border-radius:8px; background:#f4eef8; color:#654580; font-size:.85em; overflow-wrap:anywhere; }
+.product-specs { margin:26px 0; padding:20px; min-width:0; border:1px solid #eee5f2; border-radius:18px; background:#fff; }
+.product-specs h2 { margin:0 0 16px; }
+.product-specs__list { margin:0; border:1px solid #eee5f2; border-radius:12px; overflow:hidden; }
+.product-specs__list > div { display:grid; grid-template-columns:minmax(90px, 1fr) minmax(0, 2fr); border-bottom:1px solid #eee5f2; }
+.product-specs__list > div:last-child { border-bottom:0; }
+.product-specs__list dt,.product-specs__list dd { min-width:0; margin:0; padding:10px 12px; overflow-wrap:anywhere; }
+.product-specs__list dt { color:#65566f; background:#faf7fc; }
+@media (max-width:390px) { .product-specs { padding:14px; } .product-specs__list > div { grid-template-columns:minmax(76px, 1fr) minmax(0, 2fr); } }
+.cart-item__top > div { min-width:0; }
+.cart-item__name { overflow-wrap:anywhere; }
+.admin-card .admin-actions > span { min-width:0; overflow-wrap:anywhere; }

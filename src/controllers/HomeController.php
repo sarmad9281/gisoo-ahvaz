@@ -19,6 +19,7 @@ final class HomeController extends Controller
         $newest = Product::newest(10);
         $searchResults = $isSearching ? Product::search($searchQuery, 30) : [];
         Review::primeSummaries(array_column(array_merge($deals, $newest, $searchResults), 'id'));
+        ProductVariant::primeCardSummaries(array_column(array_merge($deals, $newest, $searchResults), 'id'));
         $this->render('pages/home', [
             'title' => $isSearching
                 ? 'جستجو برای «' . $searchQuery . '» | گیسو بیوتی'

@@ -51,6 +51,11 @@ $router->post('/admin/coupons/{id}/toggle', [AdminController::class, 'toggleCoup
 $router->post('/admin/coupons/{id}/delete', [AdminController::class, 'deleteCoupon']);
 $router->get('/admin/users', [AdminController::class, 'users']);
 $router->post('/admin/users/{id}/toggle', [AdminController::class, 'toggleUserActive']);
+$router->post('/admin/products/{id}/attributes/add', [AdminController::class, 'addProductAttribute']);
+$router->post('/admin/products/{id}/attributes/{attrId}/delete', [AdminController::class, 'deleteProductAttribute']);
+$router->post('/admin/products/{id}/variants/save', [AdminController::class, 'saveProductVariant']);
+$router->post('/admin/products/{id}/variants/{variantId}/toggle', [AdminController::class, 'toggleProductVariant']);
+$router->post('/admin/products/{id}/variants/{variantId}/delete', [AdminController::class, 'deleteProductVariant']);
 $router->post('/admin/products/{id}/gallery/add', [AdminController::class, 'addProductGalleryImage']);
 $router->post('/admin/products/{id}/gallery/{imageId}/delete', [AdminController::class, 'deleteProductGalleryImage']);
 $router->get('/admin/settings', [AdminController::class, 'settings']);

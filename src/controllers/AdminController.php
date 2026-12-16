@@ -417,6 +417,84 @@ final class AdminController extends Controller
         } catch (Throwable $e) { $this->unavailable($e,'Admin customer update failed'); }
     }
 
+    public function addProductAttribute(string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        if (!$id) { http_response_code(404); return; }
+        $name = $_POST['name'] ?? ''; $value = $_POST['value'] ?? ''; $sortRaw = $_POST['sort_order'] ?? '0';
+        $sort = is_scalar($sortRaw) ? filter_var($sortRaw, FILTER_VALIDATE_INT, ['options'=>['min_range'=>-2147483648, 'max_range'=>2147483647]]) : false;
+        if (!is_string($name) || !is_string($value) || $sort === false) {
+            $_SESSION['_admin_notice'] = 'اطلاعات مشخصه معتبر نیست.'; redirect('/admin/products/' . $id); return;
+        }
+        try {
+            $pdo = Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $result = ProductAttribute::add($pdo, (int)$id, $name, $value, (int)$sort);
+            $_SESSION['_admin_notice'] = !empty($result['ok']) ? 'مشخصه افزوده شد.' : ($result['message'] ?? 'ذخیره مشخصه ممکن نشد.');
+        } catch (Throwable $e) { error_log('Attribute save failed: '.get_class($e)); $_SESSION['_admin_notice'] = 'ذخیره مشخصه ممکن نشد.'; }
+        redirect('/admin/products/' . $id);
+    }
+
+    public function deleteProductAttribute(string $rawId, string $rawAttrId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        $attrId = filter_var($rawAttrId, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        if (!$id || !$attrId) { http_response_code(404); return; }
+        try {
+            $pdo = Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $_SESSION['_admin_notice'] = ProductAttribute::delete($pdo, (int)$id, (int)$attrId) ? 'مشخصه حذف شد.' : 'مشخصه یافت نشد.';
+        } catch (Throwable $e) { error_log('Attribute delete failed: '.get_class($e)); $_SESSION['_admin_notice'] = 'حذف مشخصه ممکن نشد.'; }
+        redirect('/admin/products/' . $id);
+    }
+
+    public function saveProductVariant(string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        if (!$id) { http_response_code(404); return; }
+        try {
+            $pdo = Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $input = $_POST;
+            if (($input['use_color_picker'] ?? null) === '1') $input['color_hex'] = $input['picker_color'] ?? '';
+            $result = ProductVariant::save($pdo, (int)$id, $input);
+            $_SESSION['_admin_notice'] = !empty($result['ok']) ? 'تنوع ذخیره شد.' : ($result['message'] ?? 'ذخیره تنوع ممکن نشد.');
+        } catch (Throwable $e) { error_log('Variant save failed: '.get_class($e)); $_SESSION['_admin_notice'] = 'ذخیره تنوع ممکن نشد.'; }
+        redirect('/admin/products/' . $id);
+    }
+
+    public function toggleProductVariant(string $rawId, string $rawVariantId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        $variantId = filter_var($rawVariantId, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        if (!$id || !$variantId) { http_response_code(404); return; }
+        try {
+            $pdo = Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $active = ProductVariant::toggleActive($pdo, (int)$id, (int)$variantId);
+            $_SESSION['_admin_notice'] = $active === null ? 'تنوع یافت نشد.' : ($active ? 'تنوع فعال شد.' : 'تنوع غیرفعال شد.');
+        } catch (Throwable $e) { error_log('Variant toggle failed: '.get_class($e)); $_SESSION['_admin_notice'] = 'تغییر وضعیت تنوع ممکن نشد.'; }
+        redirect('/admin/products/' . $id);
+    }
+
+    public function deleteProductVariant(string $rawId, string $rawVariantId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        $variantId = filter_var($rawVariantId, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        if (!$id || !$variantId) { http_response_code(404); return; }
+        try {
+            $pdo = Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $_SESSION['_admin_notice'] = ProductVariant::delete($pdo, (int)$id, (int)$variantId) ? 'تنوع حذف شد.' : 'تنوع یافت نشد.';
+        } catch (Throwable $e) { error_log('Variant delete failed: '.get_class($e)); $_SESSION['_admin_notice'] = 'حذف تنوع ممکن نشد.'; }
+        redirect('/admin/products/' . $id);
+    }
+
     public function addProductGalleryImage(string $rawId): void
     {
         $this->privateHeaders(); if (!$this->requireAdmin()) return;
@@ -500,12 +578,18 @@ final class AdminController extends Controller
             }
             $images = (int)$row['id'] > 0 ? AdminManagement::gallery($pdo, (int)$row['id']) : [];
             $galleryImages = array_slice($images, 1);
+            $productId = (int) $row['id'];
+            $attributes = $productId > 0 ? ProductAttribute::forProduct($productId) : [];
+            $variants = $productId > 0 ? ProductVariant::allForProduct($pdo, $productId) : [];
+            $attributeNameSuggestions = ProductAttribute::distinctNames($pdo);
             $categories = $pdo->query('SELECT id,name,parent_id,is_active FROM categories ORDER BY name')->fetchAll();
             $notice = is_string($_SESSION['_admin_notice'] ?? null) ? $_SESSION['_admin_notice'] : null;
             unset($_SESSION['_admin_notice']);
             $this->renderPage('product-form', [
                 'title' => $row['id'] ? 'ویرایش محصول | پنل مدیریت' : 'محصول جدید | پنل مدیریت',
                 'row' => $row, 'categories' => $categories, 'galleryImages' => $galleryImages, 'error' => null, 'notice' => $notice,
+                'attributes' => $attributes, 'attributeNameSuggestions' => $attributeNameSuggestions,
+                'variants' => $variants, 'hasVariants' => count($variants) > 0, 'successNotice' => $notice,
             ]);
         } catch (Throwable $exception) {
             $this->unavailable($exception, 'Admin product form unavailable');
@@ -654,6 +738,9 @@ final class AdminController extends Controller
                 if ($update->rowCount() !== 1) {
                     $pdo->rollBack();
                     throw new DomainException('تعارض ویرایش؛ هیچ تغییری ذخیره نشد. صفحه را تازه کنید.');
+                }
+                if (class_exists(ProductVariant::class, false) && ProductVariant::hasAny($pdo, $id)) {
+                    ProductVariant::syncProductSummary($pdo, $id);
                 }
                 if ($imageAction === 'delete') {
                     if (is_array($mainImage)) {

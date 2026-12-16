@@ -61,6 +61,7 @@ $cartSubtotal = max(0, (int) ($cartSubtotal ?? 0));
                                         <?php else: ?>
                                             <span class="cart-item__name">کالای غیرفعال یا پنهان</span>
                                         <?php endif; ?>
+                                        <?php if (!empty($item['variant_label'])): ?><small class="variant-label-pill"><?= e($item['variant_label']) ?></small><?php endif; ?>
                                     </div>
                                     <form method="post" action="<?= e(url('/cart/remove')) ?>">
                                         <?= csrf_field() ?>

@@ -114,11 +114,27 @@ final class OrderManagement
             if (!$order || !in_array($status, self::TRANSITIONS[$order['status']] ?? [], true)) throw new DomainException('تغییر وضعیت انتخاب‌شده مجاز نیست.');
             $stockState = $order['stock_state'];
             if (in_array($status, ['cancelled','refunded'], true) && $stockState === 'deducted') {
-                $stmt = $pdo->prepare('SELECT `product_id`,`quantity` FROM `order_items` WHERE `order_id`=:id AND `product_id` IS NOT NULL ORDER BY `product_id` ASC FOR UPDATE');
-                $stmt->execute([':id'=>$id]); $quantities = [];
-                foreach ($stmt->fetchAll() as $item) $quantities[(int)$item['product_id']] = ($quantities[(int)$item['product_id']] ?? 0) + (int)$item['quantity'];
+                $stmt = $pdo->prepare('SELECT `product_id`,`variant_id`,`variant_label`,`quantity` FROM `order_items` WHERE `order_id`=:id AND `product_id` IS NOT NULL ORDER BY `product_id` ASC, `variant_id` ASC FOR UPDATE');
+                $stmt->execute([':id'=>$id]);
+                $items = $stmt->fetchAll();
                 $update = $pdo->prepare('UPDATE `products` SET `stock`=`stock`+:qty,`inventory_version`=`inventory_version`+1 WHERE `id`=:id');
-                foreach ($quantities as $product => $qty) $update->execute([':qty'=>$qty, ':id'=>$product]);
+                $updateVariant = $pdo->prepare('UPDATE `product_variants` SET `stock`=`stock`+:qty WHERE `id`=:id AND `product_id`=:product');
+                $touchedProducts = [];
+                $lockProduct = $pdo->prepare('SELECT id FROM products WHERE id = ? FOR UPDATE');
+                $lastProduct = null;
+                foreach ($items as $item) {
+                    $product = (int) $item['product_id'];
+                    if ($lastProduct !== $product) { $lockProduct->execute([$product]); $lockProduct->fetchColumn(); $lastProduct = $product; }
+                    if ($item['variant_id'] !== null) {
+                        if (!class_exists('ProductVariant', false)) require_once __DIR__ . '/ProductVariant.php';
+                        $updateVariant->execute([':qty'=>(int)$item['quantity'], ':id'=>(int)$item['variant_id'], ':product'=>$product]);
+                        if ($updateVariant->rowCount() === 1) $touchedProducts[$product] = true;
+                    } elseif ($item['variant_label'] === null) {
+                        // Deleted variants retain their snapshot; never restore their stock as a simple product.
+                        $update->execute([':qty'=>(int)$item['quantity'], ':id'=>$product]);
+                    }
+                }
+                foreach (array_keys($touchedProducts) as $product) ProductVariant::syncProductSummary($pdo, $product);
                 $stockState = 'restored';
             }
             $paymentStatus = $order['payment_status'];

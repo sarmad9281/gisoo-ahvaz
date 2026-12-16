@@ -18,6 +18,7 @@ $summaryTotal = max(0, $subtotal - $summaryDiscount + ($summaryShipping ?? 0));
                     <article class="checkout-line checkout-line--compact">
                         <div class="checkout-line__detail">
                             <strong><?= e($item['name'] ?? 'محصول') ?></strong>
+                            <?php if (!empty($item['variant_label'])): ?><small class="checkout-line__variant"><?= e($item['variant_label']) ?></small><?php endif; ?>
                             <span><?= e(fa_num((int) ($item['quantity'] ?? 0))) ?> عدد</span>
                         </div>
                         <b><?= e(toman((int) ($item['line_total'] ?? 0))) ?></b>

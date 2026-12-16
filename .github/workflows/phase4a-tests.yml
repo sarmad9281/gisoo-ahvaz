@@ -108,6 +108,7 @@ jobs:
           run_test tests/integration/phase4e-jalali-banners.php
           run_test tests/integration/phase4f-checkout-receipt.php
           run_test tests/integration/phase6-reviews.php
+          run_test tests/integration/phase7a-variants.php
 
       - name: Create ephemeral admin configuration
         run: php tests/support/create-ci-config.php

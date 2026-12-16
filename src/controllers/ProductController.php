@@ -17,6 +17,7 @@ final class ProductController extends Controller
 
         $products = Product::allActive($sort);
         Review::primeSummaries(array_column($products, 'id'));
+        ProductVariant::primeCardSummaries(array_column($products, 'id'));
         $this->render('pages/products', [
             'title' => 'همه محصولات | گیسو بیوتی',
             'metaDescription' => 'همه‌ی محصولات آرایشی، بهداشتی، عطر و اکسسوری گیسو بیوتی را یک‌جا ببین و با قیمت و تخفیف روز خرید کن.',
@@ -58,6 +59,7 @@ final class ProductController extends Controller
         $related = Product::related((int) $product['category_id'], (int) $product['id'], 4);
         $productId = (int) $product['id'];
         Review::primeSummaries(array_merge([$productId], array_column($related, 'id')));
+        ProductVariant::primeCardSummaries(array_merge([$productId], array_column($related, 'id')));
         $rawUser = $_SESSION['user_id'] ?? null;
         $userId = is_scalar($rawUser) ? filter_var((string) $rawUser, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]) : false;
         $this->render('pages/product', [
@@ -70,6 +72,9 @@ final class ProductController extends Controller
             'product' => $product,
             'images' => Product::images($product),
             'related' => $related,
+            'attributes' => ProductAttribute::forProduct($productId),
+            'variants' => ProductVariant::activeForProduct($productId),
+            'variantCartQuantities' => Cart::variantQuantitiesForProduct($productId),
             'reviewSummary' => Review::summaryForProduct($productId),
             'reviews' => Review::approvedForProduct($productId),
             'myReview' => $userId !== false ? Review::forUserAndProduct((int) $userId, $productId) : null,

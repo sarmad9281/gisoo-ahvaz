@@ -433,9 +433,9 @@
             }
         });
     };
-    const getProductControls = (productId) => $$('[data-cart-control]').filter((el) => el.dataset.productId === String(productId));
-    const setProductControlsBusy = (productId, busy) => {
-        getProductControls(productId).forEach((control) => {
+    const getProductControls = (productId, variantId = '0') => $$('[data-cart-control]').filter((el) => el.dataset.productId === String(productId) && String(el.dataset.variantId || '0') === String(variantId || '0'));
+    const setProductControlsBusy = (productId, busy, variantId = '0') => {
+        getProductControls(productId, variantId).forEach((control) => {
             control.classList.toggle('is-busy', busy);
             if (busy) control.dataset.busy = '1';
             else delete control.dataset.busy;
@@ -446,19 +446,27 @@
             });
         });
     };
-    const syncProductCartControls = (productId, quantity, stock) => {
+    const syncProductCartControls = (productId, quantity, stock, variantId = '0') => {
         const qty = Math.max(0, Number.parseInt(String(quantity), 10) || 0);
         const parsedStock = Number.parseInt(String(stock), 10);
-        getProductControls(productId).forEach((control) => {
-            if (Number.isFinite(parsedStock) && parsedStock > 0) {
+        $$('[data-variant-picker]').forEach((picker) => {
+            const control = $('[data-cart-control]', picker.closest('.product-info') || picker.parentElement);
+            if (control?.dataset.productId !== String(productId)) return;
+            $$('.variant-chip', picker).filter((chip) => String(chip.dataset.variantId || '0') === String(variantId || '0')).forEach((chip) => { chip.dataset.cartQty = String(qty); });
+        });
+        getProductControls(productId, variantId).forEach((control) => {
+            if (Number.isFinite(parsedStock) && (parsedStock > 0 || variantId !== '0')) {
                 control.dataset.stock = String(Math.min(99, parsedStock));
             }
             const maxQty = Math.max(1, Math.min(99, Number.parseInt(control.dataset.stock || '1', 10) || 1));
             control.dataset.currentQty = String(qty);
+            const outOfStock = String(variantId || '0') !== '0' && parsedStock <= 0;
+            const outButton = $('[data-variant-out]', control);
+            if (outButton) outButton.hidden = !outOfStock;
             const addForm = $('[data-cart-add-form]', control);
             const stepper = $('[data-cart-stepper]', control);
             if (addForm) {
-                addForm.hidden = qty > 0;
+                addForm.hidden = qty > 0 || outOfStock;
                 if (qty === 0) {
                     const qtyInput = $('input[type="number"][name="quantity"]', addForm);
                     if (qtyInput) {
@@ -467,7 +475,7 @@
                     }
                 }
             }
-            if (stepper) stepper.hidden = qty <= 0;
+            if (stepper) stepper.hidden = qty <= 0 || outOfStock;
             const valueEl = $('[data-cart-qty]', control);
             if (valueEl) {
                 const nextText = persianDigits(qty);
@@ -494,6 +502,44 @@
         });
     };
 
+    // A chip updates only its product's control; simple products have no picker.
+    $$('[data-variant-picker]').forEach((picker) => picker.addEventListener('click', (event) => {
+        const chip = event.target instanceof Element ? event.target.closest('.variant-chip') : null;
+        if (!chip || !picker.contains(chip)) return;
+        const info = picker.closest('.product-info');
+        const control = info && $('[data-cart-control]', info);
+        if (!info || !control || control.dataset.busy === '1') return;
+        $$('.variant-chip', picker).forEach((item) => {
+            const active = item === chip;
+            item.classList.toggle('is-active', active);
+            item.setAttribute('aria-pressed', String(active));
+        });
+        const setText = (selector, text) => { const node = $(selector, info); if (node) node.textContent = text; };
+        const stock = Math.max(0, Number.parseInt(chip.dataset.stock || '0', 10) || 0);
+        const price = Math.max(0, Number(chip.dataset.price) || 0);
+        const original = Math.max(0, Number(chip.dataset.origPrice) || 0);
+        const discount = Math.max(0, Number.parseInt(chip.dataset.discount || '0', 10) || 0);
+        const formatPrice = (value) => `${value.toLocaleString('fa-IR')} تومان`;
+        setText('[data-variant-selected-label]', chip.dataset.label || '');
+        setText('[data-variant-selected-option]', chip.dataset.optionName || '');
+        setText('[data-product-price-now]', formatPrice(price));
+        const oldPrice = $('[data-product-price-old]', info);
+        if (oldPrice) { oldPrice.textContent = formatPrice(original); oldPrice.hidden = discount <= 0; }
+        const discountBadge = $('[data-product-discount]', info);
+        if (discountBadge) { discountBadge.textContent = `${persianDigits(discount)}٪ تخفیف`; discountBadge.hidden = discount <= 0; }
+        setText('[data-product-sku]', chip.dataset.sku || '—');
+        const stockNode = $('[data-product-stock]', info);
+        if (stockNode) {
+            stockNode.classList.toggle('stock--in', stock > 0);
+            stockNode.classList.toggle('stock--out', stock <= 0);
+            stockNode.textContent = stock <= 0 ? 'ناموجود' : (stock <= 3 ? `فقط ${persianDigits(stock)} عدد موجود` : 'موجود در انبار');
+        }
+        const variantId = String(chip.dataset.variantId || '0');
+        control.dataset.variantId = variantId;
+        $$('input[name="variant_id"]', control).forEach((input) => { input.value = variantId; });
+        syncProductCartControls(control.dataset.productId, chip.dataset.cartQty || '0', stock, variantId);
+    }));
+
     document.addEventListener('submit', async (event) => {
         const form = event.target instanceof HTMLFormElement ? event.target : null;
         if (!form) return;
@@ -501,6 +547,7 @@
         if (form.matches('form[data-ajax-cart]')) {
             const control = form.closest('[data-cart-control]');
             const productId = String(control?.dataset.productId || form.elements.product_id?.value || '');
+            const variantId = String(control?.dataset.variantId || form.elements.variant_id?.value || '0');
             if (form.dataset.submitting === '1' || control?.dataset.busy === '1') {
                 event.preventDefault();
                 return;
@@ -508,7 +555,7 @@
             event.preventDefault();
             form.dataset.submitting = '1';
             const submitBtn = $('button[type="submit"]', form);
-            if (productId && control) setProductControlsBusy(productId, true);
+            if (productId && control) setProductControlsBusy(productId, true, variantId);
             else if (submitBtn) {
                 submitBtn.disabled = true;
                 submitBtn.classList.add('is-busy');
@@ -528,7 +575,7 @@
                 const data = await response.json();
                 if (typeof data.count === 'number') updateCartBadges(data.count);
                 if (data.ok && typeof data.quantity === 'number' && (data.product_id || productId)) {
-                    syncProductCartControls(data.product_id || productId, data.quantity, data.stock);
+                    syncProductCartControls(data.product_id || productId, data.quantity, data.stock, String(data.variant_id ?? variantId));
                 }
                 showToast(
                     data.message || (data.ok ? 'محصول به سبد خرید اضافه شد.' : 'سبد خرید به‌روزرسانی نشد.'),
@@ -539,7 +586,7 @@
                 showToast('ارتباط با سرور برقرار نشد. لطفاً دوباره تلاش کنید.', 'error', true);
             } finally {
                 delete form.dataset.submitting;
-                if (productId && control) setProductControlsBusy(productId, false);
+                if (productId && control) setProductControlsBusy(productId, false, variantId);
                 else if (submitBtn) {
                     submitBtn.disabled = false;
                     submitBtn.classList.remove('is-busy');
@@ -551,6 +598,7 @@
         if (form.matches('form[data-cart-step-form]')) {
             const control = form.closest('[data-cart-control]');
             const productId = String(control?.dataset.productId || form.elements.product_id?.value || '');
+            const variantId = String(control?.dataset.variantId || form.elements.variant_id?.value || '0');
             if (!productId || form.dataset.submitting === '1' || control?.dataset.busy === '1') {
                 event.preventDefault();
                 return;
@@ -565,7 +613,7 @@
                 return;
             }
             form.dataset.submitting = '1';
-            setProductControlsBusy(productId, true);
+            setProductControlsBusy(productId, true, variantId);
             try {
                 const body = new FormData(form);
                 body.set('quantity', String(targetQty));
@@ -583,7 +631,7 @@
                 const data = await response.json();
                 if (typeof data.count === 'number') updateCartBadges(data.count);
                 if (typeof data.quantity === 'number') {
-                    syncProductCartControls(data.product_id || productId, data.quantity, data.stock);
+                    syncProductCartControls(data.product_id || productId, data.quantity, data.stock, String(data.variant_id ?? variantId));
                 }
                 showToast(
                     data.message || (data.ok ? 'تعداد کالا به‌روزرسانی شد.' : 'به‌روزرسانی تعداد انجام نشد.'),
@@ -594,7 +642,7 @@
                 showToast('ارتباط با سرور برقرار نشد. لطفاً دوباره تلاش کنید.', 'error', true);
             } finally {
                 delete form.dataset.submitting;
-                setProductControlsBusy(productId, false);
+                setProductControlsBusy(productId, false, variantId);
             }
             return;
         }

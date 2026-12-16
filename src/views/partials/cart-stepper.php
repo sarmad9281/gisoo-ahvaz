@@ -16,6 +16,7 @@ $stepperAtMax = $stepperCount >= $stepperLimit;
     <form class="cart-stepper__form" method="post" action="<?= e(url('/cart/set')) ?>" data-cart-step-form="inc">
         <?= csrf_field() ?>
         <input type="hidden" name="product_id" value="<?= $stepperPid ?>">
+        <?php if (!empty($stepperVariantId)): ?><input type="hidden" name="variant_id" value="<?= (int)$stepperVariantId ?>"><?php endif; ?>
         <input type="hidden" name="quantity" value="<?= min($stepperLimit, $stepperCount + 1) ?>">
         <input type="hidden" name="return_to" value="<?= e($stepperBack) ?>">
         <button type="submit" class="cart-stepper__btn cart-stepper__btn--plus" data-cart-inc aria-label="افزایش تعداد"<?= $stepperAtMax ? ' disabled' : '' ?>>+</button>
@@ -24,6 +25,7 @@ $stepperAtMax = $stepperCount >= $stepperLimit;
     <form class="cart-stepper__form" method="post" action="<?= e(url('/cart/set')) ?>" data-cart-step-form="dec">
         <?= csrf_field() ?>
         <input type="hidden" name="product_id" value="<?= $stepperPid ?>">
+        <?php if (!empty($stepperVariantId)): ?><input type="hidden" name="variant_id" value="<?= (int)$stepperVariantId ?>"><?php endif; ?>
         <input type="hidden" name="quantity" value="<?= max(0, $stepperCount - 1) ?>">
         <input type="hidden" name="return_to" value="<?= e($stepperBack) ?>">
         <button type="submit" class="cart-stepper__btn cart-stepper__btn--minus<?= $stepperIsRemove ? ' is-remove' : '' ?>" data-cart-dec aria-label="<?= $stepperIsRemove ? 'حذف از سبد خرید' : 'کاهش تعداد' ?>">

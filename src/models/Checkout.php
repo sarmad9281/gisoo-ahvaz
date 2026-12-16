@@ -177,6 +177,9 @@ final class Checkout
                 throw new InvalidArgumentException('Invalid cart item snapshot.');
             }
             $productId = filter_var($item['product_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $variantRaw = $item['variant_id'] ?? 0;
+            $variantId = (is_int($variantRaw) || (is_string($variantRaw) && ctype_digit($variantRaw)))
+                ? filter_var($variantRaw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]) : false;
             $quantity = filter_var($item['quantity'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
             // Cart::items() carries both its stale saved cart price and the current catalog price.
             // For preview rows, current_price is authoritative; persisted snapshots and locked order rows use unit_price_toman.
@@ -185,18 +188,19 @@ final class Checkout
                 FILTER_VALIDATE_INT,
                 ['options' => ['min_range' => 0]]
             );
-            if ($productId === false || $quantity === false || $unitPrice === false) {
+            if ($productId === false || $variantId === false || $quantity === false || $unitPrice === false) {
                 throw new InvalidArgumentException('Invalid cart item snapshot.');
             }
             $snapshot[] = [
                 'product_id' => (int) $productId,
+                'variant_id' => (int) $variantId,
                 'quantity' => (int) $quantity,
                 'unit_price_toman' => (int) $unitPrice,
             ];
         }
         usort($snapshot, static fn(array $left, array $right): int =>
-            [$left['product_id'], $left['quantity'], $left['unit_price_toman']]
-            <=> [$right['product_id'], $right['quantity'], $right['unit_price_toman']]
+            [$left['product_id'], $left['variant_id'], $left['quantity'], $left['unit_price_toman']]
+            <=> [$right['product_id'], $right['variant_id'], $right['quantity'], $right['unit_price_toman']]
         );
         return $snapshot;
     }
@@ -225,7 +229,7 @@ final class Checkout
             $stock = (int) ($item['stock'] ?? 0);
             $active = (int) ($item['product_is_active'] ?? 0) === 1
                 && (int) ($item['category_is_active'] ?? 0) === 1;
-            if (!$active || $stock < 1 || $quantity < 1 || $quantity > $stock || empty($item['catalog_product_id'])) {
+            if (!$active || (array_key_exists('is_catalog_visible', $item) && !$item['is_catalog_visible']) || $stock < 1 || $quantity < 1 || $quantity > $stock || empty($item['catalog_product_id'])) {
                 $warnings[] = (string) ($item['name'] ?? 'یک محصول') . ' در حال حاضر قابل سفارش نیست.';
                 continue;
             }
