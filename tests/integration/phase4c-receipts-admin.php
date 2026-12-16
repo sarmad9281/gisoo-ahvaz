@@ -48,7 +48,10 @@ try {
     throwsReceipt(fn()=>OrderManagement::changeStatus($id,'shipped'));
     OrderManagement::review($id,'approve',''); throwsReceipt(fn()=>OrderManagement::review($id,'approve',''));
     $get->execute([$id]); $row=$get->fetch(); checkReceipt($row['payment_status']==='paid' && $row['status']==='paid', 'Approve failed.');
+    $state=$pdo->prepare('SELECT status FROM orders WHERE id=?'); $state->execute([$id]); checkReceipt($state->fetchColumn()==='processing', 'Approval did not enter processing.');
     OrderManagement::changeStatus($id,'refunded'); throwsReceipt(fn()=>OrderManagement::changeStatus($id,'refunded'));
+    $get->execute([$id]); $row=$get->fetch(); checkReceipt($row['payment_status']==='refunded' && $row['status']==='refunded', 'Refund payment status incorrect.');
+    $state=$pdo->prepare('SELECT stock_state FROM orders WHERE id=?'); $state->execute([$id]); checkReceipt($state->fetchColumn()==='restored', 'Stock state not restored.');
     $stock->execute([$product]); $after=$stock->fetch(); checkReceipt((int)$after['stock']===3 && (int)$after['inventory_version']===(int)$before['inventory_version']+1, 'Refund restoration incorrect.');
     $insert->execute(['RECEIPT-TEST-2',$customer]); $legacy=(int)$pdo->lastInsertId(); $orders[]=$legacy;
     $pdo->prepare("UPDATE orders SET stock_state='none' WHERE id=?")->execute([$legacy]);
@@ -57,7 +60,7 @@ try {
     // Competing cancellations of the same deducted order may restore it only once.
     $insert->execute(['RECEIPT-TEST-3',$customer]); $racing=(int)$pdo->lastInsertId(); $orders[]=$racing;
     $stmt=$pdo->prepare("INSERT INTO order_items(order_id,product_id,product_name,quantity,unit_price_toman,line_total_toman) VALUES(?,?,'Test',1,100,100)"); $stmt->execute([$racing,$product]);
-    unset($stmt,$insert,$get,$stock); Database::$pdo = null; $pdo = null;
+    unset($stmt,$insert,$get,$stock,$state); Database::$pdo = null; $pdo = null;
     $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
     if (!is_array($pair)) throw new RuntimeException('Socket pair failed.');
     $pid = pcntl_fork(); if ($pid < 0) throw new RuntimeException('Fork failed.');

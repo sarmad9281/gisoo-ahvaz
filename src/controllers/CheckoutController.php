@@ -175,6 +175,8 @@ final class CheckoutController extends Controller
 
     public function success(string $orderNo): void
     {
+        header('Cache-Control: private, no-store, max-age=0');
+        header('X-Robots-Tag: noindex, nofollow');
         $userId = $this->sessionUserId();
         if ($userId === null) {
             $this->render('pages/404', ['title' => 'صفحه پیدا نشد'], 404);
