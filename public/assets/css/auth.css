@@ -45,3 +45,7 @@
 @media (prefers-reduced-motion: reduce) {
     .auth-mode-toggle > label, .auth-field input, .auth-button { transition: none; }
 }
+body.storefront .auth-button:not(.auth-button--secondary) { background:#7E4FB8; color:#fff; box-shadow:0 4px 12px rgba(99,53,153,.18); }
+body.storefront .auth-button:not(.auth-button--secondary):hover { background:#633599; }
+body.storefront .auth-button--secondary { color:#4E2278; border-color:#E8E0F0; background:#fff; box-shadow:none; }
+body.storefront .auth-button--secondary:hover { background:#F2ECF8; }

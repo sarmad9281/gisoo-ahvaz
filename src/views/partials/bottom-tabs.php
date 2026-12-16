@@ -8,7 +8,7 @@ $tabPath = '/' . trim($tabPath, '/');
 $tabPath = $tabPath === '/' ? '/' : rtrim($tabPath, '/');
 $cartCount = Cart::countForCurrentKey();
 $isHomeTab = $tabPath === '/';
-$isCategoryTab = $tabPath === '/categories' || str_starts_with($tabPath, '/category/');
+$isCategoryTab = $tabPath === '/categories' || $tabPath === '/products' || str_starts_with($tabPath, '/category/');
 $isCartTab = $tabPath === '/cart';
 $isAccountTab = in_array($tabPath, ['/auth', '/account'], true) || str_starts_with($tabPath, '/account/');
 $accountTabHref = !empty($_SESSION['user_id']) ? '/account' : '/auth?return_to=%2Faccount';

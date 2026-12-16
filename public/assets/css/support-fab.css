@@ -1,13 +1,7 @@
-/* Mobile-only floating contact actions. */
-@media (max-width: 899px) {
-    body.has-support-fab .bottom-nav.bottom-nav--glassy {
-        inset-inline-end: 72px;
-    }
+/* Shared floating contact actions. */
 
     .support-fab {
         position: fixed;
-        inset-inline-end: 8px;
-        bottom: calc(7px + env(safe-area-inset-bottom));
         z-index: 360;
         width: 54px;
         height: 54px;
@@ -110,10 +104,13 @@
     .support-fab.is-open .support-fab__item--phone { transition-delay: 0ms; }
     .support-fab.is-open .support-fab__item--whatsapp { transition-delay: 55ms; }
     .support-fab.is-open .support-fab__item--instagram { transition-delay: 110ms; }
+@media (max-width: 899px) {
+    body.has-support-fab .bottom-nav.bottom-nav--glassy { inset-inline-end: 72px; }
+    .support-fab { inset-inline-end: 8px; bottom: calc(7px + env(safe-area-inset-bottom)); }
 }
 
 @media (min-width: 900px) {
-    .support-fab { display: none; }
+    .support-fab { inset-inline-end: 22px; bottom: 22px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

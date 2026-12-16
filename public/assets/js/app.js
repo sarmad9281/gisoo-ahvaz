@@ -86,6 +86,7 @@
         let depthFrame = 0;
         const updateRailDepth = () => {
             depthFrame = 0;
+            if (window.matchMedia('(min-width: 900px)').matches) return;
             const updates = [];
 
             // Read all geometry first, then write styles, avoiding layout read/write thrashing.
@@ -419,7 +420,7 @@
             if (total > 0) {
                 if (!badge) {
                     badge = document.createElement('span');
-                    badge.className = 'bottom-nav__badge';
+                    badge.className = wrap.dataset.badgeClass || 'bottom-nav__badge';
                     badge.dataset.cartBadge = '';
                     wrap.append(badge);
                 }
