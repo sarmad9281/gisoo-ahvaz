@@ -275,6 +275,7 @@ final class AdminController extends Controller
         $newImagePath = null;
         $oldImagePath = null;
         $pdo = null;
+        $writeTransaction = new ProductImageWriteTransaction();
         try {
             $upload = $_FILES['main_image'] ?? null;
             if ($upload !== null && !is_array($upload)) {
@@ -311,7 +312,7 @@ final class AdminController extends Controller
 
             $pdo = Database::connection();
             if ($pdo === null) throw new RuntimeException('DB unavailable');
-            $pdo->beginTransaction();
+            if (!$pdo->beginTransaction()) throw new RuntimeException('شروع تراکنش پایگاه داده تأیید نشد؛ تصویر قبلی حفظ شد.');
             if ($id === 0) {
                 $slugBase = strtolower(preg_replace('/[^a-z0-9]+/', '-', iconv('UTF-8', 'ASCII//TRANSLIT', $sku) ?: $sku) ?? '');
                 $slug = trim($slugBase, '-') ?: 'item-' . bin2hex(random_bytes(5));
@@ -376,39 +377,37 @@ final class AdminController extends Controller
                 $insertImage = $pdo->prepare('INSERT INTO product_images(product_id,path,alt,sort_order) VALUES(:product_id,:path,:alt,0)');
                 $insertImage->execute([':product_id'=>$id, ':path'=>$newImagePath, ':alt'=>$name]);
             }
-            $pdo->commit();
+            $writeTransaction->commit($pdo);
             if ($oldImagePath !== null && ($newImagePath !== null || $imageAction === 'delete')) {
-                ProductImageStorage::deleteManaged($oldImagePath);
+                ProductImageStorage::deleteManagedIfUnreferenced($pdo, $oldImagePath);
             }
             $_SESSION['_admin_notice'] = $newImagePath !== null
                 ? 'محصول ذخیره و تصویر اصلی با بازکدگذاری امن جایگزین شد.'
                 : ($imageAction === 'delete' ? 'محصول ذخیره و تصویر اصلی حذف شد؛ تصاویر دیگر دست‌نخورده‌اند.' : 'محصول ذخیره شد.');
             redirect('/admin/products');
         } catch (DomainException $exception) {
-            if ($pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
-            if ($newImagePath !== null) ProductImageStorage::deleteManaged($newImagePath);
-            $_SESSION['_admin_notice'] = $exception->getMessage();
+            $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
+            $_SESSION['_admin_notice'] = $this->productWriteFailureMessage($outcome, $exception->getMessage());
             redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
         } catch (PDOException $exception) {
-            if ($pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
-            if ($newImagePath !== null) ProductImageStorage::deleteManaged($newImagePath);
+            $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
             error_log('Admin product database save failed (' . $exception->getCode() . ').');
-            $_SESSION['_admin_notice'] = (string) $exception->getCode() === '23000'
+            $ordinaryMessage = (string) $exception->getCode() === '23000'
                 ? 'SKU تکراری است یا دستهٔ انتخاب‌شده معتبر نیست؛ تغییرات ذخیره نشد و تصویر قبلی حفظ شد.'
                 : 'ذخیره انجام نشد؛ تغییرات قبلی و تصویر اصلی حفظ شدند.';
+            $_SESSION['_admin_notice'] = $this->productWriteFailureMessage($outcome, $ordinaryMessage);
             redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
         } catch (RuntimeException $exception) {
-            if ($pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
-            if ($newImagePath !== null) ProductImageStorage::deleteManaged($newImagePath);
-            $_SESSION['_admin_notice'] = $exception->getMessage();
+            $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
+            $_SESSION['_admin_notice'] = $this->productWriteFailureMessage($outcome, $exception->getMessage());
             redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
         } catch (Throwable $exception) {
-            if ($pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
-            if ($newImagePath !== null) ProductImageStorage::deleteManaged($newImagePath);
+            $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
             error_log('Admin product save failed (' . get_class($exception) . ').');
-            $_SESSION['_admin_notice'] = (string) $exception->getCode() === '23000'
+            $ordinaryMessage = (string) $exception->getCode() === '23000'
                 ? 'SKU تکراری است یا دستهٔ انتخاب‌شده معتبر نیست؛ تغییرات ذخیره نشد و تصویر قبلی حفظ شد.'
                 : 'ذخیره انجام نشد؛ تغییرات قبلی و تصویر اصلی حفظ شدند.';
+            $_SESSION['_admin_notice'] = $this->productWriteFailureMessage($outcome, $ordinaryMessage);
             redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
         }
     }
@@ -600,6 +599,11 @@ final class AdminController extends Controller
             }
         }
         return false;
+    }
+
+    private function productWriteFailureMessage(string $outcome, string $ordinaryMessage): string
+    {
+        return ProductImageWriteTransaction::failureNotice($outcome, $ordinaryMessage);
     }
 
     private static function utf8Length(string $value): int
