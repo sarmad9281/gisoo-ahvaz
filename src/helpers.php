@@ -93,15 +93,71 @@ function public_asset_path(string $path): ?string
     return null;
 }
 
+/** Resolve the stable, deploy-preserved uploads tree without allowing path traversal. */
+function public_upload_path(string $path): ?string
+{
+    $relativePath = ltrim(str_replace('\\', '/', $path), '/');
+    if ($relativePath === '' || preg_match('#(?:^|/)\\.\\.(?:/|$)#', $relativePath) === 1) {
+        return null;
+    }
+    if (defined('GISOO_SHARED_UPLOADS')) {
+        $sharedPath = rtrim((string) constant('GISOO_SHARED_UPLOADS'), DIRECTORY_SEPARATOR);
+        if ($sharedPath === '' || is_link($sharedPath) || !is_dir($sharedPath)) {
+            return null;
+        }
+        $sharedRoot = realpath($sharedPath);
+        if (!is_string($sharedRoot)) {
+            return null;
+        }
+        $candidate = realpath($sharedRoot . DIRECTORY_SEPARATOR . $relativePath);
+        if (!is_string($candidate) || !is_file($candidate)
+            || !str_starts_with($candidate, rtrim($sharedRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR)) {
+            return null;
+        }
+        return $candidate;
+    }
+    $candidates = [
+        dirname(__DIR__) . '/public/uploads/' . $relativePath,
+        dirname(__DIR__, 2) . '/public_html/uploads/' . $relativePath,
+    ];
+    $documentRoot = rtrim((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''), '/');
+    if ($documentRoot !== '') {
+        array_unshift($candidates, $documentRoot . '/uploads/' . $relativePath);
+    }
+    foreach ($candidates as $candidate) {
+        if (is_file($candidate)) {
+            return $candidate;
+        }
+    }
+    return null;
+}
+
 /** ساخت URL برای asset (CSS/JS/تصویر/فونت) */
 function asset(string $path): string
 {
     static $versions = [];
 
     $relativePath = ltrim($path, '/');
-    $assetUrl = url('/assets/' . $relativePath);
+    // Reject traversal/control characters before constructing any URL. Managed
+    // product uploads have a strict generated-name format; all other static
+    // assets in a release are pinned to that release's SHA.
+    $unsafePath = str_contains($relativePath, "\0") || str_contains($relativePath, "\\")
+        || preg_match('/[\x00-\x1f\x7f]/', $relativePath) === 1
+        || preg_match('#(?:^|/)\.\.(?:/|$)#', $relativePath) === 1;
+    $isProductUpload = str_starts_with($relativePath, 'uploads/products/');
+    if ($unsafePath || ($isProductUpload && preg_match('#\Auploads/products/[a-f0-9]{64}\.jpg\z#D', $relativePath) !== 1)) {
+        $relativePath = 'icons/3d/sparkle.svg';
+        $isProductUpload = false;
+    }
+    // In the immutable release layout the gate serves assets from the release
+    // pinned in the URL, so a page rendered by one release never mixes assets
+    // from another release that becomes active while the page is loading.
+    $assetPrefix = defined('GISOO_RELEASE_SHA') ? '/assets/' . (string) GISOO_RELEASE_SHA . '/' : '/assets/';
+    $assetUrl = $isProductUpload ? url('/' . $relativePath) : url($assetPrefix . $relativePath);
     if (!array_key_exists($relativePath, $versions)) {
-        $filePath = public_asset_path($relativePath);
+        $filePath = $isProductUpload
+            ? public_upload_path(substr($relativePath, strlen('uploads/')))
+            : public_asset_path($relativePath);
         $modifiedAt = $filePath !== null ? @filemtime($filePath) : false;
         $versions[$relativePath] = $modifiedAt === false ? null : (string) $modifiedAt;
     }

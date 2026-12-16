@@ -1,0 +1,88 @@
+# گیسو بیوتی — release gate rewrite rules (Apache / DirectAdmin / cPanel)
+# GISOO_RELEASE_GATE_HTACCESS — managed by deploy/release.php
+# gisoo-gate-mode: gate
+#
+# The web root contains only index.php (the release gate), this file, and
+# .well-known (ACME/TLS). Every other request is routed to /index.php; static
+# assets and uploads are served by the gate from releases/<sha>/public/assets
+# and shared/uploads, never directly from the web root. Dotfiles and every
+# PHP/CGI path other than the gate itself are denied at the web-server level.
+#
+# Verified against Apache 2.4 (mod_rewrite + mod_authz_core). The gate rules
+# are applied BEFORE child-directory rules (RewriteOptions InheritDownBefore)
+# and rewrite to the absolute /index.php, so a leftover child .htaccess that
+# enables rewriting (for example a legacy uploads/.htaccess) cannot take
+# requests over. A child .htaccess that turns rewriting OFF does bypass these
+# rules: `init` refuses to run while any such file exists under public_html,
+# and its HTTP proof would fail otherwise.
+#
+# Expected results through the web server:
+#   /                     -> gate (503 maintenance while closed)
+#   /category/...         -> gate (dynamic route rewritten, REQUEST_URI kept)
+#   /uploads/evil.php     -> 403 (never executed)
+#   /.htaccess            -> 403
+#   /.well-known/<file>   -> existing ACME challenge file served directly
+
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Apply the gate rules BEFORE any child-directory .htaccess rules.
+    # Note: this is Apache mod_rewrite behaviour; LiteSpeed does not reliably
+    # implement InheritDown* and init proves the result with real HTTP
+    # requests rather than assuming it.
+    RewriteOptions InheritDownBefore
+
+    # Block direct access to dotfiles and dot-directories, except ACME
+    # well-known paths (used for automated TLS certificate renewal).
+    RewriteRule (^|/)\.(?!well-known(/|$)) - [F,L]
+
+    # The gate itself is served as-is (never rewritten to itself).
+    RewriteRule ^index\.php$ - [L]
+
+    # Deny PHP/CGI execution for any file other than the gate itself. (Also
+    # enforced below at the authz level in case a rewrite rule is bypassed.)
+    RewriteRule \.(php[0-9]?|phtml|phar|cgi|pl|py|sh)$ - [F,NC,L]
+
+    # Let existing ACME/TLS challenge files under .well-known be served by the
+    # web server directly (certificate renewal), never by the application.
+    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteRule ^\.well-known/ - [L]
+
+    # Everything else goes to the gate as /index.php (query string preserved;
+    # REQUEST_URI stays the original URL).
+    RewriteRule ^(.*)$ /index.php [QSA,L]
+</IfModule>
+
+<IfModule !mod_rewrite.c>
+    # Without mod_rewrite the gate cannot route requests. Fail closed.
+    <IfModule mod_authz_core.c>
+        <FilesMatch "^.*$">
+            Require all denied
+        </FilesMatch>
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</IfModule>
+
+<IfModule mod_authz_core.c>
+    # Defense in depth: never let the web server execute PHP/CGI files other
+    # than the gate itself, even if the rewrite rules are bypassed.
+    <FilesMatch "(?i)^(?!index\.php$).*\.(php[0-9]?|phtml|phar|cgi|pl|py|sh)$">
+        Require all denied
+    </FilesMatch>
+</IfModule>
+
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType text/css "access plus 30 days"
+    ExpiresByType application/javascript "access plus 30 days"
+    ExpiresByType image/jpeg "access plus 30 days"
+    ExpiresByType image/png "access plus 30 days"
+    ExpiresByType image/webp "access plus 30 days"
+    ExpiresByType image/svg+xml "access plus 30 days"
+    ExpiresByType font/woff2 "access plus 30 days"
+</IfModule>

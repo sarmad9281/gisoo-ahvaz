@@ -99,12 +99,15 @@ final class AuthController extends Controller
             unset($_SESSION['_csrf_token']);
             $_SESSION['user_id'] = $userId;
             $_SESSION['user_session_version'] = 1;
+            $cartMerged = false;
             try {
-                Cart::mergeGuestInto($userId, $guestCartSessionId, $guestCartCurrentSessionId);
+                $cartMerged = Cart::mergeGuestInto($userId, $guestCartSessionId, $guestCartCurrentSessionId);
             } catch (Throwable $cartException) {
                 error_log('Guest cart merge after registration failed: ' . get_class($cartException));
+                $_SESSION['_pending_guest_cart_session_ids'] = array_values(array_unique(array_filter([$guestCartSessionId, $guestCartCurrentSessionId], 'is_string')));
+                $_SESSION['_pending_guest_cart_merge_notice'] = 'حساب ساخته شد، اما ادغام سبد مهمان موقتاً انجام نشد؛ اقلام حذف نشده و برای تلاش دوباره نگه داشته شده‌اند.';
             }
-            flash_set('success', 'حساب کاربری شما ساخته شد. خوش آمدید!');
+            flash_set('success', $cartMerged ? 'حساب کاربری شما ساخته شد. خوش آمدید!' : 'حساب ساخته شد؛ سبد مهمان حذف نشده و ادغام آن برای تلاش دوباره محفوظ است.');
             redirect($returnTo);
         } catch (UserMobileAlreadyExistsException) {
             $this->renderAuth('register', 'این شماره موبایل قبلاً ثبت شده است؛ وارد حساب شوید یا رمزتان را بازیابی کنید.', $old, 409, $returnTo);
@@ -173,12 +176,15 @@ final class AuthController extends Controller
             unset($_SESSION['_csrf_token']);
             $_SESSION['user_id'] = (int) $user['id'];
             $_SESSION['user_session_version'] = (int) $user['session_version'];
+            $cartMerged = false;
             try {
-                Cart::mergeGuestInto((int) $user['id'], $guestCartSessionId, $guestCartCurrentSessionId);
+                $cartMerged = Cart::mergeGuestInto((int) $user['id'], $guestCartSessionId, $guestCartCurrentSessionId);
             } catch (Throwable $cartException) {
                 error_log('Guest cart merge after login failed: ' . get_class($cartException));
+                $_SESSION['_pending_guest_cart_session_ids'] = array_values(array_unique(array_filter([$guestCartSessionId, $guestCartCurrentSessionId], 'is_string')));
+                $_SESSION['_pending_guest_cart_merge_notice'] = 'ورود انجام شد، اما ادغام سبد مهمان موقتاً انجام نشد؛ اقلام حذف نشده و برای تلاش دوباره نگه داشته شده‌اند.';
             }
-            flash_set('success', 'با موفقیت وارد حساب کاربری شدید.');
+            flash_set('success', $cartMerged ? 'با موفقیت وارد حساب کاربری شدید.' : 'وارد شدید؛ سبد مهمان حذف نشده و ادغام آن برای تلاش دوباره محفوظ است.');
             redirect($returnTo);
         } catch (Throwable $exception) {
             error_log('Customer login failed: ' . get_class($exception));

@@ -80,7 +80,7 @@ final class HomepageContent
                  FROM `homepage_deals` d
                  JOIN `products` p ON p.id = d.product_id
                  JOIN `categories` c ON c.id = p.category_id
-                 WHERE d.is_active = 1 AND p.is_active = 1 AND p.stock > 0
+                 WHERE d.is_active = 1 AND p.is_active = 1 AND c.is_active = 1 AND p.stock > 0
                    AND d.starts_at <= CURRENT_TIMESTAMP AND d.ends_at > CURRENT_TIMESTAMP
                  ORDER BY d.sort_order ASC, d.ends_at ASC, d.id ASC
                  LIMIT :limit'

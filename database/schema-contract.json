@@ -1,0 +1,21 @@
+{
+    "format": 1,
+    "release": "storefront-baseline",
+    "requires": [
+        { "table": "settings" },
+        { "table": "settings", "column": "key", "nullable": false },
+        { "table": "settings", "column": "value_json", "nullable": false },
+        { "table": "categories" },
+        { "table": "products" },
+        { "table": "products", "column": "category_id", "type": "BIGINT UNSIGNED", "nullable": false },
+        { "table": "products", "column": "price_toman", "type": "BIGINT UNSIGNED", "nullable": false },
+        { "table": "products", "column": "stock", "type": "INT UNSIGNED", "nullable": false, "default": "0" },
+        { "table": "products", "column": "is_active", "type": "TINYINT(1)", "nullable": false, "default": "1" },
+        { "table": "products", "column": "is_featured", "type": "TINYINT(1)", "nullable": false, "default": "0" },
+        { "table": "product_images" },
+        { "table": "product_images", "column": "product_id", "type": "BIGINT UNSIGNED", "nullable": false },
+        { "table": "homepage_highlights" },
+        { "table": "homepage_stories" },
+        { "table": "homepage_deals" }
+    ]
+}

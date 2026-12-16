@@ -43,9 +43,18 @@ jobs:
           rm -f deploy/app/config/config.local.php
           rm -rf deploy/public_html/uploads
           mkdir -p deploy/public_html/uploads
-          # keep only protective files in payload; actual uploaded files stay on server
-          cp public/uploads/.htaccess deploy/public_html/uploads/.htaccess 2>/dev/null || true
-          cp public/uploads/.gitkeep deploy/public_html/uploads/.gitkeep 2>/dev/null || true
+          # Keep only verified protective files in payload; actual uploaded files stay on server.
+          test -s public/uploads/.htaccess
+          grep -Fq 'RewriteEngine On' public/uploads/.htaccess
+          grep -Fq 'H=default-handler' public/uploads/.htaccess
+          grep -Fq 'RewriteRule ^ - [F,NC,L]' public/uploads/.htaccess
+          ! grep -q '<IfModule mod_rewrite.c>' public/uploads/.htaccess
+          cp public/uploads/.htaccess deploy/public_html/uploads/.htaccess
+          cmp -s public/uploads/.htaccess deploy/public_html/uploads/.htaccess
+          if [ -f public/uploads/.gitkeep ]; then
+            cp public/uploads/.gitkeep deploy/public_html/uploads/.gitkeep
+            cmp -s public/uploads/.gitkeep deploy/public_html/uploads/.gitkeep
+          fi
 
       - name: Deploy public_html
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
