@@ -43,6 +43,7 @@ $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/wishlist');
             <a href="<?= e(url('/product/' . $product['slug'])) ?>"><?= e($product['name']) ?></a>
         </h3>
 
+        <?php require __DIR__ . '/review-mini.php'; ?>
         <div class="product-card__price">
             <?php if ($discount > 0): ?>
                 <del class="price-old"><?= toman((int) $product['price_toman']) ?></del>

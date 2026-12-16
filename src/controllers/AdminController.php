@@ -1077,12 +1077,38 @@ final class AdminController extends Controller
         return is_scalar($fallback) ? (string) $fallback : '';
     }
 
+    public function reviews(): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        $status=$this->reviewStatus($_GET['status'] ?? null);
+        $rawPage=$_GET['page'] ?? 1; $page=is_scalar($rawPage)?filter_var((string)$rawPage,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):false;
+        try { $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('database unavailable'); $page=$page===false?1:(int)$page; $counts=Review::statusCounts($pdo); $rows=Review::pageForAdmin($pdo,$status,$page); $notice=$_SESSION['_admin_notice']??null; unset($_SESSION['_admin_notice']); $this->renderPage('reviews-list',compact('status','page','counts','rows','notice')+['title'=>'مدیریت دیدگاه‌ها | پنل مدیریت']); } catch (Throwable $e) { $this->unavailable($e,'reviews'); }
+    }
+    private function reviewStatus(mixed $value): string { return is_string($value) && in_array($value,['pending','approved','rejected','all'],true) ? $value : 'pending'; }
+    public function approveReview(string $rawId): void { $this->reviewAction($rawId,'approve'); }
+    public function rejectReview(string $rawId): void { $this->reviewAction($rawId,'reject'); }
+    public function deleteReview(string $rawId): void { $this->reviewAction($rawId,'delete'); }
+    private function reviewAction(string $rawId,string $action): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        $id=filter_var($rawId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]); $status=$this->reviewStatus($_POST['status']??null);
+        if ($id===false) { http_response_code(404); return; }
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('database unavailable');
+            $note=$_POST['admin_note']??''; if (!is_string($note)) throw new DomainException('دلیل رد نامعتبر است.');
+            $ok=match($action) { 'approve'=>Review::approve($pdo,(int)$id), 'reject'=>Review::reject($pdo,(int)$id,$note), 'delete'=>Review::delete($pdo,(int)$id) };
+            $_SESSION['_admin_notice']=$ok?'دیدگاه به‌روزرسانی شد.':'دیدگاه پیدا نشد.';
+        } catch (DomainException $e) { $_SESSION['_admin_notice']=$e->getMessage(); } catch (Throwable $e) { $this->unavailable($e,'review moderation'); return; }
+        redirect('/admin/reviews?status='.$status);
+    }
+
     private function renderPage(string $page, array $data, int $status = 200): void
     {
         if ($page === 'dashboard') {
-            $data += array_fill_keys(['reviewCount','processingCount','lowStockCount','activeProductsCount','customersCount'], 0);
+            $data += array_fill_keys(['reviewCount','pendingReviewsCount','processingCount','lowStockCount','activeProductsCount','customersCount'], 0);
             try { $data['salesEnabled'] = Checkout::salesEnabled(); } catch (Throwable) { $data['salesEnabled'] = false; }
-            try { $pdo = Database::connection(); if ($pdo) $data = array_merge($data, AdminManagement::stats($pdo)); } catch (Throwable) {}
+            try { $pdo = Database::connection(); if ($pdo) { $data = array_merge($data, AdminManagement::stats($pdo)); $data['pendingReviewsCount'] = Review::pendingCount($pdo); } } catch (Throwable) {}
         }
         http_response_code($status);
         extract($data, EXTR_SKIP);

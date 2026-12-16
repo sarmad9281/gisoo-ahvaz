@@ -27,6 +27,7 @@ $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/');
     <div class="home-product-card__body">
         <span class="home-product-card__brand"><?= e($product['brand'] ?? '') ?></span>
         <a class="home-product-card__name" href="<?= e(url('/product/' . $product['slug'])) ?>"><?= e($product['name']) ?></a>
+        <?php require __DIR__ . '/review-mini.php'; ?>
         <div class="home-product-card__prices">
             <?php if ($realDiscountPercent > 0): ?>
                 <del><?= e(toman($origPrice)) ?></del>

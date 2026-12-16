@@ -15,6 +15,10 @@ final class HomeController extends Controller
             : substr($searchQuery, 0, 300);
 
         $isSearching = $searchQuery !== '';
+        $deals = HomepageContent::deals(8);
+        $newest = Product::newest(10);
+        $searchResults = $isSearching ? Product::search($searchQuery, 30) : [];
+        Review::primeSummaries(array_column(array_merge($deals, $newest, $searchResults), 'id'));
         $this->render('pages/home', [
             'title' => $isSearching
                 ? 'جستجو برای «' . $searchQuery . '» | گیسو بیوتی'
@@ -25,10 +29,10 @@ final class HomeController extends Controller
             'heroBanner' => Banner::byPosition('hero'),
             'promoBanner' => Banner::byPosition('promo'),
             'highlights' => HomepageContent::highlights(),
-            'deals' => HomepageContent::deals(8),
-            'newest' => Product::newest(10),
+            'deals' => $deals,
+            'newest' => $newest,
             'searchQuery' => $searchQuery,
-            'searchResults' => $isSearching ? Product::search($searchQuery, 30) : [],
+            'searchResults' => $searchResults,
             'isAuthenticated' => !empty($_SESSION['user_id']),
         ]);
     }

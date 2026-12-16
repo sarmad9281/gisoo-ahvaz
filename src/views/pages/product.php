@@ -59,6 +59,7 @@ $wishlistProductName = (string) $product['name'];
                 <h1 class="product-info__title"><?= e($product['name']) ?></h1>
 
                 <div class="product-info__meta">
+                    <?php if ($reviewSummary['count'] > 0): ?><a class="product-info__rating" href="#reviews">★ <?= e(fa_num(number_format($reviewSummary['avg'],1,'.',''))) ?> (<?= e(fa_num($reviewSummary['count'])) ?> دیدگاه)</a><?php endif; ?>
                     <span class="sku">کد کالا: <b dir="ltr"><?= e($product['sku'] ?? '—') ?></b></span>
                     <?php if ($stock > 0): ?>
                         <span class="stock stock--in">
@@ -143,6 +144,8 @@ $wishlistProductName = (string) $product['name'];
             <p><?= nl2br(e(trim((string) $product['description'])), false) ?></p>
         </section>
         <?php endif; ?>
+
+        <?php require __DIR__ . '/../partials/product-reviews.php'; ?>
 
         <!-- محصولات مرتبط -->
         <?php if ($related !== []): ?>

@@ -28,13 +28,15 @@ final class CategoryController extends Controller
             $categoryDescription = 'محصولات دسته‌ی «' . (string) $category['name'] . '» در گیسو بیوتی.';
         }
 
+        $products = Product::byCategory((int) $category['id'], $sort);
+        Review::primeSummaries(array_column($products, 'id'));
         $this->render('pages/category', [
             'title' => (string) $category['name'] . ' | گیسو بیوتی',
             'metaDescription' => $categoryDescription,
             'canonicalUrl' => url('/category/' . $slug),
             'ogTitle' => (string) $category['name'],
             'category' => $category,
-            'products' => Product::byCategory((int) $category['id'], $sort),
+            'products' => $products,
             'sort' => $sort,
         ]);
     }
