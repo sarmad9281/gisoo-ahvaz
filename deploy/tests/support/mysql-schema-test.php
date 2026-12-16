@@ -24,6 +24,17 @@
  *      fails `schema_mismatch [products.inventory_version: column missing]`
  *      for the 4B-style release while the column is absent (the app itself
  *      still renders on this branch), and passes once the column is added.
+ *   G. the REAL combined PR #65 + PR #66 artifact (built from git objects,
+ *      never a branch merge): its schema.sql declares products.inventory_version
+ *      with type/UNSIGNED/nullability/default while its shipped
+ *      schema-contract.json has NO explicit rule for that column. Proves on
+ *      real MySQL/MariaDB metadata that the strict schema.sql definition
+ *      comparison (Finding 1) rejects: missing column, wrong type, wrong
+ *      UNSIGNED, wrong nullability, wrong default — and accepts the exact
+ *      PR #66 definition; plus the previous release stays valid with the extra
+ *      column present and the real combined release passes the health probe.
+ *      Honest SKIP (never counted as a pass) when PR #66 objects are absent;
+ *      with GISOO_REQUIRE_COMBINED_FIXTURE=1 (CI) a skip becomes a failure.
  *
  * Not part of the deployed application; never shipped in release artifacts.
  */
@@ -57,7 +68,9 @@ if ($name === '') {
 
 $passed = 0;
 $failed = 0;
+$skipped = 0;
 $failures = [];
+$skips = [];
 
 function check(string $name, bool $cond, string $detail = ''): void
 {
@@ -70,6 +83,23 @@ function check(string $name, bool $cond, string $detail = ''): void
         $failures[] = $name . ($detail !== '' ? ' — ' . $detail : '');
         echo "  FAIL mysql: $name" . ($detail !== '' ? ' — ' . $detail : '') . "\n";
     }
+}
+
+/**
+ * Honest skip for checks that cannot run in this environment (e.g. the PR #66
+ * commit objects are missing in a shallow clone). Never counted as a pass.
+ * With GISOO_REQUIRE_COMBINED_FIXTURE=1 (CI) a skip is escalated to a failure.
+ */
+function skip(string $name, string $reason): void
+{
+    global $skipped, $skips;
+    if (getenv('GISOO_REQUIRE_COMBINED_FIXTURE') === '1') {
+        check($name . ' [REQUIRED in CI, cannot skip]', false, $reason);
+        return;
+    }
+    $skipped++;
+    $skips[] = $name . ' — ' . $reason;
+    echo "  SKIP mysql: $name — $reason\n";
 }
 
 function connect(string $host, int $port, string $name, string $user, string $pass): PDO
@@ -157,6 +187,115 @@ function buildReleaseDir(string $source, string $releaseDir, string $sha, ?calla
         'files' => $manifestFiles,
     ];
     file_put_contents($releaseDir . '/release.json', Util::jsonPretty($manifest));
+}
+
+/**
+ * Build the REAL combined PR #65 + PR #66 source tree from git objects only
+ * (test-only; never merges into any branch, never creates/updates refs).
+ *
+ * Returns ['ok' => bool, 'reason' => string, 'dir' => string, 'tree' => string,
+ * 'files' => int]. When PR #66's commit object is not present in this checkout
+ * (shallow clone without it) the caller records an honest SKIP.
+ */
+function buildCombinedSource(string $repo, string $outDir): array
+{
+    $info = ['ok' => false, 'reason' => '', 'dir' => $outDir, 'tree' => '', 'files' => 0];
+    $pr66 = '69bf6dd70d859ef8f3eaee78e7b0b0da3f344efe';
+    $run = static function (array $args) use ($repo): array {
+        $cmd = 'git -C ' . escapeshellarg($repo) . ' ' . implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1';
+        $out = [];
+        $code = 0;
+        exec($cmd, $out, $code);
+        return ['code' => $code, 'out' => implode("\n", $out)];
+    };
+    $type = trim($run(['cat-file', '-t', $pr66])['out']);
+    if ($type !== 'commit') {
+        $info['reason'] = 'PR #66 commit ' . $pr66 . ' is not present in this checkout (shallow clone?)';
+        return $info;
+    }
+    $head = trim($run(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])['out']);
+    if ($head === '') {
+        $info['reason'] = 'HEAD is not a commit';
+        return $info;
+    }
+    $mt = $run(['merge-tree', '--write-tree', $head, $pr66]);
+    $lines = preg_split('/\R/', trim($mt['out'])) ?: [];
+    $tree = trim((string) ($lines[0] ?? ''));
+    if (preg_match('/\A[0-9a-f]{40}\z/', $tree) !== 1) {
+        $info['reason'] = 'git merge-tree produced no tree: ' . substr($mt['out'], 0, 300);
+        return $info;
+    }
+    Util::rrmdir($outDir);
+    Util::ensureDir($outDir, 0755);
+    $tar = $outDir . '.tar';
+    $archive = $run(['archive', '--format=tar', '-o', $tar, $tree]);
+    if ($archive['code'] !== 0 || !is_file($tar)) {
+        $info['reason'] = 'git archive failed: ' . substr($archive['out'], 0, 300);
+        return $info;
+    }
+    $untarOut = [];
+    $untarCode = 0;
+    exec('tar -xf ' . escapeshellarg($tar) . ' -C ' . escapeshellarg($outDir) . ' 2>&1', $untarOut, $untarCode);
+    @unlink($tar);
+    if ($untarCode !== 0) {
+        $info['reason'] = 'tar extract failed';
+        return $info;
+    }
+    // Resolve the single semantic conflict (src/helpers.php): PR #65 SHA-pinned
+    // asset prefix + PR #66 product-upload routing, both preserved.
+    $helpers = $outDir . '/src/helpers.php';
+    if (is_file($helpers)) {
+        $raw = (string) file_get_contents($helpers);
+        if (str_contains($raw, '<<<<<<<')) {
+            $conflict = '/<<<<<<< ([^\n]*)\n([\s\S]*?)=======\n([\s\S]*?)>>>>>>> ([0-9a-f]{40})\n/';
+            if (preg_match($conflict, $raw, $m) !== 1
+                || preg_match('/defined\(\'GISOO_RELEASE_SHA\'\)\s*\?\s*\'\/assets\/\'\s*\.\s*\(string\)\s*GISOO_RELEASE_SHA\s*\.\s*\'\/\'\s*:\s*\'\/assets\/\'/', $m[2]) !== 1
+                || preg_match('/\$isProductUpload = str_starts_with\(\$relativePath, \'uploads\/products\/\'\)/', $m[3]) !== 1) {
+                $info['reason'] = 'unexpected src/helpers.php conflict shape';
+                return $info;
+            }
+            $resolved = implode("\n", [
+                "    \$isProductUpload = str_starts_with(\$relativePath, 'uploads/products/');",
+                "    // Release layout: assets are pinned to the release SHA by the gate; product uploads live in shared/uploads.",
+                "    \$assetPrefix = defined('GISOO_RELEASE_SHA') ? '/assets/' . (string) GISOO_RELEASE_SHA . '/' : '/assets/';",
+                "    \$assetUrl = \$isProductUpload ? url('/' . \$relativePath) : url(\$assetPrefix . \$relativePath);",
+                '',
+            ]);
+            file_put_contents($helpers, str_replace($m[0], $resolved, $raw));
+        }
+    }
+    // deploy/deploy.sh + deploy_pull.php are not part of release artifacts.
+    foreach (['deploy/deploy.sh', 'deploy/deploy_pull.php'] as $rel) {
+        $file = $outDir . '/' . $rel;
+        if (is_file($file) && str_contains((string) file_get_contents($file), '<<<<<<<')) {
+            $show = $run(['show', $pr66 . ':' . $rel]);
+            if ($show['code'] === 0) {
+                file_put_contents($file, $show['out']);
+            }
+        }
+    }
+    // No conflict markers may remain anywhere.
+    $leftovers = [];
+    $fileCount = 0;
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($outDir, FilesystemIterator::SKIP_DOTS));
+    foreach ($it as $f) {
+        if (!$f->isFile()) {
+            continue;
+        }
+        $fileCount++;
+        $t = (string) @file_get_contents($f->getPathname());
+        if (str_contains($t, '<<<<<<<') || str_contains($t, '>>>>>>>')) {
+            $leftovers[] = substr($f->getPathname(), strlen($outDir) + 1);
+        }
+    }
+    if ($leftovers !== []) {
+        $info['reason'] = 'conflict markers left in: ' . implode(', ', $leftovers);
+        return $info;
+    }
+    $info['ok'] = true;
+    $info['tree'] = $tree;
+    $info['files'] = $fileCount;
+    return $info;
 }
 
 /** The Phase 4B mutation: schema.sql gains products.inventory_version + contract rule. */
@@ -381,6 +520,141 @@ try {
         && ($health4bOk['result']['schema_missing'] ?? null) === [],
         $health4bOk['raw']
     );
+
+    // ---- G) REAL combined PR #65 + PR #66 artifact on real MySQL/MariaDB ----
+    // Finding 1: the synthetic mutate4b() fixture edits schema.sql AND adds an
+    // explicit inventory_version rule to the contract. The REAL combined
+    // artifact has the column in schema.sql but NO explicit rule in its
+    // contract, so strictness must come from the schema.sql definition check.
+    $combinedDir = $tmpRoot . '/combined-src';
+    $combined = buildCombinedSource($repo, $combinedDir);
+    if (!$combined['ok']) {
+        skip('combined real artifact: definition mismatch matrix on ' . getenv('GISOO_CI_ENGINE_LABEL'), $combined['reason']);
+    } else {
+        $schemaText = (string) file_get_contents($combinedDir . '/database/schema.sql');
+        $contractText = (string) file_get_contents($combinedDir . '/database/schema-contract.json');
+        check(
+            'combined artifact: schema.sql is PR #66 (digest) with inventory_version BIGINT UNSIGNED NOT NULL DEFAULT 0',
+            hash('sha256', $schemaText) === 'efaf02e2f777bd75da80afc393a1ff7cd53fb25b217c27ce4077ce0806ebed82'
+            && preg_match('/`stock` INT UNSIGNED NOT NULL DEFAULT 0,\n  `inventory_version` BIGINT UNSIGNED NOT NULL DEFAULT 0,/', $schemaText) === 1,
+            'digest=' . hash('sha256', $schemaText)
+        );
+        $contractJson = json_decode($contractText, true);
+        check(
+            'combined artifact: shipped contract (PR #65 digest) has NO explicit inventory_version rule',
+            hash('sha256', $contractText) === '7dd012c09e06d54ce43e5c58efc908589975c7ae6fb6c7a5bd3aa80de7b1d0c4'
+            && is_array($contractJson)
+            && ($contractJson['release'] ?? null) === 'storefront-baseline'
+            && !in_array('inventory_version', array_map(static fn ($r) => is_array($r) ? ($r['column'] ?? null) : null, $contractJson['requires'] ?? []), true),
+            substr($contractText, 0, 200)
+        );
+        $shaCombined = str_repeat('5', 40);
+        $relCombined = $siteRoot . '/releases/' . $shaCombined;
+        buildReleaseDir($combinedDir, $relCombined, $shaCombined);
+        $relOld = $tmpRoot . '/relOld';
+        buildReleaseDir($repo, $relOld, str_repeat('6', 40));
+
+        // Reset the disposable DB to the pre-4B schema (no inventory_version).
+        $pdo->exec('ALTER TABLE `products` DROP COLUMN `inventory_version`');
+
+        $evalCombined = static fn (): array => SchemaContract::evaluateRelease($relCombined, $pdo);
+        $miss = $evalCombined();
+        check(
+            'combined: column missing rejected from schema.sql alone (contract has no rule for it)',
+            $miss['ok'] === false && $miss['contract_status'] === 'present' && $miss['schema_sql_status'] === 'ok'
+            && in_array('products.inventory_version: column missing', $miss['missing'], true),
+            json_encode($miss['missing'])
+        );
+        $oldOnPre4b = SchemaContract::evaluateRelease($relOld, $pdo);
+        check(
+            'combined: previous release valid on the pre-4B DB (version-aware)',
+            $oldOnPre4b['ok'] === true && $oldOnPre4b['missing'] === [],
+            json_encode($oldOnPre4b['missing'])
+        );
+
+        // Wrong type: INT (signed).
+        $pdo->exec('ALTER TABLE `products` ADD COLUMN `inventory_version` INT NOT NULL DEFAULT 0');
+        $wrongInt = $evalCombined();
+        check(
+            'combined: wrong type INT rejected (MySQL COLUMN_TYPE int vs schema.sql BIGINT UNSIGNED)',
+            $wrongInt['ok'] === false
+            && preg_match('/^products\.inventory_version: type int(\(\d+\))? does not match declared BIGINT UNSIGNED$/i', $wrongInt['missing'][0] ?? '') === 1,
+            json_encode($wrongInt['missing'])
+        );
+
+        // Wrong UNSIGNED flag: BIGINT signed.
+        $pdo->exec('ALTER TABLE `products` DROP COLUMN `inventory_version`');
+        $pdo->exec('ALTER TABLE `products` ADD COLUMN `inventory_version` BIGINT NOT NULL DEFAULT 0');
+        $wrongSigned = $evalCombined();
+        check(
+            'combined: wrong UNSIGNED flag rejected (signed bigint vs BIGINT UNSIGNED)',
+            $wrongSigned['ok'] === false
+            && preg_match('/^products\.inventory_version: type bigint(\(\d+\))? does not match declared BIGINT UNSIGNED$/i', $wrongSigned['missing'][0] ?? '') === 1,
+            json_encode($wrongSigned['missing'])
+        );
+
+        // Wrong nullability.
+        $pdo->exec('ALTER TABLE `products` DROP COLUMN `inventory_version`');
+        $pdo->exec('ALTER TABLE `products` ADD COLUMN `inventory_version` BIGINT UNSIGNED NULL DEFAULT 0');
+        $wrongNull = $evalCombined();
+        check(
+            'combined: wrong nullability rejected (column is NULL-able)',
+            $wrongNull['ok'] === false
+            && in_array('products.inventory_version: nullable mismatch (actual nullable)', $wrongNull['missing'], true),
+            json_encode($wrongNull['missing'])
+        );
+
+        // Wrong default.
+        $pdo->exec('ALTER TABLE `products` DROP COLUMN `inventory_version`');
+        $pdo->exec('ALTER TABLE `products` ADD COLUMN `inventory_version` BIGINT UNSIGNED NOT NULL DEFAULT 5');
+        $wrongDefault = $evalCombined();
+        check(
+            'combined: wrong default rejected (5 vs declared 0)',
+            $wrongDefault['ok'] === false
+            && in_array('products.inventory_version: default mismatch (actual 5)', $wrongDefault['missing'], true),
+            json_encode($wrongDefault['missing'])
+        );
+
+        // Exact PR #66 definition (the operator migration's ALTER).
+        $pdo->exec('ALTER TABLE `products` DROP COLUMN `inventory_version`');
+        $pdo->exec('ALTER TABLE `products` ADD COLUMN `inventory_version` BIGINT UNSIGNED NOT NULL DEFAULT 0 AFTER `stock`');
+        $correct = $evalCombined();
+        check(
+            'combined: exact PR #66 definition accepted (BIGINT UNSIGNED NOT NULL DEFAULT 0)',
+            $correct['ok'] === true && $correct['missing'] === [] && $correct['checked'] > 200,
+            json_encode($correct['missing'])
+        );
+        $oldWithExtra = SchemaContract::evaluateRelease($relOld, $pdo);
+        check(
+            'combined: previous release stays valid on the DB with the extra column (rollback safety)',
+            $oldWithExtra['ok'] === true && $oldWithExtra['missing'] === [],
+            json_encode($oldWithExtra['missing'])
+        );
+
+        // Real health probe of the combined release on native PHP + MySQL, and
+        // of the combined release with the column dropped again (fail closed).
+        $probeCombinedOk = $runProbe($shaCombined);
+        check(
+            'combined: health probe on native PHP + MySQL passes the real combined release',
+            $probeCombinedOk['result'] !== null
+            && ($probeCombinedOk['result']['ok'] ?? null) === true
+            && ($probeCombinedOk['result']['schema_contract_ok'] ?? null) === true
+            && ($probeCombinedOk['result']['schema_sql_status'] ?? null) === 'ok'
+            && ($probeCombinedOk['result']['schema_missing'] ?? null) === [],
+            $probeCombinedOk['raw']
+        );
+        $pdo->exec('ALTER TABLE `products` DROP COLUMN `inventory_version`');
+        $probeCombinedMissing = $runProbe($shaCombined);
+        check(
+            'combined: health probe fails the real combined release when the column is absent (no contract rule involved)',
+            $probeCombinedMissing['result'] !== null
+            && ($probeCombinedMissing['result']['ok'] ?? null) === false
+            && ($probeCombinedMissing['result']['error'] ?? null) === 'schema_mismatch'
+            && in_array('products.inventory_version: column missing', (array) ($probeCombinedMissing['result']['schema_missing'] ?? []), true),
+            $probeCombinedMissing['raw']
+        );
+        $pdo->exec('ALTER TABLE `products` ADD COLUMN `inventory_version` BIGINT UNSIGNED NOT NULL DEFAULT 0');
+    }
 } catch (Throwable $e) {
     check('mysql schema test suite completed without unexpected error', false, get_class($e) . ': ' . $e->getMessage());
 } finally {
@@ -390,11 +664,17 @@ try {
     }
 }
 
-echo "\nMYSQL SCHEMA TESTS: {$passed} passed, {$failed} failed\n";
+echo "\nMYSQL SCHEMA TESTS: {$passed} passed, {$failed} failed, {$skipped} skipped\n";
 if ($failures !== []) {
     echo "FAILURES:\n";
     foreach ($failures as $f) {
         echo " - $f\n";
+    }
+}
+if ($skips !== []) {
+    echo "SKIPPED:\n";
+    foreach ($skips as $s) {
+        echo " - $s\n";
     }
 }
 exit($failed === 0 ? 0 : 1);

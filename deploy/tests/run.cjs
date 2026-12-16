@@ -52,7 +52,9 @@ const SCHEMA_EVAL = path.join(__dirname, 'support', 'schema-eval.php');
 
 let passed = 0;
 let failed = 0;
+let skipped = 0;
 const failures = [];
+const skips = [];
 
 function check(name, condition, detail) {
   if (condition) {
@@ -63,6 +65,22 @@ function check(name, condition, detail) {
     failures.push(name + (detail ? ' — ' + detail : ''));
     console.log('  FAIL ' + name + (detail ? ' — ' + detail : ''));
   }
+}
+
+/**
+ * Honest skip: the check could not run in this environment (missing git
+ * objects / tooling). Never counted as a pass. With
+ * GISOO_REQUIRE_COMBINED_FIXTURE=1 (set in CI) a skip is escalated to a FAIL
+ * so CI can never silently lose the real combined-artifact proof.
+ */
+function skip(name, reason) {
+  if (process.env.GISOO_REQUIRE_COMBINED_FIXTURE === '1') {
+    check(name + ' [REQUIRED in CI, cannot skip]', false, reason);
+    return;
+  }
+  skipped++;
+  skips.push(name + ' — ' + reason);
+  console.log('  SKIP ' + name + ' — ' + reason);
 }
 
 function sha256(text) {
@@ -127,15 +145,19 @@ function listFilesRecursive(dir, prefix = '') {
 function buildArtifact(sha, options = {}) {
   const mutate = options.mutate;
   const prefixOverride = options.prefixOverride;
+  // Source tree for the archive contents. Defaults to this checkout; the
+  // combined-artifact test passes a tree assembled from the real PR #65 +
+  // PR #66 commit objects (never a branch merge).
+  const sourceDir = options.sourceDir || REPO;
   const top = prefixOverride || ('gisoo-ahvaz-' + sha);
   const tmp = mkTmp('artifact-src-');
   const dest = path.join(tmp, top);
   fs.mkdirSync(dest, { recursive: true });
   for (const dir of ['public', 'src', 'config', 'database', 'docs', 'deploy']) {
-    copyDir(path.join(REPO, dir), path.join(dest, dir));
+    if (fs.existsSync(path.join(sourceDir, dir))) copyDir(path.join(sourceDir, dir), path.join(dest, dir));
   }
   for (const file of ['README.md', '.gitignore']) {
-    if (fs.existsSync(path.join(REPO, file))) fs.copyFileSync(path.join(REPO, file), path.join(dest, file));
+    if (fs.existsSync(path.join(sourceDir, file))) fs.copyFileSync(path.join(sourceDir, file), path.join(dest, file));
   }
   const localConfig = path.join(dest, 'config', 'config.local.php');
   if (fs.existsSync(localConfig)) fs.unlinkSync(localConfig);
@@ -499,6 +521,24 @@ function withBrokenSharedConfig(root, fn) {
   }
 }
 
+/**
+ * Run fn with the shared config's sqlite DSN replaced by `dsn` (async-aware),
+ * restoring the original config afterwards. The operator's fixed shared config
+ * is never left modified, even on exceptions.
+ */
+async function withSharedConfigDsn(root, dsn, fn) {
+  const file = path.join(root, 'shared', 'config.local.php');
+  const original = fs.readFileSync(file, 'utf8');
+  const swapped = original.replace(/sqlite:[^']*/, dsn);
+  if (swapped === original) throw new Error('shared config has no sqlite DSN to replace');
+  fs.writeFileSync(file, swapped);
+  try {
+    return await fn();
+  } finally {
+    fs.writeFileSync(file, original);
+  }
+}
+
 /** Initialize a fresh site and run the SQLite fixture; returns helpers. */
 function initSite(options = {}) {
   const root = createLegacySite(options);
@@ -548,6 +588,158 @@ function ensureActive(root, sha) {
   const state = readState(root);
   if (state.status === 'active' && state.active_sha === sha) return { code: 0, json: { result: 'already-active' } };
   return cli(['activate', '--sha=' + sha, '--root=' + root, '--json']);
+}
+
+// ---------------------------------------------------------------------------
+// Real combined artifact (PR #65 + PR #66) — test-only, git-object based
+// ---------------------------------------------------------------------------
+//
+// Finding 1 of the follow-up review: the synthetic `mutate4b()` fixture edits
+// schema.sql AND hand-adds an explicit `inventory_version` rule to the contract,
+// so passing it does not prove the REAL combined artifact of PR #65 + PR #66
+// carries or enforces that definition.
+//
+// This builder reconstructs the combined tree from the actual git commit
+// objects of the two PR heads (and main, when the checkout is a PR merge
+// commit). It never merges into any branch, never creates a branch, never
+// pushes: it only uses `git merge-tree --write-tree` + `git cat-file` on
+// already-present objects and writes the result into a temporary directory.
+//
+// The combined tree needs ONE semantic conflict resolution (src/helpers.php:
+// PR #65's SHA-pinned asset prefix + PR #66's product-upload routing). The
+// resolver keeps both sides; the resulting file is compared byte-for-byte with
+// an expected resolution so a silently different resolution cannot pass.
+
+const COMBINED_PINNED = {
+  'database/schema.sql': {
+    sha256: 'efaf02e2f777bd75da80afc393a1ff7cd53fb25b217c27ce4077ce0806ebed82',
+    note: 'PR #66 database/schema.sql (inventory_version BIGINT UNSIGNED NOT NULL DEFAULT 0 after stock)',
+  },
+  'database/migrations/2026_12_12_0001_phase4b_inventory_version.sql': {
+    sha256: '8204d12a0bb9e25ce451cc22ced68c9f74abac1cf505f3e71f86c8f3ea31f6c2',
+    note: 'PR #66 operator-run additive migration',
+  },
+  'database/schema-contract.json': {
+    sha256: '7dd012c09e06d54ce43e5c58efc908589975c7ae6fb6c7a5bd3aa80de7b1d0c4',
+    note: 'PR #65 contract (storefront-baseline, 15 rules, no inventory_version rule)',
+  },
+  'src/config.php': {
+    sha256: null,
+    note: 'PR #65 version (GISOO_SHARED_CONFIG literal required by verifyRelease)',
+  },
+};
+
+function gitShow(refPath) {
+  const r = spawnSync('git', ['-C', REPO, 'show', refPath], { maxBuffer: 256 * 1024 * 1024 });
+  if (r.status !== 0) return null;
+  return r.stdout;
+}
+
+function gitObjectType(rev) {
+  const r = spawnSync('git', ['-C', REPO, 'cat-file', '-t', rev], { encoding: 'utf8' });
+  return r.status === 0 ? r.stdout.trim() : '';
+}
+
+function gitRevParse(rev) {
+  const r = spawnSync('git', ['-C', REPO, 'rev-parse', '--verify', '--quiet', rev + '^{commit}'], { encoding: 'utf8' });
+  return r.status === 0 ? r.stdout.trim() : '';
+}
+
+/**
+ * Resolve PR #65's and PR #66's src/helpers.php asset() bodies into one file.
+ * Returns the resolved content or null when the conflict shape is unexpected.
+ */
+function resolveCombinedHelpers(template) {
+  const conflict = /<<<<<<< ([^\n]*)\n([\s\S]*?)=======\n([\s\S]*?)>>>>>>> ([0-9a-f]{40})\n/;
+  const m = template.match(conflict);
+  if (!m) return null;
+  const ours = m[2];
+  const theirs = m[3];
+  // PR #65 side: SHA-pinned asset prefix (must be present).
+  // PR #66 side: product upload routing (must be present).
+  if (!/defined\('GISOO_RELEASE_SHA'\)\s*\?\s*'\/assets\/'\s*\.\s*\(string\)\s*GISOO_RELEASE_SHA\s*\.\s*'\/'\s*:\s*'\/assets\/'/.test(ours)) return null;
+  if (!/\$isProductUpload = str_starts_with\(\$relativePath, 'uploads\/products\/'\)/.test(theirs)) return null;
+  const resolved = [
+    "    $isProductUpload = str_starts_with($relativePath, 'uploads/products/');",
+    "    // Release layout: assets are pinned to the release SHA by the gate; product uploads live in shared/uploads.",
+    "    $assetPrefix = defined('GISOO_RELEASE_SHA') ? '/assets/' . (string) GISOO_RELEASE_SHA . '/' : '/assets/';",
+    "    $assetUrl = $isProductUpload ? url('/' . $relativePath) : url($assetPrefix . $relativePath);",
+    '',
+  ].join('\n');
+  return template.replace(conflict, () => resolved);
+}
+
+/**
+ * Assemble the REAL combined PR #65 + PR #66 source tree into tmpDir from git
+ * objects only. Returns { ok, reason, tree, files }.
+ */
+function buildCombinedSource(tmpDir) {
+  // PR #66 head at the time this review was prepared (pinned). The digests
+  // below are for this exact commit; when PR #66 moves, update this pin and
+  // the COMBINED_PINNED digests in the same change.
+  const pr66 = '69bf6dd70d859ef8f3eaee78e7b0b0da3f344efe';
+  const info = { ok: false, reason: '', tree: '', files: 0 };
+  if (gitObjectType(pr66) !== 'commit') {
+    info.reason = 'PR #66 commit ' + pr66 + ' is not present in this checkout';
+    return info;
+  }
+  const head = gitRevParse('HEAD');
+  if (!head) { info.reason = 'HEAD is not a commit'; return info; }
+
+  // Reproduce the CI checkout shape: on pull_request events the checkout is a
+  // merge commit (main x PR #65) with two parents; locally it is usually the
+  // PR head itself. Either way `git merge-tree HEAD <pr66>` computes the three-
+  // way merge of THIS checkout with the PR #66 head. Nothing is written to any
+  // ref: the result is only a tree object plus a temp directory.
+  const treeOrFail = spawnSync('git', ['-C', REPO, 'merge-tree', '--write-tree', head, pr66], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  const first = (treeOrFail.stdout || '').split('\n')[0].trim();
+  let tree = '';
+  if (/^[0-9a-f]{40}$/.test(first)) {
+    tree = first;
+  } else {
+    info.reason = 'merge-tree failed: ' + ((treeOrFail.stderr || treeOrFail.stdout || '').slice(0, 300));
+    return info;
+  }
+  // Extract the tree via git archive (no working tree / index of the repo is touched).
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+  fs.mkdirSync(tmpDir, { recursive: true });
+  const archive = spawnSync('git', ['-C', REPO, 'archive', '--format=tar', tree], { maxBuffer: 512 * 1024 * 1024 });
+  if (archive.status !== 0) { info.reason = 'git archive failed'; return info; }
+  const untar = spawnSync('tar', ['-x', '-C', tmpDir], { input: archive.stdout });
+  if (untar.status !== 0) { info.reason = 'tar extract failed'; return info; }
+
+  // Resolve the src/helpers.php conflict using both PR sides.
+  const helpers = path.join(tmpDir, 'src', 'helpers.php');
+  if (fs.existsSync(helpers)) {
+    const raw = fs.readFileSync(helpers, 'utf8');
+    if (raw.includes('<<<<<<<')) {
+      const resolved = resolveCombinedHelpers(raw);
+      if (resolved === null) {
+        info.reason = 'unexpected src/helpers.php conflict shape (resolver would not preserve both PR sides)';
+        return info;
+      }
+      fs.writeFileSync(helpers, resolved);
+    }
+  }
+  // deploy/deploy.sh + deploy/deploy_pull.php are not part of release artifacts
+  // (Artifact::INCLUDED_DIRS excludes deploy/); keep PR #66's versions for the tree.
+  for (const rel of ['deploy/deploy.sh', 'deploy/deploy_pull.php']) {
+    const file = path.join(tmpDir, rel);
+    if (fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes('<<<<<<<')) {
+      const theirs = gitShow(pr66 + ':' + rel);
+      if (theirs !== null) fs.writeFileSync(file, theirs);
+    }
+  }
+  // No conflict markers may remain anywhere in the combined tree.
+  const leftovers = listFilesRecursive(tmpDir).filter((rel) => {
+    try { const t = fs.readFileSync(path.join(tmpDir, rel), 'utf8'); return t.includes('<<<<<<<') || t.includes('>>>>>>>'); } catch (e) { return false; }
+  });
+  if (leftovers.length) { info.reason = 'conflict markers left in: ' + leftovers.join(', '); return info; }
+
+  info.ok = true;
+  info.tree = tree;
+  info.files = listFilesRecursive(tmpDir).length;
+  return info;
 }
 
 // ---------------------------------------------------------------------------
@@ -1164,22 +1356,61 @@ async function testHealthGate(registry, site, shaActive) {
   check('activate known-good release succeeds with health gate', react.code === 0 && react.json && react.json.result === 'activated' && react.json.health && react.json.health.ok === true, react.stdout + react.stderr);
   check('site serves again after activate', httpRequest(docroot, '/').status === 200);
 
-  // --- 1) Health check fails because the DB is broken ---
+  // --- 1) Database unreachable at deploy time: fail closed BEFORE the running
+  //        release is closed (Finding 2 acceptance). No maintenance window
+  //        opens, no state is written, the active release keeps serving.
   const shaBad = makeSha('HEALTHBAD');
   const artBad = registerArtifact(registry, shaBad, { mutate: releaseMarker('HEALTHBAD') });
+  const beforeBroken = readState(root);
   const brokenRes = withBrokenSharedConfig(root, () => cli(['deploy', '--sha=' + shaBad, '--artifact=' + artBad.file, '--root=' + root, '--json']));
-  check('deploy with failing DB health check rejected as health_check_failed', brokenRes.code !== 0 && brokenRes.json && brokenRes.json.error_kind === 'health_check_failed', brokenRes.stdout + brokenRes.stderr);
+  check('deploy with broken DB rejected before cutover as schema_check_failed (database unreachable, no defer)',
+    brokenRes.code !== 0 && brokenRes.json && brokenRes.json.error_kind === 'schema_check_failed'
+    && /database is not reachable for the schema check/.test(String(brokenRes.json.message || ''))
+    && !/SECRET_TOKEN_SHOULD_NOT_LEAK/.test(brokenRes.stdout + brokenRes.stderr),
+    brokenRes.stdout + brokenRes.stderr);
   let state = readState(root);
+  check('pre-close DB failure leaves the running release active and serving (state untouched)',
+    state.status === 'active' && state.active_sha === shaActive && state.revision === beforeBroken.revision
+    && state.stage === 'active' && state.last_error === null,
+    JSON.stringify({ s: state.status, a: state.active_sha, rev: state.revision, before: beforeBroken.revision, st: state.stage }));
+  check('pre-close DB failure writes no failure record and never activates the candidate',
+    state.active_sha !== shaBad && (!state.health || state.health.sha !== shaBad),
+    JSON.stringify(state.health));
+  const homeAfterBroken = httpRequest(docroot, '/');
+  check('site still serves 200 the previous release after the pre-close DB failure',
+    homeAfterBroken.status === 200 && homeAfterBroken.text.includes('GISOO-TEST-RELEASE:A'),
+    'status=' + homeAfterBroken.status);
+  const sjHealth = JSON.parse(httpRequest(docroot, '/deploy-status.json').text);
+  check('status.json stays serving after the pre-close DB failure (no opened maintenance window)',
+    sjHealth.status === 'active' && sjHealth.active_sha === shaActive && sjHealth.serving === true && sjHealth.health_ok === true,
+    JSON.stringify(sjHealth));
+  check('release from the pre-close-cancelled deploy is NOT installed', !fs.existsSync(path.join(root, 'releases', shaBad)));
+
+  // --- 1b) Deploy fails inside the health stage for a non-DB reason (a
+  //         candidate app with a fatal error): the site is closed for the
+  //         maintenance window, fails closed, never reopens.
+  const shaHealthFail = makeSha('HEALTHFAIL');
+  const artHealthFail = registerArtifact(registry, shaHealthFail, {
+    mutate: (dest) => {
+      releaseMarker('HEALTHFAIL')(dest);
+      fs.appendFileSync(path.join(dest, 'public', 'index.php'), '\nundefined_function_gisoo_healthfail_xyz();\n');
+    },
+  });
+  const healthFailRes = cli(['deploy', '--sha=' + shaHealthFail, '--artifact=' + artHealthFail.file, '--root=' + root, '--json']);
+  check('deploy with a failing health check (candidate fatal) rejected as health_check_failed',
+    healthFailRes.code !== 0 && healthFailRes.json && healthFailRes.json.error_kind === 'health_check_failed',
+    healthFailRes.stdout + healthFailRes.stderr);
+  state = readState(root);
   check('state failed/closed after health failure (never active)', state.status === 'failed' && state.active_sha === null, JSON.stringify({ s: state.status, a: state.active_sha }));
   check('stage recorded as health_check_failed', state.stage === 'health_check_failed' && state.last_error && state.last_error.stage === 'health_check_failed', JSON.stringify({ st: state.stage, e: state.last_error && state.last_error.stage }));
-  check('health record stored as failed with sha', state.health && state.health.ok === false && state.health.sha === shaBad, JSON.stringify(state.health));
+  check('health record stored as failed with sha', state.health && state.health.ok === false && state.health.sha === shaHealthFail, JSON.stringify(state.health));
   check('site returns 503 after failed health check (not auto-reopened)', httpRequest(docroot, '/').status === 503);
-  const sjHealth = JSON.parse(httpRequest(docroot, '/deploy-status.json').text);
-  check('status.json honest after health failure (failed, not serving, health_ok false)', sjHealth.status === 'failed' && sjHealth.active_sha === null && sjHealth.serving === false && sjHealth.health_ok === false, JSON.stringify(sjHealth));
-  check('release from failed-health deploy is installed but NOT active', fs.existsSync(path.join(root, 'releases', shaBad)) && readState(root).active_sha !== shaBad);
+  const sjHealthFail = JSON.parse(httpRequest(docroot, '/deploy-status.json').text);
+  check('status.json honest after health failure (failed, not serving, health_ok false)', sjHealthFail.status === 'failed' && sjHealthFail.active_sha === null && sjHealthFail.serving === false && sjHealthFail.health_ok === false, JSON.stringify(sjHealthFail));
+  check('release from failed-health deploy is installed but NOT active', fs.existsSync(path.join(root, 'releases', shaHealthFail)) && readState(root).active_sha !== shaHealthFail);
 
-  // With the config repaired, activating the same release must pass the health gate.
-  const fixedAct = cli(['activate', '--sha=' + shaBad, '--root=' + root, '--json']);
+  // With the config repaired, activating the known-good release must pass the health gate.
+  const fixedAct = cli(['activate', '--sha=' + shaActive, '--root=' + root, '--json']);
   check('activate succeeds once health recovers', fixedAct.code === 0 && fixedAct.json.result === 'activated' && fixedAct.json.health.ok === true, fixedAct.stdout + fixedAct.stderr);
   check('site 200 after recovered activation', httpRequest(docroot, '/').status === 200);
 
@@ -1237,17 +1468,26 @@ async function testHealthGate(registry, site, shaActive) {
   const rec = cli(['recover', '--root=' + root, '--json']);
   check('recover after crash succeeds and keeps site closed', rec.code === 0 && readState(root).status === 'failed' && httpRequest(docroot, '/').status === 503, rec.stdout + rec.stderr);
 
-  // --- 5) activate() (no download) health-gate failure path ---
+  // --- 5) activate() (no download) with the site already closed: broken DB
+  //        fails closed before any state change (state stays failed/closed).
   const shaAct = makeSha('ACTHEALTH');
   const artAct = registerArtifact(registry, shaAct, { mutate: releaseMarker('ACTHEALTH') });
   const prep = cli(['prepare', '--sha=' + shaAct, '--artifact=' + artAct.file, '--root=' + root, '--json']);
   check('prepare installs release without health gate', prep.code === 0 && prep.json.result === 'prepared', prep.stdout + prep.stderr);
+  const closedBeforeAct = readState(root);
   const brokenAct = withBrokenSharedConfig(root, () => cli(['activate', '--sha=' + shaAct, '--root=' + root, '--json']));
-  check('activate with failing health check rejected as health_check_failed', brokenAct.code !== 0 && brokenAct.json && brokenAct.json.error_kind === 'health_check_failed', brokenAct.stdout + brokenAct.stderr);
+  check('activate with broken DB rejected before cutover as schema_check_failed (fail-closed, no defer)',
+    brokenAct.code !== 0 && brokenAct.json && brokenAct.json.error_kind === 'schema_check_failed'
+    && /database is not reachable for the schema check/.test(String(brokenAct.json.message || '')),
+    brokenAct.stdout + brokenAct.stderr);
   state = readState(root);
-  check('activate health failure leaves state failed/closed', state.status === 'failed' && state.active_sha === null && httpRequest(docroot, '/').status === 503);
+  check('activate preflight failure on an already-closed site writes no state (stays failed/closed)',
+    state.status === 'failed' && state.active_sha === null && state.revision === closedBeforeAct.revision
+    && httpRequest(docroot, '/').status === 503,
+    JSON.stringify({ s: state.status, a: state.active_sha, rev: state.revision, before: closedBeforeAct.revision }));
   const okAct = cli(['activate', '--sha=' + shaAct, '--root=' + root, '--json']);
   check('activate passes once health is healthy', okAct.code === 0 && okAct.json.result === 'activated' && okAct.json.health.ok === true, okAct.stdout + okAct.stderr);
+  check('site 200 after recovered activation from closed state', httpRequest(docroot, '/').status === 200);
 
   // --- 6) Health probe script missing => fail closed ---
   // (simulated via capability/child process failure is covered above; here we
@@ -1280,14 +1520,22 @@ async function testHealthWithoutProcOpen(registry) {
   check('state active with in-process health record for the SHA', stateOk.status === 'active' && stateOk.active_sha === shaIn && stateOk.health && stateOk.health.ok === true && stateOk.health.sha === shaIn && stateOk.health.mode === 'in_process', JSON.stringify({ s: stateOk.status, a: stateOk.active_sha, h: stateOk.health && stateOk.health.mode }));
   check('site serves 200 after in-process-verified activation', httpRequest(docroot, '/').status === 200);
 
-  // 3) broken DB with proc_open disabled fails closed (in-process).
+  // 3) broken DB with proc_open disabled fails closed BEFORE the running
+  //    release is closed (no maintenance window opens).
   const shaBad = makeSha('INPROCBAD');
   const artBad = registerArtifact(registry, shaBad, { mutate: releaseMarker('INPROCBAD') });
+  const beforeBad = readState(root);
   const bad = withBrokenSharedConfig(root, () => cli(['deploy', '--sha=' + shaBad, '--artifact=' + artBad.file, '--root=' + root, '--json'], noProc));
-  check('deploy with broken DB rejected as health_check_failed without proc_open', bad.code !== 0 && bad.json && bad.json.error_kind === 'health_check_failed', bad.stdout + bad.stderr);
+  check('deploy with broken DB rejected before cutover as schema_check_failed without proc_open',
+    bad.code !== 0 && bad.json && bad.json.error_kind === 'schema_check_failed',
+    bad.stdout + bad.stderr);
   let state = readState(root);
-  check('failed in-process health leaves state failed/closed with failed record', state.status === 'failed' && state.active_sha === null && state.health && state.health.ok === false && state.health.sha === shaBad && state.health.mode === 'in_process', JSON.stringify({ s: state.status, a: state.active_sha, h: state.health }));
-  check('site 503 after failed in-process health check (not auto-reopened)', httpRequest(docroot, '/').status === 503);
+  check('pre-close broken-DB failure without proc_open leaves the active release untouched',
+    state.status === 'active' && state.active_sha === shaIn && state.revision === beforeBad.revision
+    && state.health && state.health.ok === true && state.health.sha === shaIn,
+    JSON.stringify({ s: state.status, a: state.active_sha, rev: state.revision, h: state.health && state.health.ok }));
+  check('site still serves 200 after the pre-close broken-DB failure (not closed)',
+    httpRequest(docroot, '/').status === 200);
 
   // 4) a candidate app that calls exit(0) after rendering the full page must
   //    NEVER pass the health check: the shutdown guard converts the early exit
@@ -1334,12 +1582,20 @@ async function testHealthWithoutProcOpen(registry) {
   const shaBin2 = makeSha('NOBIN2');
   const artBin2 = registerArtifact(registry, shaBin2, { mutate: releaseMarker('NOBIN2') });
   const brokenBin = withBrokenSharedConfig(root, () => cli(['deploy', '--sha=' + shaBin2, '--artifact=' + artBin2.file, '--root=' + root, '--json'], { GISOO_PHP_BIN: '/nonexistent/php-gisoo-test' }));
-  check('in-process fallback still fails closed on a broken DB', brokenBin.code !== 0 && brokenBin.json && brokenBin.json.error_kind === 'health_check_failed', brokenBin.stdout + brokenBin.stderr);
+  check('in-process fallback still fails closed on a broken DB before any cutover (active release preserved)',
+    brokenBin.code !== 0 && brokenBin.json && brokenBin.json.error_kind === 'schema_check_failed'
+    && readState(root).status === 'active' && readState(root).active_sha === shaBin
+    && httpRequest(docroot, '/').status === 200,
+    brokenBin.stdout + brokenBin.stderr);
 
-  // 7) activate (no download) works without proc_open and fails closed on a
-  //    broken DB; then restore the good release.
+  // 7) activate (no download) works without proc_open and fails closed before
+  //    any state change on a broken DB; then restore the good release.
   const brokenAct = withBrokenSharedConfig(root, () => cli(['activate', '--sha=' + shaIn, '--root=' + root, '--json'], noProc));
-  check('activate without proc_open fails closed when health fails', brokenAct.code !== 0 && brokenAct.json && brokenAct.json.error_kind === 'health_check_failed', brokenAct.stdout + brokenAct.stderr);
+  check('activate without proc_open fails closed before cutover on a broken DB (active release preserved)',
+    brokenAct.code !== 0 && brokenAct.json && brokenAct.json.error_kind === 'schema_check_failed'
+    && readState(root).status === 'active' && readState(root).active_sha === shaBin
+    && httpRequest(docroot, '/').status === 200,
+    brokenAct.stdout + brokenAct.stderr);
   const act = cli(['activate', '--sha=' + shaIn, '--root=' + root, '--json'], noProc);
   check('activate works without proc_open and records in_process health', act.code === 0 && act.json && act.json.result === 'activated' && act.json.health && act.json.health.ok === true && act.json.health.mode === 'in_process', act.stdout + act.stderr);
   check('site serves again after in-process-verified activate', httpRequest(docroot, '/').status === 200);
@@ -1647,7 +1903,10 @@ async function testSchemaContractMatrix(registry) {
     JSON.stringify(metaLegacy));
 
   // --- L) wrong schema (a table the release's schema.sql declares is missing) ---
-  dbFix(dbFile, 'DROP TABLE homepage_deals');
+  // Rename (not drop) so the disposable DB can be restored for the later
+  // scenarios; the release's schema declares `homepage_deals`, which is now
+  // absent under that name.
+  dbFix(dbFile, 'ALTER TABLE homepage_deals RENAME TO homepage_deals_hidden');
   const scWrong = cli(['schema-check', '--sha=' + sha4b, '--root=' + root, '--json']);
   check('schema: wrong schema (missing required table) reported by schema-check',
     scWrong.code !== 0 && scWrong.json.missing.some((m) => /homepage_deals: table missing/.test(m)),
@@ -1658,20 +1917,324 @@ async function testSchemaContractMatrix(registry) {
     && /homepage_deals: table missing/.test(actWrongSchema.json.message || '')
     && readState(root).active_sha === shaNoContract && readState(root).status === 'active',
     actWrongSchema.stdout + actWrongSchema.stderr);
+  dbFix(dbFile, 'ALTER TABLE homepage_deals_hidden RENAME TO homepage_deals');
+  const scRestored = cli(['schema-check', '--sha=' + shaNoContract, '--root=' + root, '--json']);
+  check('schema: renaming the table back restores a clean schema-check',
+    scRestored.code === 0 && scRestored.json.schema_ok === true, scRestored.stdout + scRestored.stderr);
 
-  // --- M) inaccessible DB: preflight defers, health probe fails closed (existing semantics) ---
+  // --- M) inaccessible DB at deploy time: fail-closed BEFORE close (no defer) ---
+  // Restore the serving baseline first so the pre-close behaviour is observable.
+  const reactM = ensureActive(root, shaNoContract);
+  check('schema: baseline active again before the DB-inaccessible scenario',
+    reactM.code === 0 && readState(root).status === 'active' && readState(root).active_sha === shaNoContract,
+    reactM.stdout + reactM.stderr);
   const shaDbDown = makeSha('SCHEMA-DBDOWN');
   const artDbDown = registerArtifact(registry, shaDbDown, { mutate: releaseMarker('SCHEMA-DBDOWN') });
+  const beforeDown = readState(root);
   const downRes = withBrokenSharedConfig(root, () => cli(['deploy', '--sha=' + shaDbDown, '--artifact=' + artDbDown.file, '--root=' + root, '--json']));
-  check('schema: inaccessible DB fails as health_check_failed (preflight defers to the health probe)',
-    downRes.code !== 0 && downRes.json && downRes.json.error_kind === 'health_check_failed',
+  check('schema: inaccessible DB fails closed BEFORE closing the running release (schema_check_failed, no defer)',
+    downRes.code !== 0 && downRes.json && downRes.json.error_kind === 'schema_check_failed'
+    && /database is not reachable for the schema check/.test(String(downRes.json.message || '')),
     downRes.stdout + downRes.stderr);
   state = readState(root);
-  check('schema: state failed/closed after DB-inaccessible deploy; release never active',
-    state.status === 'failed' && state.active_sha === null && state.health && state.health.ok === false
-    && state.health.schema_contract_status === 'present'
+  check('schema: pre-close DB failure leaves the active release unchanged (same state revision, still serving)',
+    state.status === 'active' && state.active_sha === shaNoContract
+    && state.revision === beforeDown.revision
+    && state.last_error === null,
+    JSON.stringify({ s: state.status, a: state.active_sha, rev: state.revision, before: beforeDown.revision }));
+  check('schema: site still serves 200 after the pre-close DB-inaccessible deploy failure',
+    httpRequest(docroot, '/').status === 200);
+  check('schema: DB-inaccessible deploy did not install the candidate release',
+    !fs.existsSync(path.join(root, 'releases', shaDbDown)));
+
+  // --- N) DB lost AFTER the pre-close probe and BEFORE the health check ---
+  // Deterministic injection: hold the deploy at deploy_started (state is
+  // deploying, site closed for the maintenance window), break the shared
+  // config while it is held, then let it continue. The preflight fails closed
+  // with schema_check_failed; the site stays closed/failed and the release is
+  // never active. (A deploy that is already in its maintenance window cannot
+  // "keep serving"; what it must never do is activate an unverified release.)
+  const shaMidLoss = makeSha('SCHEMA-MIDLOSS');
+  const artMidLoss = registerArtifact(registry, shaMidLoss, { mutate: releaseMarker('SCHEMA-MIDLOSS') });
+  const sharedCfgFile = path.join(root, 'shared', 'config.local.php');
+  const goodCfg = fs.readFileSync(sharedCfgFile, 'utf8');
+  const badCfg = goodCfg.replace(/sqlite:[^']*/, 'sqlite:/nonexistent-dir/gisoo-missing.sqlite');
+  const heldMid = cliAsync(['deploy', '--sha=' + shaMidLoss, '--artifact=' + artMidLoss.file, '--root=' + root, '--json'], {
+    GISOO_RELEASE_TEST_FAILPOINTS: '1',
+    GISOO_RELEASE_TEST_HOLD_STAGE: 'deploy_started',
+    GISOO_RELEASE_TEST_HOLD_MS: '6000',
+  });
+  let sawDeploying = false;
+  for (let i = 0; i < 200; i++) {
+    await sleep(50);
+    try {
+      const st = readState(root);
+      if (st.status === 'deploying' && st.stage === 'preparing') { sawDeploying = true; break; }
+    } catch (e) { /* state being replaced */ }
+  }
+  check('schema: mid-deploy hold reached (maintenance window open, site closed)', sawDeploying);
+  fs.writeFileSync(sharedCfgFile, badCfg);
+  let midRes;
+  try {
+    midRes = await waitForExit(heldMid, 90000);
+  } finally {
+    fs.writeFileSync(sharedCfgFile, goodCfg);
+  }
+  check('schema: DB lost during the deploy window fails closed as schema_check_failed (never activates)',
+    midRes.code !== 0 && midRes.json && midRes.json.error_kind === 'schema_check_failed'
+    && /database is not reachable for the schema check/.test(String(midRes.json.message || '')),
+    midRes.stdout + midRes.stderr);
+  state = readState(root);
+  check('schema: DB loss inside the maintenance window leaves state failed/closed and the candidate never active',
+    state.status === 'failed' && state.active_sha === null && state.stage === 'schema_check_failed'
+    && state.last_error && state.last_error.stage === 'schema_check_failed'
     && httpRequest(docroot, '/').status === 503,
-    JSON.stringify({ s: state.status, a: state.active_sha, h: state.health }));
+    JSON.stringify({ s: state.status, a: state.active_sha, st: state.stage }));
+  check('schema: outage report on mid-deploy DB loss is honest (no health-ok/"serving" claim)',
+    state.health && state.health.ok === false
+    && state.health.schema_error && /database_unavailable_for_schema_check/.test(String(state.health.schema_error))
+    && !/SECRET_TOKEN_SHOULD_NOT_LEAK/.test(JSON.stringify(state) + midRes.stdout),
+    JSON.stringify(state.health));
+  const recoverMid = cli(['recover', '--root=' + root, '--json']);
+  check('schema: recover after mid-deploy DB loss keeps the site closed (no auto-open)',
+    recoverMid.code === 0 && readState(root).status === 'failed' && httpRequest(docroot, '/').status === 503,
+    recoverMid.stdout + recoverMid.stderr);
+  // Restoring the healthy baseline must still work after the outage.
+  const reactN = cli(['activate', '--sha=' + shaNoContract, '--root=' + root, '--json']);
+  check('schema: baseline activates again after the outage once the config is back',
+    reactN.code === 0 && reactN.json.result === 'activated' && httpRequest(docroot, '/').status === 200,
+    reactN.stdout + reactN.stderr);
+}
+
+async function testCombinedPrArtifact(registry) {
+  console.log('\n[test] REAL combined PR #65 + PR #66 artifact: schema definition enforced without an explicit contract rule');
+  const combinedDir = mkTmp('combined-src-');
+  const built = buildCombinedSource(combinedDir);
+  if (!built.ok) {
+    skip('combined artifact: build combined PR #65 + PR #66 source tree from git objects', built.reason);
+    return;
+  }
+  console.log('  INFO combined tree ' + built.tree + ' (' + built.files + ' files)');
+
+  // --- 1) Structure + digests of the REAL combined artifact ---
+  const schemaPath = path.join(combinedDir, 'database', 'schema.sql');
+  const contractPath = path.join(combinedDir, 'database', 'schema-contract.json');
+  const migrationPath = path.join(combinedDir, 'database', 'migrations', '2026_12_12_0001_phase4b_inventory_version.sql');
+  const schemaText = fs.readFileSync(schemaPath, 'utf8');
+  const contractText = fs.readFileSync(contractPath, 'utf8');
+  const schemaDigest = sha256(schemaText);
+  const contractDigest = sha256(contractText);
+  check('combined artifact: schema.sql is the exact PR #66 file (digest pinned)',
+    schemaDigest === COMBINED_PINNED['database/schema.sql'].sha256, 'digest=' + schemaDigest);
+  check('combined artifact: schema.sql declares inventory_version BIGINT UNSIGNED NOT NULL DEFAULT 0 right after stock',
+    /`stock` INT UNSIGNED NOT NULL DEFAULT 0,\n  `inventory_version` BIGINT UNSIGNED NOT NULL DEFAULT 0,/.test(schemaText),
+    (schemaText.match(/`stock`[^\n]*\n[^\n]*/) || [''])[0]);
+  check('combined artifact: schema-contract.json is the PR #65 contract (digest pinned)',
+    contractDigest === COMBINED_PINNED['database/schema-contract.json'].sha256, 'digest=' + contractDigest);
+  let contractJson = null;
+  try { contractJson = JSON.parse(contractText); } catch (e) { /* checked below */ }
+  check('combined artifact: the shipped contract has NO explicit inventory_version rule (strictness must come from schema.sql)',
+    contractJson !== null
+    && Array.isArray(contractJson.requires)
+    && contractJson.release === 'storefront-baseline'
+    && contractJson.requires.length === 15
+    && !contractJson.requires.some((r) => r && r.column === 'inventory_version'),
+    contractText.slice(0, 200));
+  check('combined artifact: PR #66 operator migration file present (idempotent additive ALTER)',
+    fs.existsSync(migrationPath)
+    && sha256(fs.readFileSync(migrationPath, 'utf8')) === COMBINED_PINNED['database/migrations/2026_12_12_0001_phase4b_inventory_version.sql'].sha256,
+    migrationPath);
+  check('combined artifact: src/config.php is the PR #65 version (literal GISOO_SHARED_CONFIG required by verifyRelease)',
+    fs.readFileSync(path.join(combinedDir, 'src', 'config.php'), 'utf8') === fs.readFileSync(path.join(REPO, 'src', 'config.php'), 'utf8'));
+
+  // --- 2) The artifact built from the combined tree verifies and binds the contract digest ---
+  const shaCombined = makeSha('COMBINED-PR65-PR66');
+  const artCombined = registerArtifact(registry, shaCombined, {
+    sourceDir: combinedDir,
+    mutate: releaseMarker('COMBINED'),
+  });
+  const site = initSite();
+  const { root, docroot } = site;
+  const dbFile = path.join(root, 'legacy-fixture.sqlite');
+
+  // Serving baseline from this branch (schema.sql WITHOUT inventory_version).
+  const shaOld = makeSha('COMBINED-OLD');
+  const artOld = registerArtifact(registry, shaOld, { mutate: releaseMarker('COMBINED-OLD') });
+  const depOld = cli(['deploy', '--sha=' + shaOld, '--artifact=' + artOld.file, '--root=' + root, '--json']);
+  check('combined: baseline release deploys on the pre-4B disposable DB',
+    depOld.code === 0 && depOld.json.result === 'deployed' && httpRequest(docroot, '/').status === 200,
+    depOld.stdout + depOld.stderr);
+
+  const prepCombined = cli(['prepare', '--sha=' + shaCombined, '--artifact=' + artCombined.file, '--root=' + root, '--json']);
+  check('combined: real combined artifact prepares (build-time schema.sql/contract cross-check passes)',
+    prepCombined.code === 0 && prepCombined.json.result === 'prepared', prepCombined.stdout + prepCombined.stderr);
+  const combinedManifest = readJson(path.join(root, 'releases', shaCombined, 'release.json'));
+  check('combined: manifest binds the PR #65 contract digest (sha256 of the installed file)',
+    combinedManifest.schema_contract
+    && combinedManifest.schema_contract.path === 'database/schema-contract.json'
+    && combinedManifest.schema_contract.sha256 === contractDigest
+    && sha256(fs.readFileSync(path.join(root, 'releases', shaCombined, 'database', 'schema-contract.json'), 'utf8')) === contractDigest,
+    JSON.stringify(combinedManifest.schema_contract));
+  check('combined: installed release has database/schema.sql declaring inventory_version and no extra rule in the contract',
+    fs.readFileSync(path.join(root, 'releases', shaCombined, 'database', 'schema.sql'), 'utf8').includes('`inventory_version` BIGINT UNSIGNED NOT NULL DEFAULT 0'));
+
+  // --- 3) Disposable DB matrix for the real combined artifact (no explicit contract rule!) ---
+  // 3a) column missing → schema.sql definition check must fail (Finding 1 fix)
+  const scMissing = cli(['schema-check', '--sha=' + shaCombined, '--root=' + root, '--json']);
+  check('combined: schema-check fails with column missing even though the contract has no inventory_version rule',
+    scMissing.code !== 0 && scMissing.json.result === 'failed'
+    && scMissing.json.contract_status === 'present'
+    && scMissing.json.missing.some((m) => /products\.inventory_version: column missing/.test(m))
+    && scMissing.json.checked > 0,
+    scMissing.stdout + scMissing.stderr);
+
+  // 3b) activate rejected before cutover, active release preserved
+  const stateBefore = readState(root);
+  const actMissing = cli(['activate', '--sha=' + shaCombined, '--root=' + root, '--json']);
+  check('combined: activate rejected as schema_check_failed before cutover; baseline preserved',
+    actMissing.code !== 0 && actMissing.json.error_kind === 'schema_check_failed'
+    && /products\.inventory_version: column missing/.test(actMissing.json.message || '')
+    && readState(root).active_sha === shaOld
+    && readState(root).revision === stateBefore.revision
+    && httpRequest(docroot, '/').status === 200
+    && httpRequest(docroot, '/').text.includes('GISOO-TEST-RELEASE:COMBINED-OLD'),
+    actMissing.stdout + actMissing.stderr);
+
+  // 3c) deploy rejected in the maintenance window, never active, honest failure record
+  const depMissing = cli(['deploy', '--sha=' + shaCombined, '--artifact=' + artCombined.file, '--root=' + root, '--json']);
+  check('combined: deploy of the combined artifact without the column fails as schema_check_failed',
+    depMissing.code !== 0 && depMissing.json.error_kind === 'schema_check_failed'
+    && /products\.inventory_version: column missing/.test(depMissing.json.message || ''),
+    depMissing.stdout + depMissing.stderr);
+  let state = readState(root);
+  check('combined: failed deploy is failed/closed at schema_check_failed, combined release never active',
+    state.status === 'failed' && state.active_sha === null && state.stage === 'schema_check_failed'
+    && state.health && state.health.ok === false
+    && Array.isArray(state.health.schema_missing)
+    && state.health.schema_missing.some((m) => /products\.inventory_version: column missing/.test(m)),
+    JSON.stringify({ s: state.status, a: state.active_sha, h: state.health && state.health.schema_missing }));
+  check('combined: site 503 after the failed combined deploy (never opened)', httpRequest(docroot, '/').status === 503);
+  let dropAbsent = false;
+  try { dbFix(dbFile, 'ALTER TABLE products DROP COLUMN inventory_version'); } catch (e) { dropAbsent = true; }
+  check('combined: verification ran no migration (column still absent after the failed deploy)', dropAbsent);
+  const reactOld = cli(['activate', '--sha=' + shaOld, '--root=' + root, '--json']);
+  check('combined: baseline reactivates after the failed combined deploy',
+    reactOld.code === 0 && reactOld.json.result === 'activated' && httpRequest(docroot, '/').status === 200,
+    reactOld.stdout + reactOld.stderr);
+
+  // 3d) wrong type: INT (signed)
+  dbFix(dbFile, 'ALTER TABLE products ADD COLUMN inventory_version INT NOT NULL DEFAULT 0');
+  const scType = cli(['schema-check', '--sha=' + shaCombined, '--root=' + root, '--json']);
+  check('combined: wrong type INT rejected against the schema.sql declaration (no contract rule involved)',
+    scType.code !== 0 && scType.json.missing.some((m) => /products\.inventory_version: type INT does not match declared BIGINT UNSIGNED/.test(m)),
+    scType.stdout + scType.stderr);
+  const actType = cli(['activate', '--sha=' + shaCombined, '--root=' + root, '--json']);
+  check('combined: activate with wrong type rejected as schema_check_failed; baseline preserved',
+    actType.code !== 0 && actType.json.error_kind === 'schema_check_failed'
+    && readState(root).active_sha === shaOld && readState(root).status === 'active'
+    && httpRequest(docroot, '/').status === 200,
+    actType.stdout + actType.stderr);
+
+  // 3e) wrong unsigned flag: BIGINT (signed)
+  dbFix(dbFile, 'ALTER TABLE products DROP COLUMN inventory_version');
+  dbFix(dbFile, 'ALTER TABLE products ADD COLUMN inventory_version BIGINT NOT NULL DEFAULT 0');
+  const scUnsigned = cli(['schema-check', '--sha=' + shaCombined, '--root=' + root, '--json']);
+  check('combined: wrong UNSIGNED flag rejected (BIGINT vs declared BIGINT UNSIGNED)',
+    scUnsigned.code !== 0 && scUnsigned.json.missing.some((m) => /products\.inventory_version: type BIGINT does not match declared BIGINT UNSIGNED/.test(m)),
+    scUnsigned.stdout + scUnsigned.stderr);
+
+  // 3f) nullable mismatch
+  dbFix(dbFile, 'ALTER TABLE products DROP COLUMN inventory_version');
+  dbFix(dbFile, 'ALTER TABLE products ADD COLUMN inventory_version BIGINT UNSIGNED NULL DEFAULT 0');
+  const scNullable = cli(['schema-check', '--sha=' + shaCombined, '--root=' + root, '--json']);
+  check('combined: nullable mismatch rejected (column is NULL-able)',
+    scNullable.code !== 0 && scNullable.json.missing.some((m) => /products\.inventory_version: nullable mismatch \(actual nullable\)/.test(m)),
+    scNullable.stdout + scNullable.stderr);
+
+  // 3g) wrong default
+  dbFix(dbFile, 'ALTER TABLE products DROP COLUMN inventory_version');
+  dbFix(dbFile, 'ALTER TABLE products ADD COLUMN inventory_version BIGINT UNSIGNED NOT NULL DEFAULT 5');
+  const scDefault = cli(['schema-check', '--sha=' + shaCombined, '--root=' + root, '--json']);
+  check('combined: wrong default rejected (5 vs declared 0)',
+    scDefault.code !== 0 && scDefault.json.missing.some((m) => /products\.inventory_version: default mismatch \(actual 5\)/.test(m)),
+    scDefault.stdout + scDefault.stderr);
+
+  // 3h) correct definition, exactly as the PR #66 migration adds it
+  dbFix(dbFile, 'ALTER TABLE products DROP COLUMN inventory_version');
+  dbFix(dbFile, 'ALTER TABLE products ADD COLUMN inventory_version BIGINT UNSIGNED NOT NULL DEFAULT 0');
+  const scOk = cli(['schema-check', '--sha=' + shaCombined, '--root=' + root, '--json']);
+  check('combined: schema-check passes once the column matches the PR #66 definition exactly',
+    scOk.code === 0 && scOk.json.result === 'ok' && scOk.json.schema_ok === true && scOk.json.checked > 0,
+    scOk.stdout + scOk.stderr);
+  const depOk = cli(['deploy', '--sha=' + shaCombined, '--artifact=' + artCombined.file, '--root=' + root, '--json']);
+  check('combined: real combined artifact deploys when the column exists (app renders, health ok)',
+    depOk.code === 0 && depOk.json.result === 'deployed'
+    && depOk.json.health && depOk.json.health.ok === true
+    && depOk.json.health.has_html === true && depOk.json.health.has_sha_assets === true
+    && depOk.json.health.schema_contract_status === 'present'
+    && depOk.json.health.schema_contract_sha256 === contractDigest
+    && depOk.json.health.schema_sql_status === 'ok'
+    && depOk.json.health.schema_contract_ok === true
+    && Array.isArray(depOk.json.health.schema_missing) && depOk.json.health.schema_missing.length === 0,
+    depOk.stdout + depOk.stderr);
+  const homeCombined = httpRequest(docroot, '/');
+  check('combined: site serves the combined PR #65 + PR #66 release (200, release marker, SHA-pinned assets)',
+    homeCombined.status === 200
+    && homeCombined.text.includes('GISOO-TEST-RELEASE:COMBINED')
+    && homeCombined.text.includes('/assets/' + shaCombined + '/'),
+    'status=' + homeCombined.status);
+
+  // --- 4) Old release stays healthy on a DB that has the extra column (rollback safety) ---
+  const rbOld = cli(['rollback', '--sha=' + shaOld, '--root=' + root, '--json']);
+  check('combined: rollback from the combined release to the older release succeeds while the 4B column exists',
+    rbOld.code === 0 && rbOld.json.result === 'rolled_back'
+    && rbOld.json.health && rbOld.json.health.ok === true
+    && rbOld.json.health.schema_sql_status === 'ok'
+    && Array.isArray(rbOld.json.health.schema_missing) && rbOld.json.health.schema_missing.length === 0,
+    rbOld.stdout + rbOld.stderr);
+  const homeRb = httpRequest(docroot, '/');
+  check('combined: older release serves 200 on the DB with the extra column',
+    homeRb.status === 200 && homeRb.text.includes('GISOO-TEST-RELEASE:COMBINED-OLD'));
+  const reactCombined = cli(['activate', '--sha=' + shaCombined, '--root=' + root, '--json']);
+  check('combined: combined release re-activates cleanly after rollback',
+    reactCombined.code === 0 && reactCombined.json.result === 'activated'
+    && reactCombined.json.health.ok === true,
+    reactCombined.stdout + reactCombined.stderr);
+
+  // --- 5) Strictness does not depend on the contract file: removal still enforces schema.sql ---
+  const shaNoContract = makeSha('COMBINED-NOCONTRACT');
+  const artNoContract = registerArtifact(registry, shaNoContract, {
+    sourceDir: combinedDir,
+    mutate: (dest) => {
+      releaseMarker('COMBINED-NOCONTRACT')(dest);
+      fs.unlinkSync(path.join(dest, 'database', 'schema-contract.json'));
+    },
+  });
+  dbFix(dbFile, 'ALTER TABLE products DROP COLUMN inventory_version');
+  dbFix(dbFile, 'ALTER TABLE products ADD COLUMN inventory_version BIGINT UNSIGNED NOT NULL DEFAULT 5');
+  const prepNC = cli(['prepare', '--sha=' + shaNoContract, '--artifact=' + artNoContract.file, '--root=' + root, '--json']);
+  check('combined: contract-less variant of the combined artifact prepares (contract absent)',
+    prepNC.code === 0 && prepNC.json.result === 'prepared' && prepNC.json.schema_contract === null,
+    prepNC.stdout + prepNC.stderr);
+  const scNC = cli(['schema-check', '--sha=' + shaNoContract, '--root=' + root, '--json']);
+  check('combined: contract-less variant still rejects the wrong default from schema.sql',
+    scNC.code !== 0 && scNC.json.contract_status === 'absent'
+    && scNC.json.missing.some((m) => /products\.inventory_version: default mismatch \(actual 5\)/.test(m)),
+    scNC.stdout + scNC.stderr);
+  dbFix(dbFile, 'ALTER TABLE products DROP COLUMN inventory_version');
+  dbFix(dbFile, 'ALTER TABLE products ADD COLUMN inventory_version BIGINT UNSIGNED NOT NULL DEFAULT 0');
+  const actNC = cli(['activate', '--sha=' + shaNoContract, '--root=' + root, '--json']);
+  check('combined: contract-less variant activates once the column matches schema.sql exactly',
+    actNC.code === 0 && actNC.json.result === 'activated'
+    && actNC.json.health.schema_contract_status === 'absent'
+    && actNC.json.health.schema_sql_status === 'ok'
+    && actNC.json.health.schema_contract_ok === true,
+    actNC.stdout + actNC.stderr);
+  const reactFinal = cli(['activate', '--sha=' + shaCombined, '--root=' + root, '--json']);
+  check('combined: digest-bound combined release re-activates last (final state: active, serving)',
+    reactFinal.code === 0 && readState(root).active_sha === shaCombined
+    && readState(root).status === 'active' && httpRequest(docroot, '/').status === 200,
+    reactFinal.stdout + reactFinal.stderr);
 }
 
 async function testConcurrentDeploys(registry, site, shaActive) {
@@ -2109,6 +2672,7 @@ async function testSmokeCommand(registry, site, sha) {
     const { shaAct } = await testHealthGate(registry, site, shaA);
     await testHealthWithoutProcOpen(registry);
     await testSchemaContractMatrix(registry);
+    await testCombinedPrArtifact(registry);
     const { shaB } = await testConcurrentDeploys(registry, site, shaAct);
     const { shaC } = await testConcurrentRequestPinning(registry, site, shaB);
     await testFailedAndInterruptedDeploy(registry, site, shaC);
@@ -2131,10 +2695,14 @@ async function testSmokeCommand(registry, site, sha) {
   }
   const elapsed = ((Date.now() - started) / 1000).toFixed(1);
   console.log('\n=====================================================');
-  console.log(`TOTAL: ${passed + failed} checks | PASS: ${passed} | FAIL: ${failed} | ${elapsed}s`);
+  console.log(`TOTAL: ${passed + failed} checks | PASS: ${passed} | FAIL: ${failed} | SKIP: ${skipped} | ${elapsed}s`);
   if (failures.length) {
     console.log('\nFAILURES:');
     for (const f of failures) console.log(' - ' + f);
+  }
+  if (skips.length) {
+    console.log('\nSKIPPED:');
+    for (const s of skips) console.log(' - ' + s);
   }
   process.exit(failed === 0 ? 0 : 1);
 })();

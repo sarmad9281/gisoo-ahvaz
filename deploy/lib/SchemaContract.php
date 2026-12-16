@@ -13,26 +13,58 @@ namespace GisooRelease;
  *
  *  1. `database/schema.sql` (required file in every release): its CREATE TABLE
  *     declarations are parsed and every declared table and column must exist
- *     in the live database. This is what makes the check version-aware
- *     automatically: a release whose schema.sql declares
- *     `products.inventory_version` (Phase 4B) cannot become active until the
- *     database has that column, while an older release whose schema.sql does
- *     not declare it is unaffected and can still be deployed/rolled back.
+ *     in the live database **and its definition must match** (type with
+ *     UNSIGNED, nullability, default) under the compatibility policy below.
+ *     This is what makes the check version-aware automatically: a release
+ *     whose schema.sql declares `products.inventory_version BIGINT UNSIGNED
+ *     NOT NULL DEFAULT 0` (Phase 4B) cannot become active until the database
+ *     has that column **with that exact definition**, while an older release
+ *     whose schema.sql does not declare it is unaffected by the extra column
+ *     and can still be deployed/rolled back.
  *
- *  2. `database/schema-contract.json` (optional, recommended): explicit
- *     requirements for what the release's code depends on, including column
- *     type, nullability and default, e.g.
+ *  2. `database/schema-contract.json` (optional, recommended): additional
+ *     explicit requirements for what the release's code depends on, e.g.
  *       {"format": 1, "release": "phase4b",
  *        "requires": [{"table": "products", "column": "inventory_version",
  *                      "type": "BIGINT UNSIGNED", "nullable": false,
  *                      "default": "0"}]}
  *     When present, every rule is enforced (existence + type + nullability +
- *     default) in addition to the schema.sql containment. When the file is
- *     absent the release is a legacy/no-contract release: schema.sql
- *     containment still applies and the contract status is recorded `absent`.
- *     When the file exists but is unreadable, malformed, has an unknown
- *     format, duplicate/invalid rules, or does not match the digest recorded
- *     in the release manifest, the check FAILS closed (`invalid`).
+ *     default) in addition to the schema.sql checks. When the file is absent
+ *     the release is a no-contract release: the schema.sql checks (existence
+ *     AND definition) still apply and the contract status is recorded
+ *     `absent`. When the file exists but is unreadable, malformed, has an
+ *     unknown format, duplicate/invalid rules, or does not match the digest
+ *     recorded in the release manifest, the check FAILS closed (`invalid`).
+ *
+ * Compatibility policy for schema.sql definitions (application order: the
+ * contract/digest checks and schema.sql parsing run first; then every declared
+ * table must exist; then every declared column must exist; then type,
+ * nullability and default are compared):
+ *
+ *  - Only tables/columns declared by the release are checked. Extra tables or
+ *    columns in the live database never fail: an older release stays healthy
+ *    on a database that already has newer additions (rollback safety).
+ *  - Type: canonical comparison (case, spacing, integer display width such as
+ *    `bigint(20)` vs `bigint`, and the `TINYINT(1)` boolean-like form are
+ *    ignored; `BOOLEAN` equals `TINYINT`). UNSIGNED is part of the type and is
+ *    compared exactly. Lengths/precisions of VARCHAR/CHAR/DECIMAL must match.
+ *  - `ENUM(...)` (MySQL/MariaDB): the value list must match exactly
+ *    (normalized for case and whitespace). On the SQLite test fixture ENUM
+ *    columns are created as TEXT (fixture approximation), so on the SQLite
+ *    driver only, the type of an ENUM column is accepted as TEXT.
+ *  - `JSON`: accepted as `json` (MySQL) or `LONGTEXT` (MariaDB implements JSON
+ *    as an alias of LONGTEXT with a json_valid CHECK); on the SQLite fixture
+ *    accepted as TEXT.
+ *  - Nullability: must match what schema.sql declares (NULL vs NOT NULL).
+ *  - Default: compared after normalizing quotes and CURRENT_TIMESTAMP forms
+ *    (`CURRENT_TIMESTAMP`, `current_timestamp()`, `CURRENT_TIMESTAMP(n)`). A
+ *    schema.sql column without DEFAULT expects no database default (NULL).
+ *  - AUTO_INCREMENT, ON UPDATE, keys, indexes, collations and comments are
+ *    not compared (they do not change the column's storage contract).
+ *  - Explicit contract rules (`schema-contract.json`) use their own declared
+ *    type/nullable/default and the strict typesMatch/defaultsMatch rules; they
+ *    are validated against schema.sql at artifact build time (a rule cannot
+ *    contradict schema.sql).
  *
  * Trust model:
  *  - Both files come from the installed release directory, whose every file
@@ -270,7 +302,8 @@ final class SchemaContract
      * Evaluate the release's complete schema requirements against the live DB.
      *
      * Requirements = every table/column declared in the release's schema.sql
-     * (existence) + every rule of the release's contract (existence + type +
+     * (existence + definition under the compatibility policy in the class
+     * docblock) + every rule of the optional contract (existence + type +
      * nullability + default). Read-only; never runs DDL.
      *
      * @return array{
@@ -344,11 +377,17 @@ final class SchemaContract
             $out['reason'] = 'schema_check_error';
             return $out;
         }
+        $driver = strtolower((string) $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME));
 
         $unmet = [];
         $checked = 0;
 
-        // 1) schema.sql containment: every declared table and column exists.
+        // 1) schema.sql requirements: every declared table and column exists,
+        //    and the column definition matches under the compatibility policy
+        //    documented at the top of this class. The definition comes from the
+        //    release's own schema.sql, so it applies to releases without an
+        //    explicit contract file/rule as well (digest-bound through the
+        //    release manifest and verified file hashes).
         foreach ($declared as $table => $cols) {
             $checked++;
             if (!isset($columns[$table])) {
@@ -359,10 +398,25 @@ final class SchemaContract
             foreach ($columns[$table] as $candidate) {
                 $existing[strtolower($candidate['name'])] = $candidate;
             }
-            foreach (array_keys($cols) as $col) {
+            foreach ($cols as $col => $def) {
                 $checked++;
                 if (!isset($existing[strtolower($col)])) {
                     $unmet[] = $table . '.' . $col . ': column missing';
+                    continue;
+                }
+                $meta = $existing[strtolower($col)];
+                $label = $table . '.' . $col;
+                $checked += 3;
+                if (!self::schemaTypesMatch((string) $def['type'], (string) $meta['type'], $driver)) {
+                    $unmet[] = $label . ': type ' . $meta['type'] . ' does not match declared ' . $def['type'];
+                }
+                if ((bool) $def['nullable'] !== (bool) $meta['nullable']) {
+                    $unmet[] = $label . ': nullable mismatch (actual '
+                        . ((bool) $meta['nullable'] ? 'nullable' : 'not null') . ')';
+                }
+                if (!self::defaultsMatch($def['default'], $meta['default'])) {
+                    $unmet[] = $label . ': default mismatch (actual '
+                        . ($meta['default'] === null ? 'NULL' : (string) $meta['default']) . ')';
                 }
             }
         }
@@ -426,6 +480,55 @@ final class SchemaContract
     }
 
     /**
+     * Read-only database readiness probe used by `deploy` BEFORE it closes the
+     * serving release: proves the shared config opens a usable connection and
+     * that column metadata can actually be read (the same information_schema /
+     * PRAGMA read the schema evaluation depends on). Never runs DDL and never
+     * returns credentials. Fail-closed: any error is a failed result.
+     *
+     * @return array{ok: bool, state: string, reason: string, error: ?string}
+     */
+    public static function probeDatabase(string $sharedConfig): array
+    {
+        try {
+            $pdo = self::connectFromSharedConfig($sharedConfig);
+        } catch (\Throwable $e) {
+            $detail = self::describeConnectionError($e);
+            return [
+                'ok' => false,
+                'state' => 'database_unavailable',
+                'reason' => 'database is not reachable for the schema check: ' . $detail,
+                'error' => 'database_unavailable: ' . $detail,
+            ];
+        }
+        try {
+            self::fetchColumns($pdo, self::LEGACY_TABLES);
+        } catch (\Throwable $e) {
+            $detail = Util::sanitizeError($e->getMessage());
+            return [
+                'ok' => false,
+                'state' => 'metadata_unreadable',
+                'reason' => 'schema metadata could not be read (database connected but column metadata is unavailable): ' . $detail,
+                'error' => 'schema_metadata_unreadable: ' . $detail,
+            ];
+        }
+        return ['ok' => true, 'state' => 'ok', 'reason' => '', 'error' => null];
+    }
+
+    /**
+     * Sanitize a connection error for operator-facing output: single line,
+     * bounded length, credential-like fragments redacted. Never returns the
+     * config file contents or a password.
+     */
+    public static function describeConnectionError(\Throwable $e): string
+    {
+        $message = Util::sanitizeError($e->getMessage());
+        $message = preg_replace('/\b(password|passwd|pwd)\s*[=:]\s*\S+/i', '$1=[redacted]', $message) ?? $message;
+        $message = preg_replace('/\b(using password:\s*)\S+/i', '$1[redacted]', $message) ?? $message;
+        return $message;
+    }
+
+    /**
      * Cross-check a contract against the schema parsed from schema.sql in the
      * same release. Every declared table and column must exist there, and any
      * declared type / nullability / default must match the CREATE TABLE
@@ -458,7 +561,7 @@ final class SchemaContract
                 continue;
             }
             $def = $schema[$table][$column];
-            if (array_key_exists('type', $rule) && !self::typesMatch((string) $rule['type'], $def['type'])) {
+            if (array_key_exists('type', $rule) && !self::schemaTypesMatch((string) $rule['type'], $def['type'], 'mysql')) {
                 $problems[] = $label . ': declared type ' . $rule['type'] . ' differs from schema.sql (' . $def['type'] . ')';
             }
             if (array_key_exists('nullable', $rule) && (bool) $rule['nullable'] !== (bool) $def['nullable']) {
@@ -699,6 +802,76 @@ final class SchemaContract
             $params = '';
         }
         return ['base' => $base, 'params' => $params, 'unsigned' => $unsigned];
+    }
+
+    /**
+     * Compare a type declared in the release's schema.sql with the type the
+     * live database reports, under the compatibility policy documented at the
+     * top of this class (MySQL/MariaDB COLUMN_TYPE forms and the SQLite test
+     * fixture approximation).
+     */
+    public static function schemaTypesMatch(string $declared, string $actual, string $driver = 'mysql'): bool
+    {
+        $driver = strtolower($driver);
+        $d = self::canonicalType($declared);
+        $a = self::canonicalType($actual);
+
+        // ENUM('a','b'): the value list and its order are the storage contract.
+        if ($d['base'] === 'ENUM') {
+            $declaredValues = self::enumValues($declared);
+            $actualValues = self::enumValues($actual);
+            if ($declaredValues !== null && $actualValues !== null) {
+                if (count($declaredValues) !== count($actualValues)) {
+                    return false;
+                }
+                foreach ($declaredValues as $index => $value) {
+                    if (strcasecmp($value, $actualValues[$index]) !== 0) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            // The SQLite fixture creates ENUM columns as TEXT (approximation).
+            return $driver === 'sqlite' && ($a['base'] === 'TEXT' || $a['base'] === '');
+        }
+        if ($a['base'] === 'ENUM') {
+            return false;
+        }
+
+        // JSON: MySQL 8 reports json; MariaDB implements JSON as longtext with
+        // a json_valid() CHECK; the SQLite fixture creates it as TEXT.
+        if ($d['base'] === 'JSON') {
+            if ($driver === 'sqlite') {
+                return $a['base'] === 'TEXT' || $a['base'] === 'JSON' || $a['base'] === '';
+            }
+            return $a['base'] === 'JSON' || $a['base'] === 'LONGTEXT';
+        }
+        if ($a['base'] === 'JSON') {
+            return false;
+        }
+
+        return self::typesMatch($declared, $actual);
+    }
+
+    /**
+     * Parse the quoted value list of an ENUM(...) type. Returns null when the
+     * string is not an ENUM declaration with a parseable value list.
+     *
+     * @return array<int, string>|null
+     */
+    private static function enumValues(string $type): ?array
+    {
+        if (preg_match('/\AENUM\s*\((.*)\)\s*\z/is', trim($type), $m) !== 1) {
+            return null;
+        }
+        if (preg_match_all("/'((?:[^']|'')*)'/", $m[1], $parts) === 0) {
+            return null;
+        }
+        $values = [];
+        foreach ($parts[1] as $value) {
+            $values[] = str_replace("''", "'", $value);
+        }
+        return $values === [] ? null : $values;
     }
 
     /** Compare a declared type with a database/schema-reported column type. */

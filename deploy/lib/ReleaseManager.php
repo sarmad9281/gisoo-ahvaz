@@ -630,20 +630,27 @@ final class ReleaseManager
      *
      * Evaluates the TARGET RELEASE'S OWN database schema requirements against
      * the live database: every table/column its database/schema.sql declares
-     * must exist, and every rule of its optional database/schema-contract.json
+     * must exist with the declared definition (type/UNSIGNED/nullability/
+     * default, under the compatibility policy documented in SchemaContract),
+     * and every rule of its optional database/schema-contract.json
      * (type/nullability/default) must hold. Version-aware by construction:
-     * an older release whose schema.sql predates a column passes without it.
-     * Never runs DDL.
+     * an older release whose schema.sql predates a column passes without it
+     * and is unaffected by extra columns. Never runs DDL.
      *
-     * Outcome:
-     *  - schema requirements satisfied: proceed to activation.
-     *  - database cannot be connected: NOT failed here ("defer"); the health
-     *    probe reports that after cutover with the established
-     *    health_check_failed semantics, so existing failure behavior is kept.
-     *  - anything else (invalid contract, unparseable schema.sql, metadata
-     *    unreadable, requirement unmet): fail now with a clear reason, BEFORE
-     *    the state is switched to activating. In `activate`/`rollback` this
-     *    means a running release is not disturbed at all.
+     * Fail-closed for EVERY failure, including a database that cannot be
+     * connected or whose metadata cannot be read: there is no "defer" — the
+     * check never lets activation enter the cutover (or close a running
+     * release) and then relies on the health probe to catch a database
+     * problem. Callers:
+     *  - `activate`/`rollback` run this before ANY state write, so a database
+     *    outage, unusable config, unreadable metadata or a schema mismatch
+     *    leaves the currently active release and its serving state untouched.
+     *  - `deploy` additionally runs a pre-close database readiness probe
+     *    (preflightDatabaseReadiness) BEFORE it closes the running release, so
+     *    a database outage/config problem never opens a maintenance window.
+     *    The full target check below runs in the maintenance window (after the
+     *    release is installed); a mismatch there fails closed at
+     *    schema_check_failed (state failed/closed, previous_sha kept).
      *
      * @return array{fail: bool, state: string, reason: string, record: ?array<string, mixed>}
      */
@@ -685,9 +692,27 @@ final class ReleaseManager
         try {
             $pdo = SchemaContract::connectFromSharedConfig($this->layout->sharedConfig());
         } catch (\Throwable $e) {
-            // Defer to the health probe: the database is unreachable, which the
-            // probe reports as health_check_failed (existing behavior).
-            return ['fail' => false, 'state' => 'defer', 'reason' => '', 'record' => null];
+            // Fail closed: an unreachable database or unusable shared config
+            // is NOT deferred to the health probe. Deferring would let the
+            // operation close the running release and only discover the outage
+            // after the cutover. No state is written here by the caller's
+            // ordering; the reason is sanitized (no credentials).
+            $detail = SchemaContract::describeConnectionError($e);
+            $reason = 'database is not reachable for the schema check: ' . $detail;
+            return [
+                'fail' => true,
+                'state' => 'database_unavailable',
+                'reason' => $reason,
+                'record' => $this->schemaPreflightRecord($sha, $reason, [
+                    'db_connected' => false,
+                    'db_query_ok' => false,
+                    'db_tables_ok' => false,
+                    'schema_contract_status' => $contract['status'],
+                    'schema_contract_sha256' => $contractSha,
+                    'schema_sql_status' => 'ok',
+                    'schema_error' => 'database_unavailable_for_schema_check: ' . $detail,
+                ]),
+            ];
         }
         $eval = SchemaContract::evaluateRelease($releaseDir, $pdo);
         if ($eval['ok']) {
@@ -714,6 +739,34 @@ final class ReleaseManager
                 'schema_error' => $eval['error'],
             ]),
         ];
+    }
+
+    /**
+     * Pre-close database readiness probe for `deploy` (read-only, no state
+     * change, no DDL).
+     *
+     * `deploy` stops serving the running release before it downloads/installs
+     * the candidate (a maintenance window). This probe runs BEFORE that close
+     * step and proves the shared config opens a usable database connection and
+     * column metadata can be read (the same information_schema / PRAGMA read
+     * the schema evaluation depends on). It deliberately checks INFRASTRUCTURE
+     * only, not the running release's schema: a deploy may be exactly how an
+     * operator replaces a release whose tables were damaged, and the target's
+     * own schema requirements are evaluated by the target preflight.
+     *
+     * On failure `deploy` stops without touching state: the previously active
+     * release stays active and serving (and the state revision does not
+     * change); an already-closed site stays closed.
+     *
+     * @return array{fail: bool, state: string, reason: string}
+     */
+    private function preflightDatabaseReadiness(): array
+    {
+        $probe = SchemaContract::probeDatabase($this->layout->sharedConfig());
+        if ($probe['ok']) {
+            return ['fail' => false, 'state' => 'ok', 'reason' => ''];
+        }
+        return ['fail' => true, 'state' => $probe['state'], 'reason' => $probe['reason']];
     }
 
     /**
@@ -1628,6 +1681,20 @@ final class ReleaseManager
                 throw new ReleaseException('Release ' . $sha . ' is already active.');
             }
 
+            // Pre-close database readiness probe (read-only, no state change):
+            // `deploy` is a maintenance window, so a database that is
+            // unreachable/unusable (or whose metadata cannot be read) is
+            // detected BEFORE the running release is closed. On failure the
+            // deploy stops here with the previous state untouched: an active
+            // release stays active and serving, and an already-closed site
+            // stays closed. Nothing is written to state on this path.
+            $readiness = $this->preflightDatabaseReadiness();
+            if ($readiness['fail']) {
+                throw new SchemaContractException(
+                    'Pre-activation schema contract check failed before closing the running release: ' . $readiness['reason']
+                );
+            }
+
             $previousActive = State::isServing($state['status']) ? $state['active_sha'] : null;
 
             // Close first: a deploy is a maintenance window. From here on,
@@ -1681,14 +1748,14 @@ final class ReleaseManager
             testFailpointThrow('before_activate');
 
             // Pre-activation schema preflight: evaluate the target release's
-            // own schema contract against the live database BEFORE entering
-            // activation. A mismatch/metadata error fails here with a clear
-            // reason (stage schema_check_failed) and the release is never
-            // activated. A database that simply cannot be reached is left to
-            // the health probe (health_check_failed) so the recorded failure
-            // stays the same as before. The health probe repeats this check
-            // against the candidate app's own connection before the atomic
-            // state write (DDL race after this point).
+            // own schema requirements (schema.sql containment + definitions +
+            // optional contract rules) against the live database BEFORE
+            // entering activation. Every failure — mismatch, metadata error,
+            // unreachable database or unusable config (fail-closed, no defer)
+            // — fails here with a clear reason (stage schema_check_failed) and
+            // the release is never activated. The health probe repeats this
+            // check against the candidate app's own connection before the
+            // atomic state write (DDL race after this point).
             $preflight = $this->preflightSchemaContract($sha);
             if ($preflight['fail']) {
                 $state['health'] = $preflight['record'];
@@ -1732,6 +1799,21 @@ final class ReleaseManager
                 exit(87);
             }
             Util::testHold('after_health');
+
+            // Final schema confirmation immediately before the atomic state
+            // write: narrows the window between the health probe's schema
+            // evaluation and the switch, so a DDL change that lands while the
+            // operation is between checks is still caught deterministically
+            // (the test holds at after_health and drops the column). The
+            // remaining window (between this read-only check and the atomic
+            // state write) is irreducible without locking DDL; see
+            // docs/DEPLOY_RELEASES.md for the documented analysis.
+            $finalSchema = $this->preflightSchemaContract($sha);
+            if ($finalSchema['fail']) {
+                $state['health'] = $finalSchema['record'];
+                State::save($layout, $state);
+                throw new SchemaContractException('Pre-activation schema contract check failed before the activation switch: ' . $finalSchema['reason']);
+            }
 
             // Single atomic state write: verified-healthy release becomes active.
             $state = $this->activateState($state, $sha, $previousActive);
@@ -1814,10 +1896,14 @@ final class ReleaseManager
             $old = $previousActive;
 
             // Pre-activation schema preflight: evaluate the target release's
-            // own schema contract against the live database BEFORE entering
-            // activation, so a mismatch never disturbs a running release (no
-            // state write happens here at all). The health probe repeats the
-            // check after cutover against the candidate app's own connection.
+            // own schema requirements against the live database BEFORE
+            // entering activation. Every failure — mismatch, metadata error,
+            // unreachable database or unusable config (fail-closed, no defer)
+            // — throws here BEFORE any state write, so a running release is
+            // never disturbed (status, active_sha, revision and serving stay
+            // exactly as they were). The health probe repeats the check after
+            // cutover against the candidate app's own connection, and a final
+            // schema confirmation runs immediately before the atomic switch.
             $preflight = $this->preflightSchemaContract($sha);
             if ($preflight['fail']) {
                 throw new SchemaContractException('Pre-activation schema contract check failed: ' . $preflight['reason']);
@@ -1871,6 +1957,15 @@ final class ReleaseManager
                 exit(87);
             }
             Util::testHold('after_health');
+
+            // Final schema confirmation immediately before the atomic state
+            // write (same narrowing as in deploy(), see above).
+            $finalSchema = $this->preflightSchemaContract($sha);
+            if ($finalSchema['fail']) {
+                $state['health'] = $finalSchema['record'];
+                State::save($layout, $state);
+                throw new SchemaContractException('Pre-activation schema contract check failed before the activation switch: ' . $finalSchema['reason']);
+            }
 
             // Single atomic write: verified-healthy release becomes active.
             $state = $this->activateState($state, $sha, $old);
@@ -2365,7 +2460,7 @@ final class ReleaseManager
                 'schema_sql_status' => 'not_checked',
                 'checked' => 0,
                 'missing' => [],
-                'schema_error' => 'database_unavailable: ' . Util::sanitizeError($e->getMessage()),
+                'schema_error' => 'database_unavailable: ' . SchemaContract::describeConnectionError($e),
             ];
         }
         $eval = SchemaContract::evaluateRelease($releaseDir, $pdo);
