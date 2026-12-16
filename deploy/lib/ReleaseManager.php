@@ -46,10 +46,9 @@ final class ReleaseManager
      * site closed (503) and `init` resumes idempotently by inspecting the
      * current state. It never reopens the legacy site on its own.
      *
-     * Requires explicit confirmation that the legacy PHP workers have been
-     * drained (see --legacy-drained-confirmed): new code alone cannot prove
-     * old workers have finished, and a fixed wait or cron being off is not
-     * evidence of drain.
+     * Requires either an explicit drain confirmation or a separate explicit
+     * acceptance of the unproven-drain risk, each with a note. Risk acceptance
+     * is never recorded as proof that old workers have finished.
      *
      * @param array<string, mixed> $opts
      * @return array<string, mixed>
@@ -58,11 +57,15 @@ final class ReleaseManager
     {
         $layout = $this->layout;
         $confirmed = !empty($opts['legacy_drained_confirmed']);
+        $riskAccepted = !empty($opts['legacy_drain_risk_accepted']);
+        if ($confirmed && $riskAccepted) {
+            throw new UsageException('Choose either verified drain or acceptance of unproven drain risk, not both.');
+        }
         $confirmationNote = isset($opts['drain_note']) && is_string($opts['drain_note'])
-            ? Util::sanitizeError($opts['drain_note'])
+            ? trim(Util::sanitizeError($opts['drain_note']))
             : '';
-        if ($confirmed && $confirmationNote === '') {
-            throw new UsageException('--legacy-drained-confirmed requires --drain-note="how legacy workers were drained".');
+        if (($confirmed || $riskAccepted) && $confirmationNote === '') {
+            throw new UsageException('The selected drain mode requires a non-empty --drain-note.');
         }
 
         // Refuse before touching the filesystem (the lock file itself creates
@@ -74,7 +77,7 @@ final class ReleaseManager
         if ($preState !== null && State::initComplete($preState)) {
             throw new ReleaseException('Release layout is already initialized (state file exists).');
         }
-        if (!$confirmed) {
+        if (!$confirmed && !$riskAccepted) {
             if ($preState !== null) {
                 throw new ReleaseException(
                     'init is incomplete (status ' . $preState['status'] . ', stage ' . $preState['stage'] . '). '
@@ -180,12 +183,13 @@ final class ReleaseManager
                 $state['init'] = [
                     'started_at' => Util::now(),
                     'complete' => false,
-                    'drain_confirmed' => true,
+                    'drain_confirmed' => $confirmed,
+                    'drain_risk_accepted' => $riskAccepted,
                     'drain_note' => $confirmationNote,
                     'uploads_moved' => 0,
                 ];
                 State::save($layout, $state);
-                $this->event('init_started', ['drain_note' => $confirmationNote]);
+                $this->event('init_started', ['drain_confirmed' => $confirmed, 'drain_risk_accepted' => $riskAccepted, 'drain_note' => $confirmationNote]);
             } else {
                 if (!is_string($state['instance_id'] ?? null)
                     || preg_match('/\A[0-9a-f]{32}\z/', (string) ($state['instance_id'] ?? '')) !== 1) {
@@ -196,14 +200,13 @@ final class ReleaseManager
                 }
                 $state['status'] = State::STATUS_INITIALIZING;
                 $state['init']['resumed_at'] = Util::now();
-                if ($state['init']['drain_confirmed'] ?? false) {
-                    $state['init']['drain_note'] = $confirmationNote;
-                } else {
-                    $state['init']['drain_confirmed'] = true;
-                    $state['init']['drain_note'] = $confirmationNote;
-                }
+                // Preserve whether risk was ever accepted; a later resume must
+                // not erase the audit trail or manufacture proof of drain.
+                $state['init']['drain_confirmed'] = $confirmed;
+                $state['init']['drain_risk_accepted'] = !empty($state['init']['drain_risk_accepted']) || $riskAccepted;
+                $state['init']['drain_note'] = $confirmationNote;
                 State::save($layout, $state);
-                $this->event('init_resumed', ['stage' => $state['stage'], 'drain_note' => $confirmationNote]);
+                $this->event('init_resumed', ['stage' => $state['stage'], 'drain_confirmed' => $confirmed, 'drain_risk_accepted' => $riskAccepted, 'drain_note' => $confirmationNote]);
             }
             $entered = true;
 

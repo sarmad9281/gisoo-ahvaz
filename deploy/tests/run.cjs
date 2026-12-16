@@ -796,6 +796,24 @@ async function testInitBarrierFirst(registry) {
   const noNote = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--json']);
   check('drain confirmation without --drain-note refused', noNote.code !== 0 && /drain-note/i.test(noNote.stdout + noNote.stderr), noNote.stdout + noNote.stderr);
 
+  const riskWithoutNote = cli(['init', '--root=' + root, '--legacy-drain-risk-accepted', '--json']);
+  check('risk acceptance without note refused before state creation', riskWithoutNote.code !== 0 && /drain-note/i.test(riskWithoutNote.stdout) && !fs.existsSync(path.join(root, 'state')), riskWithoutNote.stdout);
+  const falseRisk = cli(['init', '--root=' + root, '--legacy-drain-risk-accepted=false', '--drain-note=no', '--json']);
+  check('risk flag with value false is rejected', falseRisk.code !== 0 && !fs.existsSync(path.join(root, 'state')), falseRisk.stdout);
+  const blankRisk = cli(['init', '--root=' + root, '--legacy-drain-risk-accepted', '--drain-note=   ', '--json']);
+  check('whitespace-only risk note rejected', blankRisk.code !== 0 && !fs.existsSync(path.join(root, 'state')), blankRisk.stdout);
+  const bothModes = cli(['init', '--root=' + root, '--legacy-drained-confirmed', '--legacy-drain-risk-accepted', '--drain-note=conflicting', '--json']);
+  check('conflicting drain modes refused before state creation', bothModes.code !== 0 && /not both/i.test(bothModes.stdout) && !fs.existsSync(path.join(root, 'state')), bothModes.stdout);
+  const riskRoot = createLegacySite({ withWellKnown: true });
+  const riskFailed = cli(['init', '--root=' + riskRoot, '--legacy-drain-risk-accepted', '--drain-note=operator accepts unverified legacy workers', '--json'], {
+    GISOO_RELEASE_TEST_FAILPOINTS: '1', GISOO_RELEASE_FAILPOINT: 'fail_barrier_probe',
+  });
+  const riskFailedState = readState(riskRoot);
+  check('risk mode preserves fail-closed barrier and records no drain proof', riskFailed.code !== 0 && riskFailedState.status === 'failed' && riskFailedState.init.drain_confirmed === false && riskFailedState.init.drain_risk_accepted === true && fs.existsSync(path.join(riskRoot, 'app', 'config', 'config.local.php')), riskFailed.stdout + JSON.stringify(riskFailedState.init));
+  const riskResume = cli(['init', '--root=' + riskRoot, '--legacy-drain-risk-accepted', '--drain-note=operator accepts risk on resume', '--json']);
+  const riskState = readState(riskRoot);
+  check('risk mode resumes closed without claiming drain was verified', riskResume.code === 0 && riskState.status === 'closed' && riskState.init.complete === true && riskState.init.drain_confirmed === false && riskState.init.drain_risk_accepted === true, riskResume.stdout + JSON.stringify(riskState.init));
+
   const caps = cli(['capabilities', '--root=' + root, '--json']);
   check('capabilities ok including child PHP ping', caps.code === 0 && caps.json && caps.json.result === 'ok' && caps.json.child_php && caps.json.child_php.ok === true, caps.stdout + caps.stderr);
 
