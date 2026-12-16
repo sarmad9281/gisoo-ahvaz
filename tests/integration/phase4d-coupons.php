@@ -41,6 +41,7 @@ try {
     $pdo->prepare('UPDATE coupons SET used_count=2,max_uses=3 WHERE id=?')->execute([$id]);
     rejectCoupon(fn()=>Coupon::save($pdo,array_replace(couponInput('P4D-TEST12'),['id'=>$id,'max_uses'=>'1'])));
     $set->execute([1,null,null,0,0,$id]);
+    $pdo->prepare('UPDATE coupons SET max_uses=1 WHERE id=?')->execute([$id]);
     foreach (['sales_enabled'=>true,'card_number'=>'1234567890123456','card_owner'=>'Test Owner','shipping_post_cost'=>25] as $key=>$value) Setting::set($key,$value);
     $pdo->exec("INSERT INTO categories(name,slug,is_active) VALUES('Coupon test','phase4d-coupon-test',1)"); $category=(int)$pdo->lastInsertId();
     $stmt=$pdo->prepare("INSERT INTO products(category_id,name,slug,sku,price_toman,stock,is_active) VALUES(?,'Coupon test','phase4d-coupon-test','P4D-COUPON-TEST',100,3,1)"); $stmt->execute([$category]); $product=(int)$pdo->lastInsertId();
