@@ -18,6 +18,7 @@ jobs:
       - name: Verify one-shot installation and reject pre-existing destination
         run: |
           set -euo pipefail
+          trap 'echo "::error::Failed at line $LINENO: $BASH_COMMAND"' ERR
           php -l tools/phase4b-install-release-tool.php
           root=/home/gisooahv/domains/gisooahvaz.ir
           d=$root/release-tool
