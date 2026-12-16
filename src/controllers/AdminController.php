@@ -423,7 +423,7 @@ final class AdminController extends Controller
         if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
         $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
         if (!$id) { http_response_code(404); return; }
-        $name = $_POST['name'] ?? ''; $value = $_POST['value'] ?? ''; $sortRaw = $_POST['sort_order'] ?? '0';
+        $name = $_POST['attribute_name'] ?? $_POST['name'] ?? ''; $value = $_POST['attribute_value'] ?? $_POST['value'] ?? ''; $sortRaw = $_POST['attribute_sort_order'] ?? $_POST['sort_order'] ?? '0';
         $sort = is_scalar($sortRaw) ? filter_var($sortRaw, FILTER_VALIDATE_INT, ['options'=>['min_range'=>-2147483648, 'max_range'=>2147483647]]) : false;
         if (!is_string($name) || !is_string($value) || $sort === false) {
             $_SESSION['_admin_notice'] = 'اطلاعات مشخصه معتبر نیست.'; redirect('/admin/products/' . $id); return;
@@ -459,6 +459,9 @@ final class AdminController extends Controller
         try {
             $pdo = Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
             $input = $_POST;
+            foreach (['option_name', 'label', 'color_hex', 'sku', 'price_toman', 'sale_price_toman', 'stock', 'sort_order', 'is_active'] as $field) {
+                if (array_key_exists('variant_' . $field, $input)) $input[$field] = $input['variant_' . $field];
+            }
             if (($input['use_color_picker'] ?? null) === '1') $input['color_hex'] = $input['picker_color'] ?? '';
             $result = ProductVariant::save($pdo, (int)$id, $input);
             $_SESSION['_admin_notice'] = !empty($result['ok']) ? 'تنوع ذخیره شد.' : ($result['message'] ?? 'ذخیره تنوع ممکن نشد.');

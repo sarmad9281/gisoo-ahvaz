@@ -80,18 +80,18 @@ $variantFields = static function (array $variant): void {
     $id = (int) ($variant['id'] ?? 0);
     ?>
     <input type="hidden" name="variant_id" value="<?= $id ?>">
-    <label class="admin-label">نام ویژگی تنوع<input class="admin-input" name="option_name" maxlength="80" required value="<?= e($variant['option_name'] ?? 'رنگ') ?>"></label>
-    <label class="admin-label">عنوان گزینه<input class="admin-input" name="label" maxlength="120" required value="<?= e($variant['label'] ?? '') ?>"></label>
-    <label class="admin-label">کد رنگ (اختیاری)<input class="admin-input admin-input--ltr" name="color_hex" maxlength="7" pattern="#[0-9A-Fa-f]{6}" placeholder="#RRGGBB" value="<?= e($variant['color_hex'] ?? '') ?>"></label>
+    <label class="admin-label">نام ویژگی تنوع<input class="admin-input" name="variant_option_name" maxlength="80" required value="<?= e($variant['option_name'] ?? 'رنگ') ?>"></label>
+    <label class="admin-label">عنوان گزینه<input class="admin-input" name="variant_label" maxlength="120" required value="<?= e($variant['label'] ?? '') ?>"></label>
+    <label class="admin-label">کد رنگ (اختیاری)<input class="admin-input admin-input--ltr" name="variant_color_hex" maxlength="7" pattern="#[0-9A-Fa-f]{6}" placeholder="#RRGGBB" value="<?= e($variant['color_hex'] ?? '') ?>"></label>
     <label class="admin-label"><input type="checkbox" name="use_color_picker" value="1"> استفاده از انتخابگر رنگ <input type="color" name="picker_color" value="<?= e(preg_match('/^#[0-9A-Fa-f]{6}$/D', (string)($variant['color_hex'] ?? '')) ? $variant['color_hex'] : '#000000') ?>"></label>
-    <label class="admin-label">SKU (اختیاری)<input class="admin-input admin-input--ltr" name="sku" maxlength="80" value="<?= e($variant['sku'] ?? '') ?>"></label>
+    <label class="admin-label">SKU (اختیاری)<input class="admin-input admin-input--ltr" name="variant_sku" maxlength="80" value="<?= e($variant['sku'] ?? '') ?>"></label>
     <div class="admin-grid">
-        <label class="admin-label">قیمت (تومان)<input class="admin-input" type="number" name="price_toman" min="0" required value="<?= e($variant['price_toman'] ?? '') ?>"></label>
-        <label class="admin-label">قیمت فروش (اختیاری)<input class="admin-input" type="number" name="sale_price_toman" min="0" value="<?= e($variant['sale_price_toman'] ?? '') ?>"></label>
-        <label class="admin-label">موجودی<input class="admin-input" type="number" name="stock" min="0" required value="<?= e($variant['stock'] ?? 0) ?>"></label>
-        <label class="admin-label">ترتیب نمایش<input class="admin-input" type="number" name="sort_order" value="<?= e($variant['sort_order'] ?? 0) ?>"></label>
+        <label class="admin-label">قیمت (تومان)<input class="admin-input" type="number" name="variant_price_toman" min="0" required value="<?= e($variant['price_toman'] ?? '') ?>"></label>
+        <label class="admin-label">قیمت فروش (اختیاری)<input class="admin-input" type="number" name="variant_sale_price_toman" min="0" value="<?= e($variant['sale_price_toman'] ?? '') ?>"></label>
+        <label class="admin-label">موجودی<input class="admin-input" type="number" name="variant_stock" min="0" required value="<?= e($variant['stock'] ?? 0) ?>"></label>
+        <label class="admin-label">ترتیب نمایش<input class="admin-input" type="number" name="variant_sort_order" value="<?= e($variant['sort_order'] ?? 0) ?>"></label>
     </div>
-    <input type="hidden" name="is_active" value="0"><label class="admin-label"><input type="checkbox" name="is_active" value="1" <?= (int)($variant['is_active'] ?? 1) === 1 ? 'checked' : '' ?>> فعال</label>
+    <input type="hidden" name="variant_is_active" value="0"><label class="admin-label"><input type="checkbox" name="variant_is_active" value="1" <?= (int)($variant['is_active'] ?? 1) === 1 ? 'checked' : '' ?>> فعال</label>
     <?php
 };
 ?>
@@ -123,10 +123,10 @@ $variantFields = static function (array $variant): void {
         <?php endforeach; ?>
         <form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/attributes/add')) ?>">
             <?= admin_csrf_field() ?>
-            <label class="admin-label">نام مشخصه<input class="admin-input" name="name" list="attr-name-suggestions" maxlength="120" required></label>
+            <label class="admin-label">نام مشخصه<input class="admin-input" name="attribute_name" list="attr-name-suggestions" maxlength="120" required></label>
             <datalist id="attr-name-suggestions"><?php foreach ($attributeNameSuggestions as $name): ?><option value="<?= e($name) ?>"><?php endforeach; ?></datalist>
-            <label class="admin-label">مقدار<input class="admin-input" name="value" maxlength="255" required></label>
-            <label class="admin-label">ترتیب نمایش<input class="admin-input" type="number" name="sort_order" value="0"></label>
+            <label class="admin-label">مقدار<input class="admin-input" name="attribute_value" maxlength="255" required></label>
+            <label class="admin-label">ترتیب نمایش<input class="admin-input" type="number" name="attribute_sort_order" value="0"></label>
             <button class="admin-button">افزودن مشخصه</button>
         </form>
     <?php endif; ?>
