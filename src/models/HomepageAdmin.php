@@ -33,16 +33,20 @@ final class HomepageAdmin
         $message='لینک بنر باید یک مسیر داخلی باشد و با / شروع شود (مثلاً /products).';
         if ($raw===null || $raw==='') return null;
         if (!is_scalar($raw)) throw new DomainException($message);
-        $link=trim((string)$raw); if ($link==='') return null;
-        if (preg_match('//u',$link)!==1 || preg_match('/[\x00-\x1F\x7F]/u',$link) || str_contains($link,'\\') || Checkout::length($link)>255 || !str_starts_with($link,'/') || str_starts_with($link,'//')) throw new DomainException($message);
+        $link=(string)$raw;
+        if (preg_match('//u',$link)!==1 || preg_match('/[\x00-\x1F\x7F]/u',$link)) throw new DomainException($message);
+        $link=trim($link); if ($link==='') return null;
+        if (preg_match('/[\x00-\x1F\x7F]/u',$link) || str_contains($link,'\\') || Checkout::length($link)>255 || !str_starts_with($link,'/') || str_starts_with($link,'//')) throw new DomainException($message);
         return $link;
     }
     public static function normalizeText(mixed $raw, int $min, int $max, string $message, bool $required=true): ?string
     {
         if ($raw===null || $raw==='') { if (!$required) return null; throw new DomainException($message); }
         if (!is_scalar($raw)) throw new DomainException($message);
-        $text=trim((string)$raw); if ($text==='' && !$required) return null;
-        if (preg_match('//u',$text)!==1 || preg_match('/[\x00-\x1F\x7F]/u',$text) || Checkout::length($text)<$min || Checkout::length($text)>$max) throw new DomainException($message);
+        $text=(string)$raw;
+        if (preg_match('//u',$text)!==1 || preg_match('/[\x00-\x1F\x7F]/u',$text)) throw new DomainException($message);
+        $text=trim($text); if ($text==='' && !$required) return null;
+        if (preg_match('/[\x00-\x1F\x7F]/u',$text) || Checkout::length($text)<$min || Checkout::length($text)>$max) throw new DomainException($message);
         return $text;
     }
     private static function id(mixed $value, bool $allowZero=false): int

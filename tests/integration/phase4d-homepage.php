@@ -12,7 +12,7 @@ $pdo=new PDO($dsn,$user,$password,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO
 $tag=bin2hex(random_bytes(6)); $banner=$highlight=$category=$product=0;
 try {
     foreach (['/products','/category/perfume?sort=new'] as $link) checkHome(HomepageAdmin::normalizeInternalLink($link)===$link,'Valid link rejected');
-    foreach (['//evil.com','https://evil.com','javascript:alert(1)','/a\\b'] as $link) rejectHome(fn()=>HomepageAdmin::normalizeInternalLink($link));
+    foreach (['//evil.com','https://evil.com','javascript:alert(1)','/a\\b',"/products\n"] as $link) rejectHome(fn()=>HomepageAdmin::normalizeInternalLink($link));
     rejectHome(fn()=>HomepageAdmin::parseDateTime('2026-02-30T12:00')); checkHome(HomepageAdmin::normalizeSortOrder('۱۲')===12,'Digits');
     $b=['title'=>'Test '.$tag,'position'=>'hero','is_active'=>'1','sort_order'=>'0'];
     rejectHome(fn()=>HomepageAdmin::saveBanner($pdo,$b,null));
