@@ -22,13 +22,13 @@ if command -v rsync >/dev/null 2>&1; then
   rsync -a --delete "$SRC_ROOT/src/" "$APP_DIR/src/"
   rsync -a --delete "$SRC_ROOT/database/" "$APP_DIR/database/"
   rsync -a --delete "$SRC_ROOT/docs/" "$APP_DIR/docs/"
-  rsync -a "$SRC_ROOT/config/" "$APP_DIR/config/"
+  rsync -a --exclude='/config.local.php' "$SRC_ROOT/config/" "$APP_DIR/config/"
 else
   rm -rf "$APP_DIR/src" "$APP_DIR/database" "$APP_DIR/docs"
   cp -a "$SRC_ROOT/src" "$APP_DIR/src"
   cp -a "$SRC_ROOT/database" "$APP_DIR/database"
   cp -a "$SRC_ROOT/docs" "$APP_DIR/docs"
-  cp -a "$SRC_ROOT/config/." "$APP_DIR/config/"
+  find "$SRC_ROOT/config" -mindepth 1 -maxdepth 1 ! -name 'config.local.php' -exec cp -a {} "$APP_DIR/config/" \;
 fi
 
 # Never overwrite real config

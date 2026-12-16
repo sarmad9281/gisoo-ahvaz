@@ -6,6 +6,29 @@ if(!is_string($dsn)||!preg_match('/(?:^|;)dbname=(gisoo_phase4b_test_[A-Za-z0-9_
 $pdo=new PDO($dsn,(string)$user,(string)$password,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $hasColumn=static function()use($pdo):bool{$q=$pdo->query("SHOW COLUMNS FROM products LIKE 'inventory_version'");return $q->fetch()!==false;};
 if(!$hasColumn()){fwrite(STDERR,"Fresh test schema must include inventory_version.\n");exit(1);}
+$splitSqlStatements=static function(string $sql):array {
+    $statements=[];$buffer='';$quote=null;$lineComment=false;$blockComment=false;$length=strlen($sql);
+    for($i=0;$i<$length;$i++){
+        $char=$sql[$i];$next=$sql[$i+1]??'';
+        if($lineComment){if($char==="\n"){$lineComment=false;$buffer.="\n";}continue;}
+        if($blockComment){if($char==='*'&&$next==='/'){$blockComment=false;$i++;$buffer.=' ';}continue;}
+        if($quote!==null){
+            $buffer.=$char;
+            if($char==='\\'&&$quote!=='`'&&$i+1<$length){$buffer.=$sql[++$i];continue;}
+            if($char===$quote){if($next===$quote){$buffer.=$sql[++$i];}else{$quote=null;}}
+            continue;
+        }
+        if($char==='-'&&$next==='-'&&(($sql[$i+2]??'')===''||ord($sql[$i+2])<=32)){$lineComment=true;$i++;continue;}
+        if($char==='#'){$lineComment=true;continue;}
+        if($char==='/'&&$next==='*'){$blockComment=true;$i++;continue;}
+        if($char==="'"||$char==='"'||$char==='`'){$quote=$char;$buffer.=$char;continue;}
+        if($char===';'){$statement=trim($buffer);if($statement!=='')$statements[]=$statement;$buffer='';continue;}
+        $buffer.=$char;
+    }
+    if($quote!==null||$blockComment)throw new RuntimeException('Unterminated quote/comment in migration SQL.');
+    $statement=trim($buffer);if($statement!=='')$statements[]=$statement;
+    return $statements;
+};
 $categoryId=0;$productId=0;
 try{
     $category=$pdo->prepare("INSERT INTO categories(name,slug,is_active) VALUES('Phase 4B migration test','phase4b-migration-test',1)");$category->execute();$categoryId=(int)$pdo->lastInsertId();
@@ -14,7 +37,7 @@ try{
     $pdo->exec('ALTER TABLE products DROP COLUMN inventory_version');
     $sql=file_get_contents(dirname(__DIR__,2).'/database/migrations/2026_12_12_0001_phase4b_inventory_version.sql');
     if(!is_string($sql)||trim($sql)==='')throw new RuntimeException('Migration file missing');
-    $apply=static function()use($pdo,$sql):void{foreach(array_filter(array_map('trim',explode(';',$sql))) as $statement)$pdo->exec($statement);};
+    $apply=static function()use($pdo,$sql,$splitSqlStatements):void{foreach($splitSqlStatements($sql) as $statement)$pdo->exec($statement);};
     $apply();
     if(!$hasColumn())throw new RuntimeException('Migration did not add inventory_version');
     $version=$pdo->prepare('SELECT inventory_version,stock FROM products WHERE id=:id');$version->execute([':id'=>$productId]);$row=$version->fetch();
