@@ -8,6 +8,9 @@ final class Cart
     /** @var array<string, int> Per-request item-count cache keyed by current cart identity. */
     private static array $countCache = [];
 
+    /** @var array<string, array<int, int>> Per-request product-id => quantity map cache. */
+    private static array $quantitiesCache = [];
+
     public static function currentKey(): string
     {
         $userId = self::currentUserId();
@@ -189,6 +192,53 @@ final class Cart
         return self::countForCurrentKey();
     }
 
+    /** @return array<int, int> Map of product_id => quantity for the current cart, cached per request. */
+    public static function quantitiesForCurrentKey(): array
+    {
+        $key = self::currentKey();
+        if (array_key_exists($key, self::$quantitiesCache)) {
+            return self::$quantitiesCache[$key];
+        }
+        try {
+            $pdo = Database::connection();
+            if ($pdo === null) {
+                self::$countCache[$key] = 0;
+                return self::$quantitiesCache[$key] = [];
+            }
+            $cart = self::resolveCart(false);
+            if ($cart === null) {
+                self::$countCache[$key] = 0;
+                return self::$quantitiesCache[$key] = [];
+            }
+            $stmt = $pdo->prepare('SELECT `product_id`, `quantity` FROM `cart_items` WHERE `cart_id` = :cart_id');
+            $stmt->execute([':cart_id' => (int) $cart['id']]);
+            $map = [];
+            $total = 0;
+            foreach ($stmt->fetchAll() as $row) {
+                $pid = (int) ($row['product_id'] ?? 0);
+                $qty = max(0, (int) ($row['quantity'] ?? 0));
+                if ($pid > 0 && $qty > 0) {
+                    $map[$pid] = $qty;
+                    $total += $qty;
+                }
+            }
+            self::$countCache[$key] = $total;
+            return self::$quantitiesCache[$key] = $map;
+        } catch (Throwable $exception) {
+            error_log('Cart quantities lookup failed: ' . get_class($exception));
+            return self::$quantitiesCache[$key] = [];
+        }
+    }
+
+    public static function quantityForProduct(int $productId): int
+    {
+        if ($productId < 1) {
+            return 0;
+        }
+        $map = self::quantitiesForCurrentKey();
+        return $map[$productId] ?? 0;
+    }
+
     public static function countForCurrentKey(): int
     {
         $key = self::currentKey();
@@ -278,6 +328,120 @@ final class Cart
             $message = $limited
                 ? 'حداکثر ' . fa_num($stock) . ' عدد از این محصول موجود است؛ تعداد به ' . fa_num($nextQuantity) . ' اصلاح شد.'
                 : 'محصول به سبد خرید اضافه شد.';
+            return self::result(true, $nextQuantity, $limited, $stock, $message);
+        } catch (Throwable $exception) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    /**
+     * Set the exact quantity for a product in the current cart (0 removes the line).
+     *
+     * @return array{ok:bool,quantity:int,limited:bool,stock:int,message:?string}
+     */
+    public static function setProductQuantity(int $productId, int $quantity): array
+    {
+        if ($productId < 1 || $quantity < 0 || $quantity > 99) {
+            return self::result(false, 0, false, 0, 'اطلاعات محصول یا تعداد معتبر نیست.');
+        }
+        $pdo = Database::connection();
+        if ($pdo === null) {
+            return self::result(false, 0, false, 0, 'سبد خرید موقتاً در دسترس نیست. لطفاً کمی بعد دوباره تلاش کنید.');
+        }
+        if (session_id() === '') {
+            return self::result(false, 0, false, 0, 'نشست خرید برقرار نیست. صفحه را تازه‌سازی و دوباره تلاش کنید.');
+        }
+
+        if ($quantity === 0) {
+            $pdo->beginTransaction();
+            try {
+                $cart = self::resolveCart(false);
+                if ($cart === null) {
+                    $pdo->commit();
+                    return self::result(true, 0, false, 0, 'محصول از سبد خرید حذف شد.');
+                }
+                self::lockCart($pdo, (int) $cart['id']);
+                $stmt = $pdo->prepare('DELETE FROM `cart_items` WHERE `cart_id` = :cart_id AND `product_id` = :product_id');
+                $stmt->execute([':cart_id' => (int) $cart['id'], ':product_id' => $productId]);
+                if ($stmt->rowCount() > 0) {
+                    self::touchCart($pdo, (int) $cart['id']);
+                }
+                $pdo->commit();
+                self::invalidateCountCache();
+                return self::result(true, 0, false, 0, 'محصول از سبد خرید حذف شد.');
+            } catch (Throwable $exception) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $exception;
+            }
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $cart = self::resolveCart(true);
+            if ($cart === null) {
+                $pdo->rollBack();
+                return self::result(false, 0, false, 0, 'سبد خرید موقتاً در دسترس نیست. لطفاً کمی بعد دوباره تلاش کنید.');
+            }
+            self::lockCart($pdo, (int) $cart['id']);
+            $existing = self::findItemForUpdate($pdo, (int) $cart['id'], $productId);
+            $currentQuantity = (int) ($existing['quantity'] ?? 0);
+            $product = self::lockActiveProduct($pdo, $productId);
+            if ($product === null) {
+                $pdo->rollBack();
+                return self::result(false, $currentQuantity, false, 0, 'محصول در دسترس نیست.');
+            }
+            $stock = (int) $product['stock'];
+            if ($stock <= 0) {
+                $pdo->rollBack();
+                return self::result(false, $currentQuantity, false, 0, 'این محصول فعلاً ناموجود است.');
+            }
+            if ($existing === null && self::rowCount($pdo, (int) $cart['id']) >= 50) {
+                $pdo->rollBack();
+                return self::result(false, 0, false, $stock, 'سبد خرید پر است؛ برای افزودن کالای تازه ابتدا یک قلم را حذف کنید.');
+            }
+
+            $nextQuantity = min($quantity, $stock);
+            $limited = $quantity > $stock;
+            $unitPrice = final_price($product);
+            if ($existing !== null) {
+                $update = $pdo->prepare(
+                    'UPDATE `cart_items` SET `quantity` = :quantity, `unit_price_toman` = :unit_price
+                     WHERE `id` = :item_id AND `cart_id` = :cart_id'
+                );
+                $update->execute([
+                    ':quantity' => $nextQuantity,
+                    ':unit_price' => $unitPrice,
+                    ':item_id' => (int) $existing['id'],
+                    ':cart_id' => (int) $cart['id'],
+                ]);
+            } else {
+                $insert = $pdo->prepare(
+                    'INSERT INTO `cart_items` (`cart_id`, `product_id`, `quantity`, `unit_price_toman`)
+                     VALUES (:cart_id, :product_id, :quantity, :unit_price)
+                     ON DUPLICATE KEY UPDATE `quantity` = VALUES(`quantity`), `unit_price_toman` = VALUES(`unit_price_toman`)'
+                );
+                $insert->execute([
+                    ':cart_id' => (int) $cart['id'],
+                    ':product_id' => $productId,
+                    ':quantity' => $nextQuantity,
+                    ':unit_price' => $unitPrice,
+                ]);
+            }
+            self::touchCart($pdo, (int) $cart['id']);
+            $pdo->commit();
+            self::invalidateCountCache();
+            if ($limited) {
+                $message = 'حداکثر ' . fa_num($stock) . ' عدد از این محصول موجود است؛ تعداد به ' . fa_num($nextQuantity) . ' اصلاح شد.';
+            } elseif ($existing === null) {
+                $message = 'محصول به سبد خرید اضافه شد.';
+            } else {
+                $message = 'تعداد کالا به‌روزرسانی شد.';
+            }
             return self::result(true, $nextQuantity, $limited, $stock, $message);
         } catch (Throwable $exception) {
             if ($pdo->inTransaction()) {
@@ -528,6 +692,7 @@ final class Cart
     public static function invalidateCountCache(): void
     {
         self::$countCache = [];
+        self::$quantitiesCache = [];
     }
 
     /** @return array<string, mixed>|null */

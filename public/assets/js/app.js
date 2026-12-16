@@ -382,12 +382,13 @@
         }
         return svg;
     };
-    const showToast = (message, type = 'success') => {
+    const showToast = (message, type = 'success', replace = false) => {
         if (!toastRegion || !message) return;
         const safeType = type === 'error' ? 'error' : 'success';
-        while (toastRegion.children.length >= 2) {
+        const maxKeep = replace ? 0 : 1;
+        while (toastRegion.children.length > maxKeep) {
             dismissToast(toastRegion.firstElementChild);
-            if (toastRegion.children.length >= 2) toastRegion.firstElementChild?.remove();
+            if (toastRegion.children.length > maxKeep) toastRegion.firstElementChild?.remove();
         }
         const toast = document.createElement('div');
         toast.className = `flash flash--${safeType}`;
@@ -431,19 +432,83 @@
             }
         });
     };
+    const getProductControls = (productId) => $$('[data-cart-control]').filter((el) => el.dataset.productId === String(productId));
+    const setProductControlsBusy = (productId, busy) => {
+        getProductControls(productId).forEach((control) => {
+            control.classList.toggle('is-busy', busy);
+            if (busy) control.dataset.busy = '1';
+            else delete control.dataset.busy;
+            const qty = Math.max(0, Number.parseInt(control.dataset.currentQty || '0', 10) || 0);
+            const maxQty = Math.max(1, Math.min(99, Number.parseInt(control.dataset.stock || '1', 10) || 1));
+            $$('button[type="submit"]', control).forEach((btn) => {
+                btn.disabled = busy ? true : (btn.hasAttribute('data-cart-inc') && qty >= maxQty);
+            });
+        });
+    };
+    const syncProductCartControls = (productId, quantity, stock) => {
+        const qty = Math.max(0, Number.parseInt(String(quantity), 10) || 0);
+        const parsedStock = Number.parseInt(String(stock), 10);
+        getProductControls(productId).forEach((control) => {
+            if (Number.isFinite(parsedStock) && parsedStock > 0) {
+                control.dataset.stock = String(Math.min(99, parsedStock));
+            }
+            const maxQty = Math.max(1, Math.min(99, Number.parseInt(control.dataset.stock || '1', 10) || 1));
+            control.dataset.currentQty = String(qty);
+            const addForm = $('[data-cart-add-form]', control);
+            const stepper = $('[data-cart-stepper]', control);
+            if (addForm) {
+                addForm.hidden = qty > 0;
+                if (qty === 0) {
+                    const qtyInput = $('input[type="number"][name="quantity"]', addForm);
+                    if (qtyInput) {
+                        qtyInput.max = String(maxQty);
+                        qtyInput.value = '1';
+                    }
+                }
+            }
+            if (stepper) stepper.hidden = qty <= 0;
+            const valueEl = $('[data-cart-qty]', control);
+            if (valueEl) {
+                const nextText = persianDigits(qty);
+                const changed = valueEl.textContent !== nextText;
+                valueEl.textContent = nextText;
+                if (changed && qty > 0) {
+                    valueEl.classList.remove('is-bumped');
+                    void valueEl.offsetWidth;
+                    valueEl.classList.add('is-bumped');
+                }
+            }
+            const incInput = $('form[data-cart-step-form="inc"] input[name="quantity"]', control);
+            if (incInput) incInput.value = String(Math.min(maxQty, qty + 1));
+            const decInput = $('form[data-cart-step-form="dec"] input[name="quantity"]', control);
+            if (decInput) decInput.value = String(Math.max(0, qty - 1));
+            const incBtn = $('[data-cart-inc]', control);
+            if (incBtn) incBtn.disabled = qty >= maxQty;
+            const decBtn = $('[data-cart-dec]', control);
+            if (decBtn) {
+                const isRemove = qty <= 1;
+                decBtn.classList.toggle('is-remove', isRemove);
+                decBtn.setAttribute('aria-label', isRemove ? 'حذف از سبد خرید' : 'کاهش تعداد');
+            }
+        });
+    };
+
     document.addEventListener('submit', async (event) => {
         const form = event.target instanceof HTMLFormElement ? event.target : null;
         if (!form) return;
 
         if (form.matches('form[data-ajax-cart]')) {
-            if (form.dataset.submitting === '1') {
+            const control = form.closest('[data-cart-control]');
+            const productId = String(control?.dataset.productId || form.elements.product_id?.value || '');
+            if (form.dataset.submitting === '1' || control?.dataset.busy === '1') {
                 event.preventDefault();
                 return;
             }
             event.preventDefault();
             form.dataset.submitting = '1';
             const submitBtn = $('button[type="submit"]', form);
-            if (submitBtn) {
+            if (productId && control) setProductControlsBusy(productId, true);
+            else if (submitBtn) {
                 submitBtn.disabled = true;
                 submitBtn.classList.add('is-busy');
             }
@@ -461,18 +526,74 @@
                 }
                 const data = await response.json();
                 if (typeof data.count === 'number') updateCartBadges(data.count);
+                if (data.ok && typeof data.quantity === 'number' && (data.product_id || productId)) {
+                    syncProductCartControls(data.product_id || productId, data.quantity, data.stock);
+                }
                 showToast(
                     data.message || (data.ok ? 'محصول به سبد خرید اضافه شد.' : 'سبد خرید به‌روزرسانی نشد.'),
-                    data.type || (data.ok ? 'success' : 'error')
+                    data.type || (data.ok ? 'success' : 'error'),
+                    true
                 );
             } catch (_) {
-                showToast('ارتباط با سرور برقرار نشد. لطفاً دوباره تلاش کنید.', 'error');
+                showToast('ارتباط با سرور برقرار نشد. لطفاً دوباره تلاش کنید.', 'error', true);
             } finally {
                 delete form.dataset.submitting;
-                if (submitBtn) {
+                if (productId && control) setProductControlsBusy(productId, false);
+                else if (submitBtn) {
                     submitBtn.disabled = false;
                     submitBtn.classList.remove('is-busy');
                 }
+            }
+            return;
+        }
+
+        if (form.matches('form[data-cart-step-form]')) {
+            const control = form.closest('[data-cart-control]');
+            const productId = String(control?.dataset.productId || form.elements.product_id?.value || '');
+            if (!productId || form.dataset.submitting === '1' || control?.dataset.busy === '1') {
+                event.preventDefault();
+                return;
+            }
+            event.preventDefault();
+            const direction = form.dataset.cartStepForm;
+            const currentQty = Math.max(0, Number.parseInt(control?.dataset.currentQty || '0', 10) || 0);
+            const maxQty = Math.max(1, Math.min(99, Number.parseInt(control?.dataset.stock || '1', 10) || 1));
+            const targetQty = direction === 'inc' ? Math.min(maxQty, currentQty + 1) : Math.max(0, currentQty - 1);
+            if (direction === 'inc' && targetQty === currentQty) {
+                showToast(`حداکثر ${persianDigits(maxQty)} عدد از این محصول موجود است.`, 'error', true);
+                return;
+            }
+            form.dataset.submitting = '1';
+            setProductControlsBusy(productId, true);
+            try {
+                const body = new FormData(form);
+                body.set('quantity', String(targetQty));
+                const response = await fetch(form.action, {
+                    method: 'POST',
+                    body,
+                    credentials: 'same-origin',
+                    headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                });
+                const contentType = response.headers.get('content-type') || '';
+                if (!contentType.includes('application/json')) {
+                    window.location.reload();
+                    return;
+                }
+                const data = await response.json();
+                if (typeof data.count === 'number') updateCartBadges(data.count);
+                if (typeof data.quantity === 'number') {
+                    syncProductCartControls(data.product_id || productId, data.quantity, data.stock);
+                }
+                showToast(
+                    data.message || (data.ok ? 'تعداد کالا به‌روزرسانی شد.' : 'به‌روزرسانی تعداد انجام نشد.'),
+                    data.type || (data.ok ? 'success' : 'error'),
+                    true
+                );
+            } catch (_) {
+                showToast('ارتباط با سرور برقرار نشد. لطفاً دوباره تلاش کنید.', 'error', true);
+            } finally {
+                delete form.dataset.submitting;
+                setProductControlsBusy(productId, false);
             }
             return;
         }

@@ -36,7 +36,7 @@ final class CartController extends Controller
     {
         $returnTo = $this->safeReturnPath($_POST['return_to'] ?? null);
         if (!csrf_verify()) {
-            $this->respondAdd(false, 'error', 'درخواست نامعتبر است. لطفاً دوباره تلاش کنید.', $returnTo, 419);
+            $this->respondMutation(false, 'error', 'درخواست نامعتبر است. لطفاً دوباره تلاش کنید.', $returnTo, 419);
             return;
         }
 
@@ -44,27 +44,74 @@ final class CartController extends Controller
         $rawQuantity = $_POST['quantity'] ?? 1;
         $quantity = $this->validatedInt($rawQuantity, 1, 99);
         if ($productId === false) {
-            $this->respondAdd(false, 'error', 'محصول در دسترس نیست.', $returnTo, 422);
+            $this->respondMutation(false, 'error', 'محصول در دسترس نیست.', $returnTo, 422);
             return;
         }
         if ($quantity === false) {
-            $this->respondAdd(false, 'error', 'تعداد انتخاب‌شده معتبر نیست.', $returnTo, 422);
+            $this->respondMutation(false, 'error', 'تعداد انتخاب‌شده معتبر نیست.', $returnTo, 422);
             return;
         }
 
         try {
             $result = Cart::add($productId, $quantity);
             $ok = !empty($result['ok']);
-            $this->respondAdd(
+            $this->respondMutation(
                 $ok,
                 $ok ? 'success' : 'error',
                 (string) ($result['message'] ?? 'سبد خرید به‌روزرسانی نشد.'),
                 $returnTo,
-                $ok ? 200 : 422
+                $ok ? 200 : 422,
+                [
+                    'product_id' => $productId,
+                    'quantity' => (int) ($result['quantity'] ?? 0),
+                    'stock' => (int) ($result['stock'] ?? 0),
+                    'limited' => !empty($result['limited']),
+                ]
             );
         } catch (Throwable $exception) {
             error_log('Cart add failed: ' . get_class($exception));
-            $this->respondAdd(false, 'error', 'افزودن محصول موقتاً انجام نشد. لطفاً دوباره تلاش کنید.', $returnTo, 503);
+            $this->respondMutation(false, 'error', 'افزودن محصول موقتاً انجام نشد. لطفاً دوباره تلاش کنید.', $returnTo, 503);
+        }
+    }
+
+    public function setQuantity(): void
+    {
+        $returnTo = $this->safeReturnPath($_POST['return_to'] ?? null);
+        if (!csrf_verify()) {
+            $this->respondMutation(false, 'error', 'درخواست نامعتبر است. لطفاً دوباره تلاش کنید.', $returnTo, 419);
+            return;
+        }
+
+        $productId = $this->validatedInt($_POST['product_id'] ?? null, 1, PHP_INT_MAX);
+        $quantity = $this->validatedInt($_POST['quantity'] ?? null, 0, 99);
+        if ($productId === false) {
+            $this->respondMutation(false, 'error', 'محصول در دسترس نیست.', $returnTo, 422);
+            return;
+        }
+        if ($quantity === false) {
+            $this->respondMutation(false, 'error', 'تعداد انتخاب‌شده معتبر نیست.', $returnTo, 422);
+            return;
+        }
+
+        try {
+            $result = Cart::setProductQuantity($productId, $quantity);
+            $ok = !empty($result['ok']);
+            $this->respondMutation(
+                $ok,
+                $ok ? 'success' : 'error',
+                (string) ($result['message'] ?? 'تعداد کالا به‌روزرسانی نشد.'),
+                $returnTo,
+                $ok ? 200 : 422,
+                [
+                    'product_id' => $productId,
+                    'quantity' => (int) ($result['quantity'] ?? 0),
+                    'stock' => (int) ($result['stock'] ?? 0),
+                    'limited' => !empty($result['limited']),
+                ]
+            );
+        } catch (Throwable $exception) {
+            error_log('Cart setQuantity failed: ' . get_class($exception));
+            $this->respondMutation(false, 'error', 'به‌روزرسانی تعداد موقتاً انجام نشد. لطفاً دوباره تلاش کنید.', $returnTo, 503);
         }
     }
 
@@ -183,7 +230,8 @@ final class CartController extends Controller
             || strtolower((string) ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest';
     }
 
-    private function respondAdd(bool $ok, string $type, string $message, string $returnTo, int $status): void
+    /** @param array<string,mixed> $extra */
+    private function respondMutation(bool $ok, string $type, string $message, string $returnTo, int $status, array $extra = []): void
     {
         if (!$this->wantsJson()) {
             flash_set($type, $message);
@@ -198,12 +246,12 @@ final class CartController extends Controller
         header('Cache-Control: private, no-store, max-age=0');
         http_response_code($status);
         header('Content-Type: application/json; charset=utf-8');
-        echo json_encode([
+        echo json_encode(array_merge([
             'ok' => $ok,
             'type' => $type,
             'message' => $message,
             'count' => $count,
-        ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        ], $extra), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
     private function renderUnavailable(): void

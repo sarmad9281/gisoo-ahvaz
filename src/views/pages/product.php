@@ -81,20 +81,40 @@ $wishlistProductName = (string) $product['name'];
                 </div>
 
                 <?php if ($stock > 0): ?>
-                    <form class="add-to-cart add-to-cart--lg" method="post" action="<?= e(url('/cart/add')) ?>" data-ajax-cart>
-                        <?= csrf_field() ?>
-                        <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
-                        <input type="hidden" name="return_to" value="<?= e((string) ($_SERVER['REQUEST_URI'] ?? '/product/' . $product['slug'])) ?>">
-                        <div class="qty">
-                            <button type="button" class="qty__btn" data-qty="-1" aria-label="کاهش تعداد">−</button>
-                            <input type="number" name="quantity" value="1" min="1" max="<?= min(99, $stock) ?>" inputmode="numeric" aria-label="تعداد">
-                            <button type="button" class="qty__btn" data-qty="1" aria-label="افزایش تعداد">+</button>
+                    <?php
+                    $detailProductId = (int) $product['id'];
+                    $detailMaxQty = min(99, $stock);
+                    $detailInCart = Cart::quantityForProduct($detailProductId);
+                    $detailReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/product/' . $product['slug']);
+                    ?>
+                    <div class="cart-action cart-action--lg" data-cart-control data-product-id="<?= $detailProductId ?>" data-stock="<?= $detailMaxQty ?>" data-current-qty="<?= $detailInCart ?>">
+                        <form class="add-to-cart add-to-cart--lg" method="post" action="<?= e(url('/cart/add')) ?>" data-ajax-cart data-cart-add-form<?= $detailInCart > 0 ? ' hidden' : '' ?>>
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="product_id" value="<?= $detailProductId ?>">
+                            <input type="hidden" name="return_to" value="<?= e($detailReturnTo) ?>">
+                            <div class="qty">
+                                <button type="button" class="qty__btn" data-qty="-1" aria-label="کاهش تعداد">−</button>
+                                <input type="number" name="quantity" value="1" min="1" max="<?= $detailMaxQty ?>" inputmode="numeric" aria-label="تعداد">
+                                <button type="button" class="qty__btn" data-qty="1" aria-label="افزایش تعداد">+</button>
+                            </div>
+                            <button type="submit" class="btn btn--primary btn--lg btn--grow">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+                                افزودن به سبد خرید
+                            </button>
+                        </form>
+                        <div class="cart-stepper-bar" data-cart-stepper<?= $detailInCart <= 0 ? ' hidden' : '' ?>>
+                            <?php
+                            $stepperProductId = $detailProductId;
+                            $stepperQty = $detailInCart;
+                            $stepperMax = $detailMaxQty;
+                            $stepperReturnTo = $detailReturnTo;
+                            $stepperVariant = 'lg';
+                            $stepperManagedByWrapper = true;
+                            require __DIR__ . '/../partials/cart-stepper.php';
+                            ?>
+                            <a class="btn btn--outline btn--lg cart-stepper-bar__link" href="<?= e(url('/cart')) ?>">مشاهده سبد خرید</a>
                         </div>
-                        <button type="submit" class="btn btn--primary btn--lg btn--grow">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
-                            افزودن به سبد خرید
-                        </button>
-                    </form>
+                    </div>
                 <?php else: ?>
                     <button type="button" class="btn btn--ghost btn--lg btn--block" disabled>این محصول ناموجود است</button>
                 <?php endif; ?>
