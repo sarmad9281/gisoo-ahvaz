@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="ضمانت اصالت کالا">
   <defs>
     <linearGradient id="shBody" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#FBD3E4"/>
-      <stop offset=".55" stop-color="#F28BB8"/>
-      <stop offset="1" stop-color="#D94F8A"/>
+      <stop offset="0" stop-color="#e3d4f3"/>
+      <stop offset=".55" stop-color="#c39ce1"/>
+      <stop offset="1" stop-color="#9c5bcd"/>
     </linearGradient>
     <radialGradient id="shShadow" cx=".5" cy=".5" r=".5">
-      <stop offset="0" stop-color="#E84C88" stop-opacity=".25"/>
-      <stop offset="1" stop-color="#E84C88" stop-opacity="0"/>
+      <stop offset="0" stop-color="#9e77c7" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#9e77c7" stop-opacity="0"/>
     </radialGradient>
   </defs>
   <ellipse cx="32" cy="57" rx="19" ry="5" fill="url(#shShadow)"/>

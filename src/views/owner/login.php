@@ -11,12 +11,12 @@
     <title><?= e($title ?? 'ورود مالک') ?></title>
     <link rel="stylesheet" href="<?= e(asset('css/style.css')) ?>">
     <style>
-        body{min-height:100vh;margin:0;display:grid;place-items:center;background:#fff8fa;color:#35242c;font-family:inherit;padding:24px;box-sizing:border-box}
-        .owner-card{width:min(440px,100%);box-sizing:border-box;background:#fff;border:1px solid #f2dce5;border-radius:24px;padding:32px;box-shadow:0 18px 60px #9b47631a}
-        .owner-brand{color:#d9437d;font-weight:800;font-size:14px}.owner-card h1{font-size:25px;margin:10px 0 8px}.owner-card p{color:#806e75;line-height:1.8;margin:0 0 20px}
-        label{display:block;font-weight:700;margin:16px 0 7px}.owner-card input:not([type=hidden]){box-sizing:border-box;width:100%;border:1px solid #ead8df;border-radius:12px;padding:12px;font:inherit}
-        .owner-button{width:100%;border:0;border-radius:12px;padding:13px;margin-top:22px;background:#df4b85;color:white;font:inherit;font-weight:800;cursor:pointer}
-        .owner-notice{margin:16px 0;padding:12px;border-radius:12px;background:#fff2f4;color:#9c3159;line-height:1.8}.owner-home{display:block;margin-top:18px;text-align:center;color:#a34f70;text-decoration:none}
+        body{min-height:100vh;margin:0;display:grid;place-items:center;background:#fbf9fc;color:#2a1d33;font-family:inherit;padding:24px;box-sizing:border-box}
+        .owner-card{width:min(440px,100%);box-sizing:border-box;background:#fff;border:1px solid #e6dcf0;border-radius:24px;padding:32px;box-shadow:0 18px 60px #77479b1a}
+        .owner-brand{color:#865cb3;font-weight:800;font-size:14px}.owner-card h1{font-size:25px;margin:10px 0 8px}.owner-card p{color:#806e75;line-height:1.8;margin:0 0 20px}
+        label{display:block;font-weight:700;margin:16px 0 7px}.owner-card input:not([type=hidden]){box-sizing:border-box;width:100%;border:1px solid #ddd0ea;border-radius:12px;padding:12px;font:inherit}
+        .owner-button{width:100%;border:0;border-radius:12px;padding:13px;margin-top:22px;background:#936bbe;color:white;font:inherit;font-weight:800;cursor:pointer}
+        .owner-notice{margin:16px 0;padding:12px;border-radius:12px;background: #FDECEC;color: #9E2A2A;line-height:1.8}.owner-home{display:block;margin-top:18px;text-align:center;color:#7f4fa3;text-decoration:none}
     </style>
 </head>
 <body>

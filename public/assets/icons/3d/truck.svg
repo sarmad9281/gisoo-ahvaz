@@ -1,16 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="ارسال سریع">
   <defs>
     <linearGradient id="tBody" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FBD3E4"/>
-      <stop offset="1" stop-color="#E88FB8"/>
+      <stop offset="0" stop-color="#e3d4f3"/>
+      <stop offset="1" stop-color="#c098df"/>
     </linearGradient>
     <linearGradient id="tCab" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#FFF3E2"/>
       <stop offset="1" stop-color="#F2C6A0"/>
     </linearGradient>
     <radialGradient id="tShadow" cx=".5" cy=".5" r=".5">
-      <stop offset="0" stop-color="#E84C88" stop-opacity=".25"/>
-      <stop offset="1" stop-color="#E84C88" stop-opacity="0"/>
+      <stop offset="0" stop-color="#9e77c7" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#9e77c7" stop-opacity="0"/>
     </radialGradient>
   </defs>
   <ellipse cx="32" cy="55" rx="22" ry="5" fill="url(#tShadow)"/>
@@ -18,9 +18,9 @@
   <rect x="6" y="16" width="30" height="5" rx="2.5" fill="#fff" opacity=".45"/>
   <path d="M36 24h10l8 9v9H36V24z" fill="url(#tCab)"/>
   <path d="M40 27h5l6 7H40v-7z" fill="#fff" opacity=".65"/>
-  <circle cx="17" cy="45" r="6" fill="#2B1E24"/>
-  <circle cx="17" cy="45" r="2.6" fill="#FBD3E4"/>
-  <circle cx="45" cy="45" r="6" fill="#2B1E24"/>
-  <circle cx="45" cy="45" r="2.6" fill="#FBD3E4"/>
+  <circle cx="17" cy="45" r="6" fill="#2a1d33"/>
+  <circle cx="17" cy="45" r="2.6" fill="#e3d4f3"/>
+  <circle cx="45" cy="45" r="6" fill="#2a1d33"/>
+  <circle cx="45" cy="45" r="2.6" fill="#e3d4f3"/>
   <path d="M32 32l1.2 2.9 2.9 1.2-2.9 1.2L32 40.2l-1.2-2.9-2.9-1.2 2.9-1.2L32 32z" fill="#fff"/>
 </svg>

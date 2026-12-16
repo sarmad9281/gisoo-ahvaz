@@ -5,7 +5,7 @@
 <label class="admin-label">زیرعنوان</label><input class="admin-input" name="subtitle" maxlength="500" value="<?= e($item['subtitle']??'') ?>">
 <label class="admin-label">جایگاه</label><select class="admin-input" name="position"><option value="hero" <?= $item['position']==='hero'?'selected':'' ?>>بنر اصلی بالای صفحه</option><option value="promo" <?= $item['position']==='promo'?'selected':'' ?>>بنر تبلیغاتی میانی</option></select>
 <label class="admin-label">لینک داخلی اختیاری</label><input class="admin-input" dir="ltr" name="link" maxlength="255" value="<?= e($item['link']??'') ?>">
-<?php if (!empty($item['image'])): ?><img src="<?= e(asset($item['image'])) ?>" alt="تصویر فعلی" style="display:block;width:100%;max-width:480px;height:auto;max-height:240px;object-fit:contain;border-radius:12px;background:#fff8fa;border:1px solid #f2dce5;margin:8px 0"><?php endif; ?>
+<?php if (!empty($item['image'])): ?><img src="<?= e(asset($item['image'])) ?>" alt="تصویر فعلی" style="display:block;width:100%;max-width:480px;height:auto;max-height:240px;object-fit:contain;border-radius:12px;background:#fbf9fc;border:1px solid #e6dcf0;margin:8px 0"><?php endif; ?>
 <label class="admin-label">تصویر</label><input class="admin-input" type="file" name="image" accept="image/jpeg,image/png,image/webp" <?= empty($item['id'])?'required':'' ?>>
 <p class="admin-hint">تصویر بنر به صورت کامل و بدون برش نمایش داده می‌شود. برای زیباترین نمایش روی دسکتاپ و موبایل، تصویر افقی (مثلاً نسبت ۳ به ۱ یا ۱۶ به ۶) پیشنهاد می‌شود.</p>
 <label class="admin-label">ترتیب نمایش</label><input class="admin-input" name="sort_order" value="<?= e((string)$item['sort_order']) ?>">

@@ -5,8 +5,8 @@
       <stop offset="1" stop-color="#D9A46A"/>
     </linearGradient>
     <linearGradient id="lShackle" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FBD3E4"/>
-      <stop offset="1" stop-color="#E88FB8"/>
+      <stop offset="0" stop-color="#e3d4f3"/>
+      <stop offset="1" stop-color="#c098df"/>
     </linearGradient>
     <radialGradient id="lShadow" cx=".5" cy=".5" r=".5">
       <stop offset="0" stop-color="#D9A46A" stop-opacity=".3"/>
