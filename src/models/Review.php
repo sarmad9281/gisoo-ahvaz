@@ -7,6 +7,13 @@ final class Review
     private static array $summaryCache = [];
     private const PURCHASE = "FROM orders o JOIN order_items oi ON oi.order_id=o.id WHERE o.user_id=%s AND oi.product_id=%s AND (o.payment_status='paid' OR o.status IN ('processing','shipped','completed')) AND o.status NOT IN ('cancelled','refunded')";
 
+    private static function utf8Length(string $value): int
+    {
+        if (function_exists('mb_strlen')) return mb_strlen($value, 'UTF-8');
+        $length = preg_match_all('/./us', $value);
+        return $length === false ? 0 : $length;
+    }
+
     public static function hasVerifiedPurchase(PDO $pdo, int $userId, int $productId): bool
     {
         $stmt = $pdo->prepare('SELECT 1 ' . sprintf(self::PURCHASE, ':user_id', ':product_id') . ' LIMIT 1');
@@ -17,7 +24,7 @@ final class Review
     public static function submit(PDO $pdo, int $productId, int $userId, int $rating, string $comment): array
     {
         $comment = trim($comment);
-        if ($rating < 1 || $rating > 5 || preg_match('//u', $comment) !== 1 || mb_strlen($comment, 'UTF-8') < 5 || mb_strlen($comment, 'UTF-8') > 1000) return ['ok'=>false,'message'=>'امتیاز و دیدگاه معتبر (۵ تا ۱۰۰۰ نویسه) وارد کنید.'];
+        if ($rating < 1 || $rating > 5 || preg_match('//u', $comment) !== 1 || self::utf8Length($comment) < 5 || self::utf8Length($comment) > 1000) return ['ok'=>false,'message'=>'امتیاز و دیدگاه معتبر (۵ تا ۱۰۰۰ نویسه) وارد کنید.'];
         $stmt=$pdo->prepare("SELECT 1 FROM products p JOIN categories c ON c.id=p.category_id JOIN users u ON u.id=:user AND u.role='customer' AND u.is_active=1 WHERE p.id=:product AND p.is_active=1 AND c.is_active=1");
         $stmt->execute(['user'=>$userId,'product'=>$productId]);
         if (!$stmt->fetchColumn()) return ['ok'=>false,'message'=>'محصول یا حساب کاربری در دسترس نیست.'];
@@ -67,7 +74,7 @@ final class Review
     }
     public static function reject(PDO $pdo,int $reviewId,?string $adminNote=null): bool
     {
-        $note=trim($adminNote??''); if (preg_match('//u',$note)!==1 || mb_strlen($note,'UTF-8')>300) throw new DomainException('دلیل رد نامعتبر یا بیش از ۳۰۰ نویسه است.');
+        $note=trim($adminNote??''); if (preg_match('//u',$note)!==1 || self::utf8Length($note)>300) throw new DomainException('دلیل رد نامعتبر یا بیش از ۳۰۰ نویسه است.');
         $stmt=$pdo->prepare("UPDATE product_reviews SET status='rejected',admin_note=?,moderated_at=CURRENT_TIMESTAMP WHERE id=?"); $stmt->execute([$note===''?null:$note,$reviewId]); self::resetCache(); return $stmt->rowCount()>0;
     }
     public static function delete(PDO $pdo,int $reviewId): bool { $stmt=$pdo->prepare('DELETE FROM product_reviews WHERE id=?'); $stmt->execute([$reviewId]); self::resetCache(); return $stmt->rowCount()>0; }
