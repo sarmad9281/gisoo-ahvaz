@@ -28,6 +28,10 @@ try {
     rejectCoupon(fn()=>Coupon::save($pdo,array_replace(couponInput('P4D-INVALID'),['value'=>'101'])));
     rejectCoupon(fn()=>Coupon::save($pdo,array_replace(couponInput('P4D-INVALID'),['starts_at'=>'2026-12-20T10:00','ends_at'=>'2026-12-19T10:00'])));
     rejectCoupon(fn()=>Coupon::save($pdo,array_replace(couponInput('P4D-INVALID'),['starts_at'=>'2026-02-30T10:00'])));
+    $dated=Coupon::save($pdo,array_replace(couponInput('P4D-DATED'),['starts_at'=>'2026-12-19T10:00','ends_at'=>'2026-12-20 10:00:05'])); $couponIds[]=$dated;
+    $datedRow=Coupon::findById($pdo,$dated);
+    assertCoupon($datedRow['starts_at']==='2026-12-19 10:00:00' && $datedRow['ends_at']==='2026-12-20 10:00:05','Date conversion failed.');
+    rejectCoupon(fn()=>Coupon::save($pdo,array_replace(couponInput('P4D-DATED-INVALID'),['starts_at'=>"2026-01-01\0T00:00"])));
     $id=Coupon::save($pdo,couponInput(' p4d-test۱۲ ')); $couponIds[]=$id;
     rejectCoupon(fn()=>Coupon::save($pdo,couponInput('P4D-TEST12')));
     assertCoupon(Coupon::findById($pdo,$id)['code']==='P4D-TEST12','Code not normalized.');
@@ -49,6 +53,11 @@ try {
     $pdo->prepare("INSERT INTO carts(user_id,session_id) VALUES(?,'phase4d-coupon-user')")->execute([$customer]); $cart=(int)$pdo->lastInsertId();
     $pdo->prepare('INSERT INTO cart_items(cart_id,product_id,quantity,unit_price_toman) VALUES(?,?,1,100)')->execute([$cart,$product]);
     $address=['recipient_name'=>'Test User','recipient_mobile'=>'09128880091','province'=>'تهران','city'=>'تهران','address_line'=>'Test address','postal_code'=>'','note'=>''];
+    $preview=Checkout::rememberShippingPreview($customer,$address,['subtotal'=>100,'shipping_method'=>'post','shipping_toman'=>25,'items'=>[['product_id'=>$product,'quantity'=>1,'unit_price_toman'=>100]]]);
+    $previewQuote=Checkout::shippingPreviewQuote($preview,$customer);
+    assertCoupon($previewQuote['coupon_code']==='' && $previewQuote['discount_toman']===0,'Legacy preview defaults changed.');
+    $_SESSION['_checkout_shipping_preview']['quote']['discount_toman']='20';
+    assertCoupon(Checkout::shippingPreviewQuote($preview,$customer)===null,'Malformed quote accepted.');
     $quote=['subtotal'=>100,'shipping_method'=>'post','shipping_toman'=>25,'items'=>[['product_id'=>$product,'quantity'=>1,'unit_price_toman'=>100]],'coupon_code'=>'p4d-test12','discount_toman'=>20];
     rejectCoupon(fn()=>Order::createFromCart($customer,$address,array_replace($quote,['discount_toman'=>19])),OrderQuoteChangedException::class);
     rejectCoupon(fn()=>Order::createFromCart($customer,$address,array_replace($quote,['coupon_code'=>'','discount_toman'=>20])),OrderQuoteChangedException::class);

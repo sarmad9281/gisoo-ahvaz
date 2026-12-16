@@ -65,6 +65,7 @@ final class Coupon
     {
         if (!is_string($raw) && $raw !== null) throw new DomainException('تاریخ واردشده معتبر نیست.');
         $raw=trim((string)$raw); if ($raw==='') return null;
+        if (str_contains($raw, "\0")) throw new DomainException('تاریخ واردشده معتبر نیست.');
         foreach (['!Y-m-d\\TH:i','!Y-m-d\\TH:i:s','!Y-m-d H:i','!Y-m-d H:i:s'] as $format) {
             $date=DateTimeImmutable::createFromFormat($format,$raw); $errors=DateTimeImmutable::getLastErrors();
             if ($date !== false && ($errors === false || ($errors['warning_count'] === 0 && $errors['error_count'] === 0)) && $date->format(substr($format,1)) === $raw) return $date->format('Y-m-d H:i:s');
@@ -88,7 +89,9 @@ final class Coupon
         $max=$maxRaw === '' ? null : self::integer($maxRaw,1,100000000,'سقف استفاده معتبر نیست.');
         $start=self::date($input['starts_at'] ?? null); $end=self::date($input['ends_at'] ?? null);
         if ($start !== null && $end !== null && $end < $start) throw new DomainException('تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد.');
-        $active=(string)($input['is_active'] ?? '0') === '1' ? 1 : 0;
+        $activeRaw=(string)($input['is_active'] ?? '0');
+        if (!in_array($activeRaw, ['0','1'], true)) throw new DomainException('وضعیت کد معتبر نیست.');
+        $active=$activeRaw === '1' ? 1 : 0;
         $params=[':code'=>$code,':type'=>$type,':value'=>$value,':minimum'=>$minimum,':max'=>$max,':start'=>$start,':end'=>$end,':active'=>$active];
         $pdo->beginTransaction();
         try {
