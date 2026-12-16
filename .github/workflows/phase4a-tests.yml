@@ -93,7 +93,7 @@ jobs:
           }
           run_test tests/integration/phase4a-lock.php
           run_test tests/integration/phase4a-cart-session.php
-          php tests/integration/phase4b-migration.php
+          run_test tests/integration/phase4b-migration.php
 
       - name: Create ephemeral admin configuration
         run: php tests/support/create-ci-config.php
@@ -101,11 +101,32 @@ jobs:
       - name: Verify Phase 4B migrations, image processing, and concurrent inventory writes
         run: |
           set -euo pipefail
-          php tests/integration/phase4b-migration.php
-          php tests/integration/phase4b-inventory-concurrency.php
-          php tests/integration/phase4b-cart-merge.php
-          php tests/integration/phase4b-image-upload.php
-          bash tests/integration/phase4b-deploy-preservation.sh
+          run_test() {
+            local test_name="$2"
+            local log_file
+            log_file="$(mktemp)"
+            if "$@" >"$log_file" 2>&1; then
+              cat "$log_file"
+              rm -f "$log_file"
+              return 0
+            else
+              local exit_code=$?
+              cat "$log_file"
+              local summary
+              summary="$(tail -c 2500 "$log_file" | tr '\r\n' '  ')"
+              summary="${summary//%/%25}"
+              summary="${summary//:/%3A}"
+              summary="${summary//,/%2C}"
+              echo "::error title=${test_name} failed::${summary}"
+              rm -f "$log_file"
+              return "$exit_code"
+            fi
+          }
+          run_test php tests/integration/phase4b-migration.php
+          run_test php tests/integration/phase4b-inventory-concurrency.php
+          run_test php tests/integration/phase4b-cart-merge.php
+          run_test php tests/integration/phase4b-image-upload.php
+          run_test bash tests/integration/phase4b-deploy-preservation.sh
 
       - name: Generate isolated browser upload fixtures
         run: php tests/support/create-phase4b-image-fixtures.php
