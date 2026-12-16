@@ -70,6 +70,7 @@ User www-data
 Group www-data
 ErrorLog "$root/error.log"
 LogLevel warn
+DocumentRoot "$htdocs"
 TypesConfig /etc/mime.types
 AddHandler cgi-script .jpg
 <Directory "$htdocs">
