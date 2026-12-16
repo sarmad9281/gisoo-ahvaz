@@ -62,7 +62,7 @@ const { chromium } = require('playwright');
     assert.equal(await page.locator('input[name="starts_at"]').inputValue(), '');
     await page.locator('input[name="code"]').fill('browser-۱۲');
     await page.locator('input[name="value"]').fill('۱۰');
-    await Promise.all([page.waitForURL(`${base}/admin/coupons`), page.locator('form[action="/admin/coupons/save"] button').click()]);
+    await Promise.all([page.waitForURL(`${base}/admin/coupons`), page.locator('form[action="/admin/coupons/save"] button[type="submit"]').click()]);
     const couponCard = page.locator('section.admin-card').filter({ hasText: 'BROWSER-12' });
     assert.equal(await couponCard.count(), 1, 'Normalized coupon must be listed.');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Coupons must fit a 390px viewport.');

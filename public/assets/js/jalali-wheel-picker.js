@@ -15,6 +15,13 @@
   }
   function g2d(y,m,d) { let n=div((y+div(m-8,6)+100100)*1461,4)+div(153*mod(m+9,12)+2,5)+d-34840408; return n-div(div(y+100100+div(m-8,6),100)*3,4)+752; }
   const j2d = (y,m,d) => { const r=jalCal(y); return g2d(r.gy,3,r.march)+(m-1)*31-div(m,7)*(m-7)+d-1; };
+  function nowTehran() {
+    const d=new Date(Date.now()+3.5*3600000), gy=d.getUTCFullYear(), gm=d.getUTCMonth()+1, gd=d.getUTCDate();
+    const jdn=g2d(gy,gm,gd); let year=gy-621; const r=jalCal(year); let k=jdn-g2d(gy,3,r.march), month, day;
+    if(k>=0 && k<=185) { month=1+div(k,31); day=mod(k,31)+1; }
+    else { if(k>=0) k-=186; else { year--; k+=179; if(r.leap===1) k++; } month=7+div(k,30); day=mod(k,30)+1; }
+    return {year,month,day,hour:d.getUTCHours(),minute:d.getUTCMinutes()};
+  }
   const monthLength = (y,m) => m<=6 ? 31 : m<=11 ? 30 : jalCal(y).leap===0 ? 30 : 29;
   const fa = value => String(value).replace(/\d/g,n=>'۰۱۲۳۴۵۶۷۸۹'[Number(n)]);
   const pad = value => String(value).padStart(2,'0');
@@ -26,7 +33,7 @@
     if (closeCurrent) closeCurrent();
     const input=field.querySelector('[data-jwp-value]'), trigger=field.querySelector('[data-jwp-trigger]');
     const reference=input.dataset.jwpAfter && input.form.elements.namedItem(input.dataset.jwpAfter);
-    let state=parse(input.value)||parse(reference && reference.value)||parse(trigger.dataset.jwpNow);
+    let state=parse(input.value)||parse(reference && reference.value)||nowTehran();
     if (!state) return;
     const backdrop=document.createElement('div'); backdrop.className='jwp-backdrop';
     backdrop.innerHTML=`<div class="jwp-dialog" role="dialog" aria-modal="true" aria-labelledby="jwp-title"><div class="jwp-handle"></div><div class="jwp-header"><h2 id="jwp-title"></h2><span class="jwp-zone">به وقت تهران</span></div><div class="jwp-summary" aria-live="polite"></div><div class="jwp-labels" dir="ltr"><span>ساعت</span><span>دقیقه</span></div><div class="jwp-wheels" dir="ltr"><div class="jwp-highlight"></div><div class="jwp-wheel" data-wheel="hour" tabindex="0" aria-label="ساعت"></div><div class="jwp-colon">:</div><div class="jwp-wheel" data-wheel="minute" tabindex="0" aria-label="دقیقه"></div></div><div class="jwp-labels date" dir="rtl"><span>روز</span><span>ماه</span><span>سال</span></div><div class="jwp-wheels date" dir="rtl"><div class="jwp-highlight"></div><div class="jwp-wheel" data-wheel="day" tabindex="0" aria-label="روز"></div><div class="jwp-wheel" data-wheel="month" tabindex="0" aria-label="ماه"></div><div class="jwp-wheel" data-wheel="year" tabindex="0" aria-label="سال"></div></div><div class="jwp-actions"><button type="button" data-now>اکنون</button>${input.dataset.jwpRequired ? '' : '<button type="button" data-clear>پاک کردن</button>'}<button type="button" data-cancel>انصراف</button><button type="button" class="jwp-confirm" data-confirm>تأیید</button></div></div>`;
@@ -59,9 +66,9 @@
     function onKey(e){if(e.key==='Escape') close();}
     closeCurrent=close; document.addEventListener('keydown',onKey); backdrop.addEventListener('click',e=>{if(e.target===backdrop)close();});
     backdrop.querySelector('[data-cancel]').addEventListener('click',close);
-    backdrop.querySelector('[data-now]').addEventListener('click',()=>{state=parse(trigger.dataset.jwpNow);render();});
+    backdrop.querySelector('[data-now]').addEventListener('click',()=>{state=nowTehran();render();});
     const clear=backdrop.querySelector('[data-clear]'); if(clear) clear.addEventListener('click',()=>{input.value='';updateField();close();});
-    backdrop.querySelector('[data-confirm]').addEventListener('click',()=>{input.value=valueOf(state);updateField();const error=field.parentElement.querySelector('[data-jwp-error]'); if(error) error.hidden=true;input.dispatchEvent(new Event('change',{bubbles:true}));close();});
+    backdrop.querySelector('[data-confirm]').addEventListener('click',()=>{input.value=valueOf(state);updateField();const error=field.nextElementSibling; if(error) error.hidden=true;input.dispatchEvent(new Event('change',{bubbles:true}));close();});
     render(); backdrop.querySelector('[data-confirm]').focus();
   }
   document.querySelectorAll('.jwp-field').forEach(field=>{
@@ -70,6 +77,6 @@
   });
   document.querySelectorAll('form').forEach(form=>form.addEventListener('submit',event=>{
     const missing=[...form.querySelectorAll('[data-jwp-required="1"]')].find(input=>!input.value);
-    if(missing){event.preventDefault();const field=missing.closest('.jwp-field'), error=field.parentElement.querySelector('[data-jwp-error]');error.textContent='لطفاً زمان را انتخاب کنید.';error.hidden=false;open(field);}
+    if(missing){event.preventDefault();const field=missing.closest('.jwp-field'), error=field.nextElementSibling;error.textContent='لطفاً زمان را انتخاب کنید.';error.hidden=false;open(field);}
   }));
 })();

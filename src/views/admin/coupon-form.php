@@ -16,5 +16,5 @@
 endforeach; ?>
     <?php if ($editing): ?><p>تعداد استفاده فعلی: <?= e(fa_num((int)$coupon['used_count'])) ?></p><?php endif; ?>
     <label class="admin-label"><input type="checkbox" name="is_active" value="1" <?= (int)$coupon['is_active'] ? 'checked' : '' ?>> کد فعال است</label>
-    <div class="admin-actions"><button class="admin-button">ذخیره کد تخفیف</button></div>
+    <div class="admin-actions"><button type="submit" class="admin-button">ذخیره کد تخفیف</button></div>
 </form></section>
