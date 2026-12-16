@@ -26,7 +26,7 @@ $id = (int) $order['id'];
         <p><?= e($item['product_name']) ?> · <?= e(fa_num((int) $item['quantity'])) ?> × <?= e(toman((int) $item['unit_price_toman'])) ?> = <strong><?= e(toman((int) $item['line_total_toman'])) ?></strong></p>
     <?php endforeach; ?>
     <p style="margin-top:12px">جمع اقلام: <?= e(toman((int) $order['subtotal_toman'])) ?>
-        <?php if ((int) $order['discount_toman'] > 0): ?> · تخفیف: <?= e(toman((int) $order['discount_toman'])) ?><?php endif; ?>
+        <?php if ((int) $order['discount_toman'] > 0): ?> · تخفیف: <?= e(toman((int) $order['discount_toman'])) ?><?php if (!empty($meta['coupon_code'])): ?> (کد: <span dir="ltr"><?= e($meta['coupon_code']) ?></span>)<?php endif; ?><?php endif; ?>
         · ارسال: <?= e(toman((int) $order['shipping_toman'])) ?>
         · <strong>مبلغ کل: <?= e(toman((int) $order['total_toman'])) ?></strong>
     </p>

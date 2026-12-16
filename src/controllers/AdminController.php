@@ -235,6 +235,67 @@ final class AdminController extends Controller
         }
     }
 
+    public function coupons(): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $notice=is_string($_SESSION['_admin_notice'] ?? null) ? $_SESSION['_admin_notice'] : null; unset($_SESSION['_admin_notice']);
+            $this->renderPage('coupons-list',['title'=>'کدهای تخفیف','coupons'=>Coupon::all($pdo),'notice'=>$notice]);
+        } catch (Throwable $e) { $this->unavailable($e,'Coupons unavailable'); }
+    }
+
+    public function couponForm(string $rawId='0'): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        $id=filter_var($rawId,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+        if ($id === false) { http_response_code(404); return; }
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $coupon=(int)$id ? Coupon::findById($pdo,(int)$id) : ['id'=>0,'code'=>'','type'=>'percent','value'=>'','min_order_toman'=>0,'max_uses'=>null,'starts_at'=>null,'ends_at'=>null,'is_active'=>1,'used_count'=>0];
+            if (!$coupon) { http_response_code(404); return; }
+            $notice=is_string($_SESSION['_admin_notice'] ?? null) ? $_SESSION['_admin_notice'] : null; unset($_SESSION['_admin_notice']);
+            $this->renderPage('coupon-form',['title'=>'کد تخفیف','coupon'=>$coupon,'notice'=>$notice,'serverNow'=>Coupon::serverNow($pdo)]);
+        } catch (Throwable $e) { $this->unavailable($e,'Coupon form unavailable'); }
+    }
+
+    public function saveCoupon(): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        $id=filter_var($_POST['id'] ?? 0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+        if ($id === false) { http_response_code(404); return; }
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            Coupon::save($pdo,$_POST); $_SESSION['_admin_notice']='کد تخفیف ذخیره شد.'; redirect('/admin/coupons');
+        } catch (DomainException $e) { $_SESSION['_admin_notice']=$e->getMessage(); redirect('/admin/coupons/' . ($id ? $id : 'new')); }
+        catch (Throwable $e) { $this->unavailable($e,'Coupon save failed'); }
+    }
+
+    public function toggleCouponActive(string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        $id=filter_var($rawId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]); if (!$id) { http_response_code(404); return; }
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $active=Coupon::toggleActive($pdo,(int)$id); if ($active === null) { http_response_code(404); return; }
+            $_SESSION['_admin_notice']=$active ? 'کد فعال شد.' : 'کد غیرفعال شد.'; redirect('/admin/coupons');
+        } catch (Throwable $e) { $this->unavailable($e,'Coupon toggle failed'); }
+    }
+
+    public function deleteCoupon(string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        $id=filter_var($rawId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]); if (!$id) { http_response_code(404); return; }
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $result=Coupon::deleteIfUnused($pdo,(int)$id); if ($result === 'not_found') { http_response_code(404); return; }
+            $_SESSION['_admin_notice']=$result === 'used' ? 'کد استفاده‌شده قابل حذف نیست.' : 'کد تخفیف حذف شد.'; redirect('/admin/coupons');
+        } catch (Throwable $e) { $this->unavailable($e,'Coupon deletion failed'); }
+    }
+
     public function users(): void
     {
         $this->privateHeaders(); if (!$this->requireAdmin()) return;

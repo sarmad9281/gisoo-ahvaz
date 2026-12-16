@@ -51,6 +51,17 @@ const { chromium } = require('playwright');
     assert.notEqual(adminSession, guestSession, 'Admin login did not rotate PHP session ID.');
 
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${base}/admin/coupons/new`, { waitUntil: 'networkidle' });
+    await page.locator('input[name="code"]').fill('browser-۱۲');
+    await page.locator('input[name="value"]').fill('۱۰');
+    await Promise.all([page.waitForURL(`${base}/admin/coupons`), page.locator('form[action="/admin/coupons/save"] button').click()]);
+    const couponCard = page.locator('section.admin-card').filter({ hasText: 'BROWSER-12' });
+    assert.equal(await couponCard.count(), 1, 'Normalized coupon must be listed.');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Coupons must fit a 390px viewport.');
+    const couponDeleteConfirm = page.waitForEvent('dialog').then(dialog => dialog.accept());
+    await Promise.all([page.waitForURL(`${base}/admin/coupons`), couponCard.locator('form[action$="/delete"] button').click()]);
+    await couponDeleteConfirm;
+    assert.equal(await page.locator('section.admin-card').filter({ hasText: 'BROWSER-12' }).count(), 0);
     await page.goto(`${base}/admin/products`, { waitUntil: 'networkidle' });
     assert.match(await page.locator('h1').innerText(), /محصولات/);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Admin product list should fit a 390px mobile viewport without page-level horizontal overflow.');

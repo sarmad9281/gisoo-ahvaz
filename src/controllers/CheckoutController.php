@@ -40,6 +40,7 @@ final class CheckoutController extends Controller
                 'postal_code' => (string) ($previewAddress['postal_code'] ?? $savedAddress['postal_code'] ?? ''),
                 'address_line' => (string) ($previewAddress['address_line'] ?? $savedAddress['address_line'] ?? ''),
                 'note' => (string) ($previewAddress['note'] ?? ''),
+                'coupon_code' => (string) ($previewAddress['coupon_code'] ?? ''),
             ];
             $this->renderCheckout($summary, $cardTransfer, $old, [], 200);
         } catch (Throwable $exception) {
@@ -85,13 +86,22 @@ final class CheckoutController extends Controller
                 return;
             }
             $shipping = Checkout::shippingFor($address['province'], $address['city']);
-            if ((int) $summary['subtotal'] > PHP_INT_MAX - $shipping['cost']) {
-                throw new RuntimeException('Checkout amount overflow.');
+            $couponCode = ''; $discount = 0;
+            if (trim($address['coupon_code']) !== '') {
+                $evaluated = Coupon::evaluate(Database::connection(), $address['coupon_code'], (int)$summary['subtotal']);
+                if (!$evaluated['ok']) {
+                    $this->renderCheckout($summary, Checkout::cardTransferReady(), $address, ['coupon_code'=>$evaluated['error']], 422);
+                    return;
+                }
+                $couponCode = $evaluated['code']; $discount = (int)$evaluated['discount_toman']; $address['coupon_code'] = $couponCode;
             }
+            $netSubtotal = (int)$summary['subtotal'] - $discount;
+            if ($netSubtotal > PHP_INT_MAX - $shipping['cost']) throw new RuntimeException('Checkout amount overflow.');
             $previewToken = Checkout::rememberShippingPreview($userId, $address, [
                 'subtotal' => (int) $summary['subtotal'],
                 'shipping_method' => $shipping['method'],
                 'shipping_toman' => $shipping['cost'],
+                'coupon_code' => $couponCode, 'discount_toman' => $discount,
                 'items' => Checkout::cartItemSnapshot($summary['items']),
             ]);
             header('Cache-Control: no-store, private');
@@ -103,7 +113,8 @@ final class CheckoutController extends Controller
                 'checkoutSummary' => $summary,
                 'checkoutAddress' => $address,
                 'checkoutShipping' => $shipping,
-                'checkoutTotal' => (int) $summary['subtotal'] + $shipping['cost'],
+                'checkoutTotal' => $netSubtotal + $shipping['cost'],
+                'checkoutDiscount' => $discount, 'checkoutCouponCode' => $couponCode,
                 'checkoutPreviewToken' => $previewToken,
                 'cardTransfer' => Checkout::cardTransferReady(),
             ]);
@@ -224,7 +235,7 @@ final class CheckoutController extends Controller
     private function oldInput(array $user): array
     {
         $fields = ['recipient_name' => 800, 'recipient_mobile' => 128, 'province' => 500, 'city' => 500,
-            'postal_code' => 128, 'address_line' => 2500, 'note' => 2500];
+            'postal_code' => 128, 'address_line' => 2500, 'note' => 2500, 'coupon_code' => 160];
         $old = [];
         foreach ($fields as $field => $limit) {
             $default = match ($field) {

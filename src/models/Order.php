@@ -90,10 +90,25 @@ final class Order
                 || !Checkout::itemSnapshotsMatch($expectedQuote['items'] ?? null, $valid)) {
                 throw new OrderQuoteChangedException('Order quote changed after preview.');
             }
-            if ($subtotal > PHP_INT_MAX - $shipping['cost']) {
-                throw new RuntimeException('Order amount overflow.');
+            $rawCoupon = $expectedQuote['coupon_code'] ?? '';
+            $rawDiscount = $expectedQuote['discount_toman'] ?? 0;
+            if (!is_string($rawCoupon) || !is_int($rawDiscount) || $rawDiscount < 0) throw new OrderQuoteChangedException('Order discount quote mismatch.');
+            // Legacy callers do not load the coupon model when no coupon is present.
+            $expectedCoupon = $rawCoupon === '' ? '' : Coupon::normalizeCode($rawCoupon);
+            if ($expectedCoupon === '' && $rawDiscount !== 0) throw new OrderQuoteChangedException('Order discount quote mismatch.');
+            $couponId = null; $couponCode = null; $discount = 0;
+            if ($expectedCoupon !== '') {
+                $evaluated = Coupon::evaluate($pdo, $expectedCoupon, $subtotal, true);
+                if (!$evaluated['ok']) throw new DomainException($evaluated['error']);
+                if ((int)$evaluated['discount_toman'] !== $rawDiscount) throw new OrderQuoteChangedException('Coupon discount changed after preview.');
+                $couponId = (int)$evaluated['coupon']['id']; $couponCode = (string)$evaluated['code']; $discount = (int)$evaluated['discount_toman'];
+                $consume = $pdo->prepare('UPDATE coupons SET used_count=used_count+1 WHERE id=:id AND (max_uses IS NULL OR used_count < max_uses)');
+                $consume->execute([':id'=>$couponId]);
+                if ($consume->rowCount() !== 1) throw new DomainException('ظرفیت استفاده از این کد تخفیف تکمیل شده است.');
             }
-            $total = $subtotal + $shipping['cost'];
+            $netSubtotal = $subtotal - $discount;
+            if ($netSubtotal > PHP_INT_MAX - $shipping['cost']) throw new RuntimeException('Order amount overflow.');
+            $total = $netSubtotal + $shipping['cost'];
             $deduct = $pdo->prepare('UPDATE `products` SET `stock` = `stock` - :qty,
                 `inventory_version` = `inventory_version` + 1 WHERE `id` = :id AND `stock` >= :minimum');
             foreach ($valid as $item) {
@@ -106,12 +121,13 @@ final class Order
                  `subtotal_toman`,`discount_toman`,`shipping_toman`,`total_toman`,`shipping_method`,
                  `recipient_name`,`recipient_mobile`,`province`,`city`,`address_line`,`postal_code`,`note`)
                  VALUES (:order_no,:user_id,\'awaiting_payment\',\'card_transfer\',\'unpaid\',\'deducted\',
-                 :subtotal,0,:shipping,:total,:shipping_method,:recipient_name,:recipient_mobile,
+                 :subtotal,:discount,:shipping,:total,:shipping_method,:recipient_name,:recipient_mobile,
                  :province,:city,:address_line,:postal_code,:note)'
             );
             $orderParams = [
                 ':user_id' => $userId,
                 ':subtotal' => $subtotal,
+                ':discount' => $discount,
                 ':shipping' => $shipping['cost'],
                 ':total' => $total,
                 ':shipping_method' => $shipping['method'],
@@ -150,10 +166,12 @@ final class Order
                 'INSERT INTO `payments` (`order_id`,`gateway`,`amount_toman`,`status`,`receipt_image`,`meta_json`)
                  VALUES (:order_id,\'card_transfer\',:amount,\'initiated\',NULL,:meta_json)'
             );
+            $paymentMeta = ['source' => 'checkout', 'card_number' => $card['card_number'], 'card_owner' => $card['card_owner']];
+            if ($couponId !== null) { $paymentMeta['coupon_id'] = $couponId; $paymentMeta['coupon_code'] = $couponCode; }
             $insertPayment->execute([
                 ':order_id' => $orderId,
                 ':amount' => $total,
-                ':meta_json' => json_encode(['source' => 'checkout', 'card_number' => $card['card_number'], 'card_owner' => $card['card_owner']], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                ':meta_json' => json_encode($paymentMeta, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             ]);
 
             $deleteCart = $pdo->prepare('DELETE FROM `cart_items` WHERE `cart_id` = :cart_id');
