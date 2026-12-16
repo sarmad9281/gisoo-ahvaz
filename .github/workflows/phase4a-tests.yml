@@ -6,6 +6,7 @@ on:
     paths:
       - 'config/**'
       - 'database/schema.sql'
+      - 'database/migrations/**'
       - 'public/**'
       - 'src/**'
       - 'tests/**'
@@ -37,6 +38,7 @@ jobs:
       PHASE4A_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=gisoo_phase4a_test_ci;charset=utf8mb4
       PHASE4A_MYSQL_USER: root
       PHASE4A_MYSQL_PASSWORD: ci-only-phase4a-password
+      PHASE4B_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=gisoo_phase4b_test_ci;charset=utf8mb4
       PHASE4A_TEST_ALLOW_DESTRUCTIVE: YES
       PHASE4A_BASE_URL: http://127.0.0.1:8000
 
@@ -59,8 +61,10 @@ jobs:
         run: |
           set -euo pipefail
           mysql -h 127.0.0.1 -uroot -e 'CREATE DATABASE gisoo_phase4a_test_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          mysql -h 127.0.0.1 -uroot -e 'CREATE DATABASE gisoo_phase4b_test_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           mysql -h 127.0.0.1 -uroot gisoo_phase4a_http_ci < database/schema.sql
           mysql -h 127.0.0.1 -uroot gisoo_phase4a_http_ci < database/seed.sql
+          mysql -h 127.0.0.1 -uroot gisoo_phase4b_test_ci < database/schema.sql
 
       - name: Run real MySQL transaction and cart-session tests
         run: |
@@ -88,6 +92,7 @@ jobs:
           }
           run_test tests/integration/phase4a-lock.php
           run_test tests/integration/phase4a-cart-session.php
+          php tests/integration/phase4b-migration.php
 
       - name: Create ephemeral admin configuration
         run: php tests/support/create-ci-config.php

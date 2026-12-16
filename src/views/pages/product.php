@@ -63,7 +63,7 @@ $wishlistProductName = (string) $product['name'];
                     <?php if ($stock > 0): ?>
                         <span class="stock stock--in">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-                            موجود در انبار
+                            <?= $stock <= 3 ? 'فقط ' . e(fa_num($stock)) . ' عدد موجود' : 'موجود در انبار' ?>
                         </span>
                     <?php else: ?>
                         <span class="stock stock--out">ناموجود</span>

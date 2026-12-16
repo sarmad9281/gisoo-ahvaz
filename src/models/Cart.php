@@ -154,14 +154,14 @@ final class Cart
         $stmt = $pdo->prepare(
             'SELECT ci.`id` AS `item_id`, ci.`cart_id`, ci.`product_id`, ci.`quantity`, ci.`unit_price_toman`,
                     p.`id` AS `catalog_product_id`, p.`slug`, p.`name`, p.`brand`, p.`price_toman`,
-                    p.`sale_price_toman`, p.`stock`, p.`is_active` AS `product_is_active`,
+                    p.`sale_price_toman`, p.`stock`, (p.`is_active` AND c.`is_active`) AS `product_is_active`,
                     c.`slug` AS `category_slug`, c.`name` AS `category_name`,
                     (SELECT pi.`path` FROM `product_images` pi WHERE pi.`product_id` = p.`id`
                      ORDER BY pi.`sort_order` ASC, pi.`id` ASC LIMIT 1) AS `image`
              FROM `cart_items` ci
              LEFT JOIN `products` p ON p.`id` = ci.`product_id`
              LEFT JOIN `categories` c ON c.`id` = p.`category_id`
-             WHERE ci.`cart_id` = :cart_id
+             WHERE ci.`cart_id` = :cart_id AND (p.`id` IS NULL OR (p.`is_active` = 1 AND c.`is_active` = 1))
              ORDER BY ci.`created_at` DESC, ci.`id` DESC'
         );
         $stmt->execute([':cart_id' => (int) $cart['id']]);
@@ -544,8 +544,8 @@ final class Cart
     private static function lockActiveProduct(PDO $pdo, int $productId): ?array
     {
         $stmt = $pdo->prepare(
-            'SELECT `id`, `price_toman`, `sale_price_toman`, `stock`, `is_active`
-             FROM `products` WHERE `id` = :product_id AND `is_active` = 1 LIMIT 1 FOR UPDATE'
+            'SELECT p.`id`, p.`price_toman`, p.`sale_price_toman`, p.`stock`, p.`is_active`
+             FROM `products` p JOIN `categories` c ON c.`id`=p.`category_id` WHERE p.`id` = :product_id AND p.`is_active` = 1 AND c.`is_active`=1 LIMIT 1 FOR UPDATE'
         );
         $stmt->execute([':product_id' => $productId]);
         $product = $stmt->fetch();

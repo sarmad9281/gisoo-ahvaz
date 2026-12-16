@@ -31,7 +31,7 @@ final class Product
         $stmt = $pdo->prepare(
             'SELECT ' . self::COLUMNS . ' FROM `products` p
              JOIN `categories` c ON c.id = p.category_id
-             WHERE p.is_active = 1 AND p.is_featured = 1
+             WHERE p.is_active = 1 AND c.is_active = 1 AND p.is_featured = 1
              ORDER BY p.created_at DESC LIMIT :limit'
         );
         $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
@@ -55,7 +55,7 @@ final class Product
         $stmt = $pdo->prepare(
             'SELECT ' . self::COLUMNS . ' FROM `products` p
              JOIN `categories` c ON c.id = p.category_id
-             WHERE p.is_active = 1
+             WHERE p.is_active = 1 AND c.is_active = 1
              ORDER BY p.created_at DESC LIMIT :limit'
         );
         $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
@@ -95,7 +95,7 @@ final class Product
         $stmt = $pdo->prepare(
             "SELECT " . self::COLUMNS . " FROM `products` p
              JOIN `categories` c ON c.id = p.category_id
-             WHERE p.is_active = 1
+             WHERE p.is_active = 1 AND c.is_active = 1
                AND (p.name LIKE :name_term OR COALESCE(p.brand, '') LIKE :brand_term
                     OR COALESCE(p.short_description, '') LIKE :description_term)
              ORDER BY p.created_at DESC LIMIT :limit"
@@ -136,7 +136,7 @@ final class Product
         $stmt = $pdo->query(
             'SELECT ' . self::COLUMNS . ' FROM `products` p
              JOIN `categories` c ON c.id = p.category_id
-             WHERE p.is_active = 1
+             WHERE p.is_active = 1 AND c.is_active = 1
              ORDER BY ' . $orderBy
         );
         return $stmt->fetchAll();
@@ -170,7 +170,7 @@ final class Product
         $stmt = $pdo->prepare(
             'SELECT ' . self::COLUMNS . ' FROM `products` p
              JOIN `categories` c ON c.id = p.category_id
-             WHERE p.is_active = 1 AND p.category_id = :category_id
+             WHERE p.is_active = 1 AND c.is_active = 1 AND p.category_id = :category_id
              ORDER BY ' . $orderBy
         );
         $stmt->execute([':category_id' => $categoryId]);
@@ -193,7 +193,7 @@ final class Product
         $stmt = $pdo->prepare(
             'SELECT ' . self::COLUMNS . ' FROM `products` p
              JOIN `categories` c ON c.id = p.category_id
-             WHERE p.slug = :slug AND p.is_active = 1 LIMIT 1'
+             WHERE p.slug = :slug AND p.is_active = 1 AND c.is_active = 1 LIMIT 1'
         );
         $stmt->execute([':slug' => $slug]);
         $row = $stmt->fetch();
@@ -221,7 +221,7 @@ final class Product
         $stmt = $pdo->prepare(
             'SELECT ' . self::COLUMNS . ' FROM `products` p
              JOIN `categories` c ON c.id = p.category_id
-             WHERE p.is_active = 1 AND p.category_id = :category_id AND p.id <> :exclude_id
+             WHERE p.is_active = 1 AND c.is_active = 1 AND p.category_id = :category_id AND p.id <> :exclude_id
              ORDER BY p.is_featured DESC, p.created_at DESC LIMIT :limit'
         );
         $stmt->bindValue(':category_id', $categoryId, PDO::PARAM_INT);

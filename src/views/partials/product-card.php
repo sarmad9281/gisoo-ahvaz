@@ -50,6 +50,7 @@ $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/wishlist');
             <span class="price-now"><?= toman($price) ?></span>
         </div>
 
+        <?php if ($stock > 0 && $stock <= 3): ?><p class="product-card__stock">فقط <?= fa_num($stock) ?> عدد موجود</p><?php endif; ?>
         <?php if ($stock > 0): ?>
             <form class="add-to-cart" method="post" action="<?= e(url('/cart/add')) ?>">
                 <?= csrf_field() ?>

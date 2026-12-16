@@ -167,6 +167,81 @@ final class AdminController extends Controller
         }
     }
 
+    /** Phase 4B catalogue entry points; all remain behind the existing admin session and CSRF boundary. */
+    public function products(): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        try {
+            $pdo = Database::connection(); if ($pdo === null) throw new RuntimeException('DB unavailable');
+            $q = trim(substr((string)($_GET['q'] ?? ''), 0, 100));
+            $page = max(1, min(100000, (int)($_GET['page'] ?? 1))); $size = 20; $like = '%' . $q . '%';
+            $count = $pdo->prepare('SELECT COUNT(*) FROM products p JOIN categories c ON c.id=p.category_id WHERE p.name LIKE :name_q OR p.sku LIKE :sku_q OR p.brand LIKE :brand_q');
+            $count->execute([':name_q'=>$like,':sku_q'=>$like,':brand_q'=>$like]); $total=(int)$count->fetchColumn();
+            $stmt=$pdo->prepare('SELECT p.id,p.name,p.sku,p.slug,p.stock,p.is_active,p.inventory_version,c.name category_name FROM products p JOIN categories c ON c.id=p.category_id WHERE p.name LIKE :name_q OR p.sku LIKE :sku_q OR p.brand LIKE :brand_q ORDER BY p.id DESC LIMIT :lim OFFSET :off');
+            $stmt->bindValue(':name_q',$like);$stmt->bindValue(':sku_q',$like);$stmt->bindValue(':brand_q',$like); $stmt->bindValue(':lim',$size,PDO::PARAM_INT); $stmt->bindValue(':off',($page-1)*$size,PDO::PARAM_INT); $stmt->execute();
+            $this->renderPage('catalog-list',['title'=>'محصولات | پنل مدیریت','rows'=>$stmt->fetchAll(),'kind'=>'products','q'=>$q,'page'=>$page,'pages'=>max(1,(int)ceil($total/$size))]);
+        } catch(Throwable $e){$this->unavailable($e,'Admin product listing unavailable');}
+    }
+
+    public function productForm(string $id='0'): void
+    {
+        $this->privateHeaders(); if(!$this->requireAdmin())return;
+        try{$pdo=Database::connection();if($pdo===null)throw new RuntimeException('DB unavailable');
+            $row=['id'=>0,'name'=>'','category_id'=>'','brand'=>'','description'=>'','price_toman'=>'','sale_price_toman'=>'','stock'=>0,'is_active'=>1,'sku'=>'','inventory_version'=>0];
+            if((int)$id>0){$s=$pdo->prepare('SELECT * FROM products WHERE id=:id');$s->execute([':id'=>(int)$id]);$row=$s->fetch();if(!$row){http_response_code(404);return;}}
+            $cats=$pdo->query('SELECT id,name,is_active FROM categories ORDER BY name')->fetchAll();
+            $this->renderPage('product-form',['title'=>'ویرایش محصول | پنل مدیریت','row'=>$row,'categories'=>$cats,'error'=>null]);
+        }catch(Throwable $e){$this->unavailable($e,'Admin product form unavailable');}
+    }
+
+    public function saveProduct(): void
+    {
+        $this->privateHeaders();if(!$this->requireAdmin())return;
+        if(!admin_csrf_verify()){http_response_code(419);echo 'درخواست نامعتبر است.';return;}
+        foreach (['id','name','sku','category_id','price_toman','sale_price_toman','stock','inventory_version','brand','description'] as $field) {
+            if (isset($_POST[$field]) && !is_scalar($_POST[$field])) { $_SESSION['_admin_notice']='دادهٔ ارسالی نامعتبر است.'; redirect('/admin/products'); return; }
+        }
+        $idRaw=(string)($_POST['id']??'0');$categoryRaw=(string)($_POST['category_id']??'');$versionRaw=(string)($_POST['inventory_version']??'');
+        if(!ctype_digit($idRaw)||!ctype_digit($categoryRaw)||($idRaw!=='0'&&!ctype_digit($versionRaw))){$_SESSION['_admin_notice']='شناسه یا نسخهٔ محصول نامعتبر است.';redirect('/admin/products');return;}
+        $id=(int)$idRaw;$name=trim((string)($_POST['name']??''));$sku=trim((string)($_POST['sku']??''));$category=(int)$categoryRaw;
+        $price=filter_var($_POST['price_toman']??null,FILTER_VALIDATE_INT);$sale=trim((string)($_POST['sale_price_toman']??''));$stock=filter_var($_POST['stock']??null,FILTER_VALIDATE_INT);$active=isset($_POST['is_active'])?1:0;
+        if($id<0||$name===''||strlen($name)>880||$sku===''||strlen($sku)>80||$category<1||$price===false||$price<0||$stock===false||$stock<0||($sale!==''&&(!ctype_digit($sale)|| (int)$sale<0||(int)$sale>(int)$price))){$_SESSION['_admin_notice']='فیلدهای محصول نامعتبر هستند؛ قیمت و موجودی باید عدد نامنفی باشند.';redirect('/admin/products');return;}
+        try{$pdo=Database::connection();if($pdo===null)throw new RuntimeException('DB unavailable');
+            if($id===0){$base=strtolower(preg_replace('/[^a-z0-9]+/','-',iconv('UTF-8','ASCII//TRANSLIT',$sku)?:$sku)??'');$slug=trim($base,'-');if($slug==='')$slug='item-'.bin2hex(random_bytes(5));
+                $s=$pdo->prepare('INSERT INTO products(category_id,name,slug,sku,brand,description,price_toman,sale_price_toman,stock,is_active) VALUES(:cat,:name,:slug,:sku,:brand,:desc,:price,:sale,:stock,:active)');
+                $s->execute([':cat'=>$category,':name'=>$name,':slug'=>substr($slug,0,220),':sku'=>$sku,':brand'=>substr((string)($_POST['brand']??''),0,160),':desc'=>substr((string)($_POST['description']??''),0,20000),':price'=>$price,':sale'=>$sale===''?null:(int)$sale,':stock'=>$stock,':active'=>$active]);
+            }else{$pdo->beginTransaction();$old=$pdo->prepare('SELECT inventory_version FROM products WHERE id=:id FOR UPDATE');$old->execute([':id'=>$id]);$version=$old->fetchColumn();if($version===false)throw new RuntimeException('Product missing');
+                $submitted=(int)($_POST['inventory_version']??-1);if((int)$version!==$submitted){$pdo->rollBack();$_SESSION['_admin_notice']='تعارض ویرایش: محصول توسط مدیر دیگری تغییر کرده است؛ صفحه را تازه کنید.';redirect('/admin/products');return;}
+                $s=$pdo->prepare('UPDATE products SET category_id=:cat,name=:name,sku=:sku,brand=:brand,description=:desc,price_toman=:price,sale_price_toman=:sale,stock=:stock,is_active=:active,inventory_version=inventory_version+1 WHERE id=:id AND inventory_version=:version');
+                $s->execute([':cat'=>$category,':name'=>$name,':sku'=>$sku,':brand'=>substr((string)($_POST['brand']??''),0,160),':desc'=>substr((string)($_POST['description']??''),0,20000),':price'=>$price,':sale'=>$sale===''?null:(int)$sale,':stock'=>$stock,':active'=>$active,':id'=>$id,':version'=>$submitted]);if($s->rowCount()!==1){$pdo->rollBack();$_SESSION['_admin_notice']='تعارض ویرایش؛ تغییرات ذخیره نشد.';redirect('/admin/products');return;}$pdo->commit();
+            }
+            $_SESSION['_admin_notice']='محصول ذخیره شد. مدیریت تصویر اصلی در این نسخه به‌دلیل نبود encoder امن غیرفعال است.';redirect('/admin/products');
+        }catch(Throwable $e){if(isset($pdo)&&$pdo instanceof PDO&&$pdo->inTransaction())$pdo->rollBack();$msg=(string)$e->getCode()==='23000'?'SKU یا شناسهٔ یکتا تکراری است یا دسته معتبر نیست.':'ذخیره انجام نشد؛ ورودی را بررسی کنید.';$_SESSION['_admin_notice']=$msg;redirect('/admin/products');}
+    }
+
+    public function categories(): void
+    {
+        $this->privateHeaders();if(!$this->requireAdmin())return;
+        try{$pdo=Database::connection();if($pdo===null)throw new RuntimeException('DB unavailable');$rows=$pdo->query('SELECT c.*, (SELECT COUNT(*) FROM products p WHERE p.category_id=c.id) product_count FROM categories c ORDER BY c.sort_order,c.id')->fetchAll();$this->renderPage('catalog-list',['title'=>'دسته‌ها | پنل مدیریت','rows'=>$rows,'kind'=>'categories','q'=>'','page'=>1,'pages'=>1]);}catch(Throwable $e){$this->unavailable($e,'Admin categories unavailable');}
+    }
+
+    public function categoryForm(string $id='0'): void
+    {
+        $this->privateHeaders();if(!$this->requireAdmin())return;$row=['id'=>0,'name'=>'','description'=>'','is_active'=>1];
+        try{$pdo=Database::connection();if($pdo===null)throw new RuntimeException('DB unavailable');if((int)$id){$s=$pdo->prepare('SELECT * FROM categories WHERE id=:id');$s->execute([':id'=>(int)$id]);$row=$s->fetch();if(!$row){http_response_code(404);return;}}$this->renderPage('category-form',['title'=>'دسته | پنل مدیریت','row'=>$row]);}catch(Throwable $e){$this->unavailable($e,'Admin category form unavailable');}
+    }
+
+    public function saveCategory(): void
+    {
+        $this->privateHeaders();if(!$this->requireAdmin())return;if(!admin_csrf_verify()){http_response_code(419);echo 'درخواست نامعتبر است.';return;}
+        foreach (['id','name','description'] as $field) { if(isset($_POST[$field])&&!is_scalar($_POST[$field])) { $_SESSION['_admin_notice']='دادهٔ ارسالی نامعتبر است.'; redirect('/admin/categories'); return; } }
+        $idRaw=(string)($_POST['id']??'0');if(!ctype_digit($idRaw)){$_SESSION['_admin_notice']='شناسهٔ دسته نامعتبر است.';redirect('/admin/categories');return;}
+        $id=(int)$idRaw;$name=trim((string)($_POST['name']??''));$desc=substr((string)($_POST['description']??''),0,10000);$active=isset($_POST['is_active'])?1:0;
+        if($id<0||$name===''||strlen($name)>640){$_SESSION['_admin_notice']='نام دسته نامعتبر است.';redirect('/admin/categories');return;}
+        try{$pdo=Database::connection();if($pdo===null)throw new RuntimeException('DB unavailable');if($id){$s=$pdo->prepare('UPDATE categories SET name=:name,description=:description,is_active=:active WHERE id=:id');$s->execute([':name'=>$name,':description'=>$desc,':active'=>$active,':id'=>$id]);}else{$slug=strtolower(preg_replace('/[^a-z0-9]+/','-',iconv('UTF-8','ASCII//TRANSLIT',$name)?:'' )??'');$slug=trim($slug,'-')?:'category-'.bin2hex(random_bytes(5));$s=$pdo->prepare('INSERT INTO categories(name,slug,description,is_active) VALUES(:name,:slug,:description,:active)');$s->execute([':name'=>$name,':slug'=>substr($slug,0,170),':description'=>$desc,':active'=>$active]);}$_SESSION['_admin_notice']='دسته ذخیره شد؛ slug پس از ساخت تغییرناپذیر است.';}
+        catch(Throwable $e){$_SESSION['_admin_notice']='ذخیره انجام نشد؛ احتمالاً slug تکراری است.';}redirect('/admin/categories');
+    }
+
     private function requireAdmin(): bool
     {
         $config = $this->adminConfig();
