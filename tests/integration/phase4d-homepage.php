@@ -1,0 +1,51 @@
+<?php
+declare(strict_types=1);
+$dsn=getenv('PHASE4B_MYSQL_DSN'); $user=getenv('PHASE4A_MYSQL_USER'); $password=getenv('PHASE4A_MYSQL_PASSWORD');
+if (getenv('PHASE4A_TEST_ALLOW_DESTRUCTIVE')!=='YES' || !is_string($dsn) || !preg_match('/(?:^|;)dbname=gisoo_phase4b_test_[A-Za-z0-9_]+(?:;|$)/',$dsn) || !is_string($user) || !is_string($password)) throw new RuntimeException('Requires authorized disposable DB.');
+final class Database { public static ?PDO $connection=null; public static function connection(): ?PDO { return self::$connection; } }
+function config(string $key,mixed $default=null): mixed { return $default; }
+$root=dirname(__DIR__,2); require $root.'/src/helpers.php';
+foreach (['Checkout','ProductImageStorage','ProductImageWriteTransaction','HomepageAdmin','Banner','Wishlist'] as $model) require $root.'/src/models/'.$model.'.php';
+function checkHome(bool $ok,string $message): void { if (!$ok) throw new RuntimeException($message); }
+function rejectHome(callable $fn): void { try { $fn(); } catch (DomainException) { return; } throw new RuntimeException('Expected DomainException'); }
+$pdo=new PDO($dsn,$user,$password,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]); Database::$connection=$pdo;
+$tag=bin2hex(random_bytes(6)); $banner=$highlight=$category=$product=0;
+try {
+    foreach (['/products','/category/perfume?sort=new'] as $link) checkHome(HomepageAdmin::normalizeInternalLink($link)===$link,'Valid link rejected');
+    foreach (['//evil.com','https://evil.com','javascript:alert(1)','/a\\b'] as $link) rejectHome(fn()=>HomepageAdmin::normalizeInternalLink($link));
+    rejectHome(fn()=>HomepageAdmin::parseDateTime('2026-02-30T12:00')); checkHome(HomepageAdmin::normalizeSortOrder('۱۲')===12,'Digits');
+    $b=['title'=>'Test '.$tag,'position'=>'hero','is_active'=>'1','sort_order'=>'0'];
+    rejectHome(fn()=>HomepageAdmin::saveBanner($pdo,$b,null));
+    rejectHome(fn()=>HomepageAdmin::saveBanner($pdo,array_replace($b,['position'=>'bad']),'test.jpg'));
+    rejectHome(fn()=>HomepageAdmin::saveBanner($pdo,array_replace($b,['starts_at'=>'2026-12-20T00:00','ends_at'=>'2026-12-19T00:00']),'test.jpg'));
+    $banner=HomepageAdmin::saveBanner($pdo,$b,'test.jpg'); HomepageAdmin::saveBanner($pdo,$b+['id'=>$banner],null);
+    checkHome(HomepageAdmin::findBanner($pdo,$banner)['image']==='test.jpg','Image not retained');
+    $pdo->prepare('UPDATE banners SET starts_at=NOW()+INTERVAL 1 DAY WHERE id=?')->execute([$banner]); $found=Banner::byPosition('hero'); checkHome(!$found || (int)$found['id']!==$banner,'Future banner visible');
+    $pdo->prepare('UPDATE banners SET starts_at=NULL,ends_at=NOW()-INTERVAL 1 DAY WHERE id=?')->execute([$banner]); $found=Banner::byPosition('hero'); checkHome(!$found || (int)$found['id']!==$banner,'Expired banner visible');
+    checkHome(HomepageAdmin::toggleBanner($pdo,$banner)===false && HomepageAdmin::toggleBanner($pdo,$banner)===true,'Banner toggle');
+    checkHome(HomepageAdmin::deleteBanner($pdo,$banner),'Banner delete'); $banner=0;
+    $highlight=HomepageAdmin::saveHighlight($pdo,['title'=>'Test '.$tag,'is_active'=>'1'],'cover.jpg');
+    for ($i=0;$i<10;$i++) HomepageAdmin::addStory($pdo,$highlight,'story'.$i.'.jpg',null,$i);
+    rejectHome(fn()=>HomepageAdmin::addStory($pdo,$highlight,'extra.jpg',null,0));
+    $stories=HomepageAdmin::storiesForHighlight($pdo,$highlight); checkHome(count($stories)===10,'Story count');
+    checkHome(HomepageAdmin::deleteStory($pdo,$highlight,(int)$stories[0]['id']),'Story deletion');
+    checkHome(HomepageAdmin::deleteHighlight($pdo,$highlight),'Highlight deletion'); checkHome(!HomepageAdmin::storiesForHighlight($pdo,$highlight),'Story cascade'); $highlight=0;
+    $pdo->prepare('INSERT INTO categories(name,slug,is_active) VALUES(?,?,1)')->execute(['Test','homepage-'.$tag]); $category=(int)$pdo->lastInsertId();
+    $pdo->prepare('INSERT INTO products(category_id,name,slug,sku,price_toman,stock,is_active) VALUES(?,?,?,?,1000,3,1)')->execute([$category,'Test','homepage-'.$tag,'HOME-'.$tag]); $product=(int)$pdo->lastInsertId();
+    $d=['product_id'=>$product,'starts_at'=>'2026-01-01T00:00','ends_at'=>'2027-01-01T00:00','is_active'=>'1'];
+    rejectHome(fn()=>HomepageAdmin::saveDeal($pdo,$d));
+    $pdo->prepare('UPDATE products SET sale_price_toman=700 WHERE id=?')->execute([$product]);
+    rejectHome(fn()=>HomepageAdmin::saveDeal($pdo,array_replace($d,['ends_at'=>$d['starts_at']])));
+    $deal=HomepageAdmin::saveDeal($pdo,$d); checkHome((int)HomepageAdmin::findDeal($pdo,$deal)['discount_percent']===30,'Percent incorrect');
+    rejectHome(fn()=>HomepageAdmin::saveDeal($pdo,$d)); checkHome(HomepageAdmin::toggleDeal($pdo,$deal)===false && HomepageAdmin::toggleDeal($pdo,$deal)===true,'Deal toggle'); checkHome(HomepageAdmin::deleteDeal($pdo,$deal),'Deal delete');
+    $_SESSION=[]; $isDeal=true; $isAuthenticated=false; $product=['id'=>$product,'name'=>'Test','slug'=>'test','stock'=>0,'price_toman'=>1000,'sale_price_toman'=>700,'deal_discount_percent'=>30];
+    ob_start(); require $root.'/src/views/partials/home-product-card.php'; $html=ob_get_clean();
+    checkHome(str_contains($html,e(toman(700))) && !str_contains($html,e(toman(490))),'Double discount');
+    echo "PASS: homepage management, scheduling, stories and pricing.\n";
+} finally {
+    if ($banner) $pdo->prepare('DELETE FROM banners WHERE id=?')->execute([$banner]);
+    if ($highlight) $pdo->prepare('DELETE FROM homepage_highlights WHERE id=?')->execute([$highlight]);
+    if (is_int($product) && $product) $pdo->prepare('DELETE FROM products WHERE id=?')->execute([$product]);
+    elseif (is_array($product) && !empty($product['id'])) $pdo->prepare('DELETE FROM products WHERE id=?')->execute([$product['id']]);
+    if ($category) $pdo->prepare('DELETE FROM categories WHERE id=?')->execute([$category]);
+}

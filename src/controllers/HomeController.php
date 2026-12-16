@@ -22,6 +22,8 @@ final class HomeController extends Controller
             'canonicalUrl' => $searchQuery === '' ? url('/') : null,
             'ogUrl' => $searchQuery === '' ? null : false,
             'categories' => Category::allActive(),
+            'heroBanner' => Banner::byPosition('hero'),
+            'promoBanner' => Banner::byPosition('promo'),
             'highlights' => HomepageContent::highlights(),
             'deals' => HomepageContent::deals(8),
             'newest' => Product::newest(10),

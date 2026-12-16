@@ -2,11 +2,9 @@
 /** Homepage product card. Input: $product, $isAuthenticated, optional $isDeal. */
 $stock = (int) ($product['stock'] ?? 0);
 $isDeal = !empty($isDeal);
-$basePrice = final_price($product);
-$dealPercent = $isDeal ? max(0, min(90, (int) ($product['deal_discount_percent'] ?? 0))) : 0;
-$salePrice = $isDeal && $dealPercent > 0
-    ? (int) round($basePrice * (100 - $dealPercent) / 100)
-    : $basePrice;
+$origPrice = (int) ($product['price_toman'] ?? 0);
+$salePrice = final_price($product);
+$realDiscountPercent = $salePrice < $origPrice ? discount_percent($product) : 0;
 $image = (string) ($product['image'] ?? 'icons/3d/perfume.svg');
 $wishlistUserId = (int) ($_SESSION['user_id'] ?? 0);
 $wishlistAuthenticated = $wishlistUserId > 0;
@@ -16,8 +14,8 @@ $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/');
 <article class="home-product-card <?= $isDeal ? 'home-product-card--deal' : '' ?>">
     <a class="home-product-card__image" href="<?= e(url('/product/' . $product['slug'])) ?>" aria-label="<?= e($product['name']) ?>">
         <img src="<?= e(asset($image)) ?>" alt="<?= e($product['name']) ?>" loading="lazy">
-        <?php if ($isDeal && $dealPercent > 0): ?>
-            <span class="home-product-card__discount">٪<?= fa_num($dealPercent) ?> تخفیف</span>
+        <?php if ($realDiscountPercent > 0): ?>
+            <span class="home-product-card__discount">٪<?= e(fa_num($realDiscountPercent)) ?> تخفیف</span>
         <?php endif; ?>
     </a>
     <?php
@@ -29,10 +27,10 @@ $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/');
         <span class="home-product-card__brand"><?= e($product['brand'] ?? '') ?></span>
         <a class="home-product-card__name" href="<?= e(url('/product/' . $product['slug'])) ?>"><?= e($product['name']) ?></a>
         <div class="home-product-card__prices">
-            <?php if ($salePrice < $basePrice): ?>
-                <del><?= toman($basePrice) ?></del>
+            <?php if ($realDiscountPercent > 0): ?>
+                <del><?= e(toman($origPrice)) ?></del>
             <?php endif; ?>
-            <strong><?= toman($salePrice) ?></strong>
+            <strong><?= e(toman($salePrice)) ?></strong>
         </div>
         <?php if ($isDeal && !empty($product['deal_ends_at_ts'])): ?>
             <div class="deal-countdown" data-countdown data-ends="<?= (int) $product['deal_ends_at_ts'] ?>" aria-label="زمان باقی‌مانده تخفیف">
