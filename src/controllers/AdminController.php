@@ -378,12 +378,16 @@ final class AdminController extends Controller
                 $insertImage->execute([':product_id'=>$id, ':path'=>$newImagePath, ':alt'=>$name]);
             }
             $writeTransaction->commit($pdo);
-            if ($oldImagePath !== null && ($newImagePath !== null || $imageAction === 'delete')) {
-                ProductImageStorage::deleteManagedIfUnreferenced($pdo, $oldImagePath);
-            }
-            $_SESSION['_admin_notice'] = $newImagePath !== null
+            // Old managed files deliberately remain orphaned until a future GC
+            // can synchronize with every reference writer. A COUNT/unlink pair
+            // here could delete a file concurrently referenced by another row.
+            $retainedOldImageNotice = $oldImagePath !== null && ($newImagePath !== null || $imageAction === 'delete')
+                ? ' فایل قدیمی برای جلوگیری از حذف اشتراکی در storage حفظ شده است؛ پاک‌سازی خودکار انجام نمی‌شود.'
+                : '';
+            $_SESSION['_admin_notice'] = ($newImagePath !== null
                 ? 'محصول ذخیره و تصویر اصلی با بازکدگذاری امن جایگزین شد.'
-                : ($imageAction === 'delete' ? 'محصول ذخیره و تصویر اصلی حذف شد؛ تصاویر دیگر دست‌نخورده‌اند.' : 'محصول ذخیره شد.');
+                : ($imageAction === 'delete' ? 'محصول ذخیره شد و پیوند تصویر اصلی حذف شد؛ تصاویر دیگر دست‌نخورده‌اند.' : 'محصول ذخیره شد.'))
+                . $retainedOldImageNotice;
             redirect('/admin/products');
         } catch (DomainException $exception) {
             $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
@@ -492,14 +496,49 @@ final class AdminController extends Controller
             $this->renderCategoryPostError('نام/توضیحات خالی، نامعتبر یا بیش از حد بزرگ است. نام حداکثر ۱۶۰ نویسه و توضیحات حداکثر ۱۰٬۰۰۰ بایت باشد.', 422);
             return;
         }
+
+        $pdo = null;
+        $lockAcquired = false;
+        $releaseLock = static function () use (&$pdo, &$lockAcquired): void {
+            if (!$lockAcquired || !$pdo instanceof PDO) return;
+            $lockAcquired = false;
+            try {
+                if (!CategoryHierarchyLock::release($pdo)) {
+                    error_log('Category hierarchy advisory lock was not released by this connection.');
+                }
+            } catch (Throwable $exception) {
+                error_log('Category hierarchy advisory lock release failed (' . get_class($exception) . ').');
+            }
+        };
+        $rollback = static function () use (&$pdo): void {
+            if ($pdo instanceof PDO && $pdo->inTransaction()) {
+                try { $pdo->rollBack(); }
+                catch (Throwable $exception) { error_log('Category hierarchy rollback failed (' . get_class($exception) . ').'); }
+            }
+        };
+        $reject = function (string $message, int $status) use ($rollback, $releaseLock): void {
+            $rollback();
+            $releaseLock();
+            $this->renderCategoryPostError($message, $status);
+        };
+
         try {
             $pdo = Database::connection();
             if ($pdo === null) throw new RuntimeException('DB unavailable');
+            // Acquire one shared mutex before reading any hierarchy state. Every
+            // supported parent/active mutation goes through this route and lock.
+            if (!CategoryHierarchyLock::acquire($pdo, 5)) {
+                $reject('قفل ساختار دسته پس از ۵ ثانیه آزاد نشد؛ تغییری ذخیره نشده است. چند لحظه بعد دوباره تلاش کنید.', 503);
+                return;
+            }
+            $lockAcquired = true;
+            if (!$pdo->beginTransaction()) throw new RuntimeException('شروع تراکنش ساختار دسته تأیید نشد.');
+
             if ($id > 0) {
                 $exists = $pdo->prepare('SELECT id FROM categories WHERE id=:id');
                 $exists->execute([':id'=>$id]);
                 if ($exists->fetchColumn() === false) {
-                    $this->renderCategoryPostError('دستهٔ مورد ویرایش دیگر وجود ندارد؛ رکورد تازه‌ای ساخته نشد.', 404);
+                    $reject('دستهٔ مورد ویرایش دیگر وجود ندارد؛ رکورد تازه‌ای ساخته نشد.', 404);
                     return;
                 }
             }
@@ -508,16 +547,16 @@ final class AdminController extends Controller
                 $parent->execute([':id'=>$parentId]);
                 $parentRow = $parent->fetch();
                 if (!is_array($parentRow) || (int)$parentRow['is_active'] !== 1) {
-                    $this->renderCategoryPostError('دستهٔ والد باید موجود و فعال باشد.', 422);
+                    $reject('دستهٔ والد باید موجود و فعال باشد.', 422);
                     return;
                 }
                 if ($parentId === $id || ($id > 0 && $this->isCategoryDescendant($pdo, $parentId, $id))) {
-                    $this->renderCategoryPostError('این والد باعث چرخهٔ والد/فرزند می‌شود؛ تغییر ذخیره نشد.', 422);
+                    $reject('این والد باعث چرخهٔ والد/فرزند می‌شود؛ تغییر ذخیره نشد.', 422);
                     return;
                 }
             }
             if ($id > 0 && $active === 0 && $this->hasActiveCategoryDescendant($pdo, $id)) {
-                $this->renderCategoryPostError('ابتدا همهٔ زیردسته‌های فعال را غیرفعال کنید؛ دسته و محصولاتش تغییر نکردند.', 409);
+                $reject('ابتدا همهٔ زیردسته‌های فعال را غیرفعال کنید؛ دسته و محصولاتش تغییر نکردند.', 409);
                 return;
             }
             if ($id > 0) {
@@ -529,15 +568,29 @@ final class AdminController extends Controller
                 $stmt = $pdo->prepare('INSERT INTO categories(parent_id,name,slug,description,is_active) VALUES(:parent,:name,:slug,:description,:active)');
                 $stmt->execute([':parent'=>$parentId,':name'=>$name,':slug'=>substr($slug,0,170),':description'=>$description,':active'=>$active]);
             }
+            if (!$pdo->commit()) throw new RuntimeException('ذخیرهٔ تغییر دسته تأیید نشد.');
             $_SESSION['_admin_notice'] = 'دسته ذخیره شد؛ slug ثابت است. دستهٔ والد تنها پس از غیرفعال‌شدن همهٔ زیردسته‌های فعال قابل غیرفعال‌سازی است.';
+            $releaseLock();
             redirect('/admin/categories');
         } catch (PDOException $exception) {
-            $this->renderCategoryPostError((string)$exception->getCode() === '23000'
+            $rollback();
+            $releaseLock();
+            $driverCode = (int) ($exception->errorInfo[1] ?? 0);
+            $deadlock = (string) $exception->getCode() === '40001' || $driverCode === 1213;
+            $message = (string) $exception->getCode() === '23000'
                 ? 'دادهٔ دسته با رکورد موجود تداخل دارد؛ هیچ تغییری ذخیره نشد.'
-                : 'ذخیره دسته انجام نشد؛ اطلاعات واردشده حفظ شدند.', 409);
+                : ($deadlock
+                    ? 'تغییر هم‌زمان دسته‌ها با بن‌بست پایگاه داده روبه‌رو شد؛ تراکنش بازگشت داده شد. چند لحظه بعد دوباره تلاش کنید.'
+                    : 'ذخیره دسته انجام نشد؛ اطلاعات واردشده حفظ شدند.');
+            $this->renderCategoryPostError($message, $deadlock ? 503 : 409);
         } catch (Throwable $exception) {
+            $rollback();
+            $releaseLock();
             error_log('Admin category save failed (' . get_class($exception) . ').');
             $this->renderCategoryPostError('ذخیره دسته انجام نشد؛ اطلاعات واردشده حفظ شدند.', 503);
+        } finally {
+            $rollback();
+            $releaseLock();
         }
     }
 

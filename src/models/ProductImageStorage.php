@@ -180,23 +180,17 @@ final class ProductImageStorage
         throw new RuntimeException('پوشه پایدار و قابل‌نوشتن uploads در دسترس نیست؛ تصویر قبلی حفظ شد.');
     }
 
-    /** Delete a managed image only after a confirmed commit and a DB check for remaining references. */
+    /**
+     * Conservative compatibility shim: a COUNT followed by unlink is racy with
+     * concurrent image-reference writers. Retain files until a separately
+     * designed, auditable GC can prove a safe global reference protocol.
+     */
     public static function deleteManagedIfUnreferenced(PDO $pdo, string $relativePath): bool
     {
         if (preg_match('#^uploads/products/[a-f0-9]{64}\\.jpg$#D', $relativePath) !== 1) {
             return false;
         }
-        try {
-            $stmt = $pdo->prepare('SELECT COUNT(*) FROM product_images WHERE path=:path');
-            $stmt->execute([':path' => $relativePath]);
-            if ((int) $stmt->fetchColumn() !== 0) {
-                return false;
-            }
-            return self::deleteManaged($relativePath);
-        } catch (Throwable $exception) {
-            error_log('Managed product image retained because reference check failed (' . get_class($exception) . ').');
-            return false;
-        }
+        return false;
     }
 
     /** Only random, re-encoded files owned by this feature may be unlinked. */

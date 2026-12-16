@@ -129,6 +129,7 @@ jobs:
           }
           run_test php tests/integration/phase4b-migration.php
           run_test php tests/integration/phase4b-inventory-concurrency.php
+          run_test php tests/integration/phase4b-category-hierarchy-concurrency.php
           run_test php tests/integration/phase4b-cart-merge.php
           run_test php tests/integration/phase4b-image-upload.php
           run_test php tests/integration/phase4b-image-commit-uncertainty.php
