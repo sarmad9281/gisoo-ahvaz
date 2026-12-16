@@ -45,7 +45,7 @@ $id = (int) $order['id'];
     <?php if (!empty($order['payment_receipt_image'])): ?>
         <p style="margin-top:12px">
             <a href="<?= e(url('/admin/orders/' . $id . '/receipt')) ?>" target="_blank" rel="noopener">
-                <img style="display:block;max-width:100%;max-height:360px;border-radius:12px;border:1px solid #ead8df;margin-bottom:8px" src="<?= e(url('/admin/orders/' . $id . '/receipt')) ?>" alt="رسید پرداخت">
+                <img style="display:block;max-width:100%;max-height:360px;border-radius:12px;border:1px solid #ddd0ea;margin-bottom:8px" src="<?= e(url('/admin/orders/' . $id . '/receipt')) ?>" alt="رسید پرداخت">
                 باز کردن تصویر کامل
             </a>
         </p>
