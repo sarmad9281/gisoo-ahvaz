@@ -23,6 +23,24 @@ const { loadNodeRuntime, useHostFilesystem } = require('@php-wasm/node');
 
 const mode = process.argv[2];
 
+/**
+ * Normalise a PHP CLI argv whose command is a version-suffixed PHP binary
+ * (for example /usr/bin/php8.5 or php8.3 on a host with several PHP builds)
+ * to the plain `php` command the php-wasm spawn handler understands.
+ *
+ * The release tooling resolves the host PHP CLI the way a real host would
+ * (PHP_BINARY, then PATH) and version-suffixed binaries are legitimate there,
+ * so the wasm test harness must accept them too instead of exiting 127.
+ */
+function normalisePhpArgv(argv) {
+  if (!Array.isArray(argv) || argv.length === 0) return argv;
+  const base = String(argv[0] ?? '').split('/').pop();
+  if (base !== 'php' && /^php[0-9]+(\.[0-9]+)*$/i.test(base)) {
+    return ['php', ...argv.slice(1)];
+  }
+  return argv;
+}
+
 async function makePhp(processId) {
   const runtimeId = await loadNodeRuntime('8.3', { emscriptenOptions: { processId } });
   const php = new PHP(runtimeId);
@@ -38,13 +56,27 @@ async function runCli() {
   // CLI child process (capability ping, gate barrier probe, health probe)
   // exactly as it would on a host with a real PHP CLI binary.
   let childSeq = 1;
-  await php.setSpawnHandler(sandboxedSpawnHandlerFactory(async () => {
+  const sandboxedSpawn = sandboxedSpawnHandlerFactory(async () => {
     // A fresh wasm PHP instance per spawn: php-wasm children keep the argv of
     // their first run, so reusing one would replay stale arguments/output.
     childSeq++;
     const childPhp = await makePhp(childSeq);
     return { php: childPhp, reap: () => {} };
-  }));
+  });
+  await php.setSpawnHandler((command, args = [], options = {}) => {
+    if (Array.isArray(command)) {
+      return sandboxedSpawn(normalisePhpArgv(command), args, options);
+    }
+    if (typeof command === 'string') {
+      // Only rewrite the first token of a shell string; keep the rest verbatim
+      // (arguments may contain spaces and quotes).
+      const m = command.match(/^(\s*)(\S*\/)?(php[0-9]+(?:\.[0-9]+)*)(?=\s|$)/i);
+      if (m) {
+        return sandboxedSpawn(m[1] + 'php' + command.slice(m[0].length), args, options);
+      }
+    }
+    return sandboxedSpawn(command, args, options);
+  });
   // Honest simulation of a shared host with process functions disabled:
   // PHP itself is started with disable_functions, so function_exists('proc_open')
   // is false for the whole CLI run (same as php.ini disable_functions on a host).
