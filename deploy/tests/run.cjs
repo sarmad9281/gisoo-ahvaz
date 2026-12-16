@@ -2045,7 +2045,12 @@ async function testRealApacheRules() {
     const m = line.match(/^\s+(PASS|FAIL) apache: (.*)$/);
     if (!m) continue;
     sawAny = true;
-    check('apache: ' + m[2], m[1] === 'PASS');
+    const sep = m[2].indexOf(' — ');
+    if (sep === -1) check('apache: ' + m[2], m[1] === 'PASS');
+    else check('apache: ' + m[2].slice(0, sep), m[1] === 'PASS', m[2].slice(sep + 3));
+  }
+  for (const line of lines) {
+    if (/^\s*apache modules:/.test(line)) console.log(line);
   }
   if (!sawAny) {
     check('real Apache test produced results', false, (res.stdout || '').slice(0, 600) + (res.stderr || '').slice(0, 600));

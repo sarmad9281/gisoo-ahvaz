@@ -6,7 +6,12 @@
  *   GISOO_TEST_APACHE_BIN=/usr/sbin/httpd node deploy/tests/support/apache-test.cjs
  *
  * Optional: GISOO_TEST_APACHE_ROOT (default: dirname(dirname(bin))) for the
- * ServerRoot containing modules/.
+ * ServerRoot containing modules/. Module directories are discovered from the
+ * usual layouts (ServerRoot/modules, Debian/Ubuntu /usr/lib/apache2/modules,
+ * RHEL /usr/lib64/httpd/modules, /etc/httpd/modules, macOS libexec/apache2);
+ * override with GISOO_TEST_APACHE_MODULES. When the binary has a shared MPM
+ * (Debian/Ubuntu packages), the MPM module is loaded explicitly; compiled-in
+ * modules reported by `httpd -l` are never loaded twice.
  *
  * Apache executes PHP through a CGI wrapper backed by @php-wasm/node
  * (support/php-cgi.cjs), so no system PHP is needed.
@@ -47,7 +52,53 @@ if (!APACHE_BIN || !fs.existsSync(APACHE_BIN)) {
   process.exit(0);
 }
 const APACHE_ROOT = process.env.GISOO_TEST_APACHE_ROOT || path.dirname(path.dirname(APACHE_BIN));
-const MODULES = path.join(APACHE_ROOT, 'modules');
+
+function resolveModulesDir() {
+  const candidates = [];
+  if (process.env.GISOO_TEST_APACHE_MODULES) candidates.push(process.env.GISOO_TEST_APACHE_MODULES);
+  candidates.push(path.join(APACHE_ROOT, 'modules'));
+  // HTTPD_ROOT from `httpd -V` (e.g. /etc/apache2 on Debian, /etc/httpd on RHEL)
+  const v = spawnSync(APACHE_BIN, ['-V'], { encoding: 'utf8', timeout: 10000 });
+  const vOut = String((v && v.stdout) || '') + '\n' + String((v && v.stderr) || '');
+  const rootMatch = vOut.match(/HTTPD_ROOT="([^"]+)"/);
+  if (rootMatch) candidates.push(path.join(rootMatch[1], 'modules'));
+  candidates.push(path.join(path.dirname(APACHE_BIN), '..', 'lib', 'apache2', 'modules'));
+  candidates.push('/usr/lib/apache2/modules');
+  candidates.push('/usr/lib64/httpd/modules');
+  candidates.push('/usr/lib/httpd/modules');
+  candidates.push('/etc/httpd/modules');
+  candidates.push('/usr/libexec/apache2');
+  for (const c of candidates) {
+    const dir = path.resolve(c);
+    try {
+      if (fs.statSync(dir).isDirectory()
+        && (fs.existsSync(path.join(dir, 'mod_rewrite.so')) || fs.existsSync(path.join(dir, 'mod_dir.so')))) {
+        return dir;
+      }
+    } catch (e) { /* try the next candidate */ }
+  }
+  return path.join(APACHE_ROOT, 'modules');
+}
+
+const MODULES = resolveModulesDir();
+
+// Modules compiled into the binary (`httpd -l`): never load a shared copy of
+// those, and use them to tell static-MPM builds from shared-MPM packages.
+const COMPILED = new Set();
+{
+  const l = spawnSync(APACHE_BIN, ['-l'], { encoding: 'utf8', timeout: 10000 });
+  const out = String((l && l.stdout) || '') + '\n' + String((l && l.stderr) || '');
+  const re = /\b(mod_[A-Za-z0-9_]+|[A-Za-z0-9_]+)\.c\b/g;
+  let m;
+  while ((m = re.exec(out)) !== null) COMPILED.add(m[1]);
+}
+const STATIC_MPM = ['mpm_prefork', 'mpm_event', 'mpm_worker', 'prefork', 'event', 'worker']
+  .some((n) => COMPILED.has(n));
+
+function isCompiled(name) {
+  return COMPILED.has('mod_' + name) || COMPILED.has(name);
+}
+
 const REPO = path.resolve(__dirname, '..', '..', '..');
 const GATE_HTACCESS = path.join(REPO, 'deploy', 'gate', '.htaccess');
 const BARRIER_HTACCESS = path.join(REPO, 'deploy', 'gate', 'barrier.htaccess');
@@ -137,14 +188,42 @@ function writeConf(tmp, port, docroot, opts = {}) {
     'Listen 127.0.0.1:' + port,
     'ServerName localhost',
   ];
-  const mods = ['unixd', 'authz_core', 'authz_host', 'dir', 'mime', 'log_config', 'alias', 'cgid', 'actions', 'env'];
+  // Package builds (Debian/Ubuntu/Fedora) ship the MPM as a shared module;
+  // source builds usually compile it in. Debian's default is the threaded
+  // event MPM, and mod_cgid is only supported with a threaded MPM.
+  let mpm = STATIC_MPM ? 'static' : null;
+  if (!STATIC_MPM) {
+    for (const name of ['mpm_event', 'mpm_prefork', 'mpm_worker']) {
+      const file = mod(name);
+      if (file) {
+        lines.push('LoadModule ' + name + '_module "' + file + '"');
+        mpm = name;
+        break;
+      }
+    }
+  }
+  const threaded = mpm === 'mpm_event' || mpm === 'mpm_worker';
+  let cgiName;
+  if (threaded) {
+    cgiName = (!isCompiled('cgid') && mod('cgid')) ? 'cgid' : ((!isCompiled('cgi') && mod('cgi')) ? 'cgi' : null);
+  } else {
+    cgiName = (!isCompiled('cgi') && mod('cgi')) ? 'cgi' : ((!isCompiled('cgid') && mod('cgid')) ? 'cgid' : null);
+  }
+  const cgidActive = cgiName === 'cgid' || isCompiled('cgid');
+  const mods = ['unixd', 'authz_core', 'authz_host', 'dir', 'mime', 'log_config', 'alias'];
+  if (cgiName) mods.push(cgiName);
+  mods.push('actions', 'env');
   if (!opts.noRewrite) mods.push('rewrite');
   for (const m of mods) {
+    if (isCompiled(m)) continue;
     const file = mod(m);
     if (file) lines.push('LoadModule ' + m + '_module "' + file + '"');
   }
-  const types = path.join(APACHE_ROOT, 'conf', 'mime.types');
-  lines.push(fs.existsSync(types) ? 'TypesConfig ' + types : 'AddType text/plain .txt');
+  if (cgidActive) {
+    lines.push('ScriptSock "' + path.join(runDir(tmp, port), 'cgid.sock') + '"');
+  }
+  const types = [path.join(APACHE_ROOT, 'conf', 'mime.types'), '/etc/mime.types'].find((f) => fs.existsSync(f));
+  lines.push(types ? 'TypesConfig ' + types : 'AddType text/plain .txt');
   lines.push('ErrorLog ' + path.join(tmp, 'error.log'));
   lines.push('LogLevel warn');
   lines.push('DirectoryIndex index.php index.html');
@@ -212,6 +291,17 @@ function writeBarrierHtaccess(docroot) {
 const isGate = (res) => res.status === 503 && String(res.headers['x-gisoo-gate'] || '') === 'test' && res.body.includes('فروشگاه موقتاً در دسترس نیست');
 
 async function main() {
+  const mpmState = STATIC_MPM
+    ? 'static(' + [...COMPILED].filter((n) => ['mpm_prefork', 'mpm_event', 'mpm_worker', 'prefork', 'event', 'worker'].includes(n)).join(',') + ')'
+    : ((mod('mpm_event') || mod('mpm_prefork') || mod('mpm_worker')) ? 'shared' : 'missing');
+  const cgiState = [
+    (mod('cgi') || isCompiled('cgi')) ? 'cgi' : null,
+    (mod('cgid') || isCompiled('cgid')) ? 'cgid' : null,
+  ].filter(Boolean).join('+') || 'none';
+  console.log('  apache modules: ' + MODULES
+    + ' | rewrite=' + ((mod('rewrite') || isCompiled('rewrite')) ? 'yes' : 'no')
+    + ' | mpm=' + mpmState
+    + ' | cgi=' + cgiState);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gisoo-apache-'));
   try {
     // ---------------- Scenario 1: gate rules ----------------

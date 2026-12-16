@@ -53,8 +53,9 @@ jobs:
           if [ -z "$APACHE_BIN" ]; then APACHE_BIN=/usr/sbin/apache2; fi
           test -x "$APACHE_BIN"
           echo "GISOO_TEST_APACHE_BIN=$APACHE_BIN" >> "$GITHUB_ENV"
-          echo "GISOO_TEST_APACHE_ROOT=/usr" >> "$GITHUB_ENV"
           "$APACHE_BIN" -v || true
+          "$APACHE_BIN" -V 2>&1 | grep -E 'HTTPD_ROOT|SERVER_CONFIG_FILE|MPM' || true
+          ls /usr/lib/apache2/modules | head -5 || true
 
       - name: Install deploy test tooling (php-wasm)
         working-directory: deploy/tests
@@ -62,7 +63,25 @@ jobs:
 
       - name: Run deploy test suite (PHP 8.3 webassembly + SQLite fixture + real Apache rules)
         working-directory: deploy/tests
-        run: node run.cjs
+        run: |
+          set -o pipefail
+          node run.cjs 2>&1 | tee /tmp/deploy-tests.log
+
+      - name: Annotate failures
+        if: failure()
+        run: |
+          grep -nE '\bFAIL\b|apache modules:|APACHE TESTS:|TOTAL:' /tmp/deploy-tests.log | head -80 | while IFS= read -r line; do
+            echo "::error::${line}"
+          done || true
+          tail -60 /tmp/deploy-tests.log || true
+
+      - name: Upload test log (failure only)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-suite-log
+          path: /tmp/deploy-tests.log
+          retention-days: 7
 
   native-mysql:
     runs-on: ubuntu-latest
@@ -110,4 +129,22 @@ jobs:
         run: php -r 'foreach (["pdo_mysql","pdo_sqlite","zip","json"] as $e) { if (!extension_loaded($e)) { fwrite(STDERR, "missing $e\n"); exit(1); } } echo "php " . PHP_VERSION . " ok\n";'
 
       - name: Release schema contract against ${{ matrix.engine }} (native PHP)
-        run: php deploy/tests/support/mysql-schema-test.php
+        run: |
+          set -o pipefail
+          php deploy/tests/support/mysql-schema-test.php 2>&1 | tee /tmp/mysql-schema-test.log
+
+      - name: Annotate failures
+        if: failure()
+        run: |
+          grep -nE '\bFAIL\b|MYSQL SCHEMA TESTS:' /tmp/mysql-schema-test.log | head -80 | while IFS= read -r line; do
+            echo "::error::${line}"
+          done || true
+          tail -60 /tmp/mysql-schema-test.log || true
+
+      - name: Upload test log (failure only)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mysql-schema-test-${{ matrix.engine }}
+          path: /tmp/mysql-schema-test.log
+          retention-days: 7
