@@ -47,6 +47,8 @@ const MKDB = path.join(__dirname, 'support', 'mkdb.php');
 const SCHEMA = path.join(REPO, 'database', 'schema.sql');
 const WEB_SERVER = path.join(__dirname, 'support', 'web-server.cjs');
 const APACHE_TEST = path.join(__dirname, 'support', 'apache-test.cjs');
+const DBFIX = path.join(__dirname, 'support', 'dbfix.php');
+const SCHEMA_EVAL = path.join(__dirname, 'support', 'schema-eval.php');
 
 let passed = 0;
 let failed = 0;
@@ -196,6 +198,36 @@ function legacyConfigSource(dbFile) {
 function runMkdb(dbFile) {
   const res = spawnSync(process.execPath, [PHP_EXEC, 'cli', MKDB, dbFile, SCHEMA], { encoding: 'utf8' });
   return { ok: res.status === 0, stdout: res.stdout || '', stderr: res.stderr || '' };
+}
+
+/** Run one SQL statement against a SQLite test DB (test-only fixture helper). */
+function dbFix(dbFile, sql) {
+  const res = spawnSync(process.execPath, [PHP_EXEC, 'cli', DBFIX, dbFile, sql], { encoding: 'utf8' });
+  if (res.status !== 0) {
+    throw new Error('dbfix failed (' + res.status + '): ' + (res.stderr || '').slice(0, 300));
+  }
+}
+
+/**
+ * Artifact mutation modelling the Phase 4B release: database/schema.sql gains
+ * `products.inventory_version` (exactly as the 4B schema defines it) and the
+ * release's schema contract declares it explicitly.
+ */
+function schema4bMutate(tag) {
+  return (dest) => {
+    releaseMarker(tag)(dest);
+    const schemaFile = path.join(dest, 'database', 'schema.sql');
+    const lines = fs.readFileSync(schemaFile, 'utf8').split('\n');
+    const idx = lines.findIndex((l) => l.includes('`stock` INT UNSIGNED NOT NULL DEFAULT 0,'));
+    if (idx < 0) throw new Error('stock column line not found in schema.sql');
+    lines.splice(idx + 1, 0, '  `inventory_version` BIGINT UNSIGNED NOT NULL DEFAULT 0,');
+    fs.writeFileSync(schemaFile, lines.join('\n'));
+    const contractFile = path.join(dest, 'database', 'schema-contract.json');
+    const contract = JSON.parse(fs.readFileSync(contractFile, 'utf8'));
+    contract.release = 'phase4b-inventory-version';
+    contract.requires.push({ table: 'products', column: 'inventory_version', type: 'BIGINT UNSIGNED', nullable: false, default: '0' });
+    fs.writeFileSync(contractFile, JSON.stringify(contract, null, 4) + '\n');
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1313,6 +1345,335 @@ async function testHealthWithoutProcOpen(registry) {
   check('site serves again after in-process-verified activate', httpRequest(docroot, '/').status === 200);
 }
 
+async function testSchemaContractMatrix(registry) {
+  console.log('\n[test] release schema contract: version-aware fail-closed schema check before activation (disposable SQLite matrix)');
+  const site = initSite();
+  const { root, docroot } = site;
+  const dbFile = path.join(root, 'legacy-fixture.sqlite');
+
+  // --- A) Old release (schema.sql has no inventory_version) on a pre-4B DB ---
+  const shaOld = makeSha('SCHEMA-OLD');
+  const artOld = registerArtifact(registry, shaOld, { mutate: releaseMarker('SCHEMA-OLD') });
+  const prepOld = cli(['prepare', '--sha=' + shaOld, '--artifact=' + artOld.file, '--root=' + root, '--json']);
+  check('schema: old release prepares and manifest records the contract digest',
+    prepOld.code === 0 && prepOld.json.result === 'prepared' && prepOld.json.schema_contract
+    && prepOld.json.schema_contract.path === 'database/schema-contract.json'
+    && /^[0-9a-f]{64}$/.test(prepOld.json.schema_contract.sha256 || ''),
+    prepOld.stdout + prepOld.stderr);
+  const oldManifest = readJson(path.join(root, 'releases', shaOld, 'release.json'));
+  check('schema: manifest contract digest equals sha256 of the installed contract file',
+    oldManifest.schema_contract
+    && oldManifest.schema_contract.sha256 === sha256(fs.readFileSync(path.join(root, 'releases', shaOld, 'database', 'schema-contract.json'), 'utf8')),
+    JSON.stringify(oldManifest.schema_contract));
+  const scOld = cli(['schema-check', '--sha=' + shaOld, '--root=' + root, '--json']);
+  check('schema: schema-check passes for old release on pre-4B DB',
+    scOld.code === 0 && scOld.json.result === 'ok' && scOld.json.schema_ok === true
+    && scOld.json.contract_status === 'present' && scOld.json.checked > 0,
+    scOld.stdout + scOld.stderr);
+  const deployOld = cli(['deploy', '--sha=' + shaOld, '--artifact=' + artOld.file, '--root=' + root, '--json']);
+  check('schema: old release deploys without the 4B column (version-aware, not a global 4B requirement)',
+    deployOld.code === 0 && deployOld.json.result === 'deployed'
+    && deployOld.json.health.ok === true
+    && deployOld.json.health.schema_contract_status === 'present'
+    && deployOld.json.health.schema_contract_ok === true
+    && deployOld.json.health.schema_sql_status === 'ok'
+    && Array.isArray(deployOld.json.health.schema_missing) && deployOld.json.health.schema_missing.length === 0
+    && deployOld.json.health.schema_checked > 0,
+    deployOld.stdout + deployOld.stderr);
+  const stOld = cli(['status', '--root=' + root, '--json']);
+  check('schema: status exposes active release schema contract',
+    stOld.json && stOld.json.active_schema_contract && stOld.json.active_schema_contract.status === 'present'
+    && stOld.json.health && stOld.json.health.schema_contract_ok === true,
+    JSON.stringify(stOld.json && stOld.json.active_schema_contract));
+
+  // --- B) 4B release (schema.sql + contract require inventory_version) on pre-4B DB ---
+  const sha4b = makeSha('SCHEMA-4B');
+  const art4b = registerArtifact(registry, sha4b, { mutate: schema4bMutate('SCHEMA-4B') });
+  const prep4b = cli(['prepare', '--sha=' + sha4b, '--artifact=' + art4b.file, '--root=' + root, '--json']);
+  check('schema: 4B release prepares (schema.sql declares inventory_version)',
+    prep4b.code === 0 && prep4b.json.result === 'prepared', prep4b.stdout + prep4b.stderr);
+  const sc4bMissing = cli(['schema-check', '--sha=' + sha4b, '--root=' + root, '--json']);
+  check('schema: schema-check for 4B without column fails listing products.inventory_version',
+    sc4bMissing.code !== 0 && sc4bMissing.json.result === 'failed' && sc4bMissing.json.schema_ok === false
+    && Array.isArray(sc4bMissing.json.missing)
+    && sc4bMissing.json.missing.some((m) => m.includes('products.inventory_version')),
+    sc4bMissing.stdout + sc4bMissing.stderr);
+
+  const stateBeforeAct = readState(root);
+  const actFail = cli(['activate', '--sha=' + sha4b, '--root=' + root, '--json']);
+  check('schema: activate 4B without column rejected as schema_check_failed before cutover',
+    actFail.code !== 0 && actFail.json && actFail.json.error_kind === 'schema_check_failed'
+    && /inventory_version/.test(actFail.json.message || ''),
+    actFail.stdout + actFail.stderr);
+  const stateAfterAct = readState(root);
+  const homeAfterAct = httpRequest(docroot, '/');
+  check('schema: failed preflight leaves the previously active release untouched (active, serving, same revision)',
+    stateAfterAct.status === 'active' && stateAfterAct.active_sha === shaOld
+    && stateAfterAct.revision === stateBeforeAct.revision
+    && homeAfterAct.status === 200 && homeAfterAct.text.includes('GISOO-TEST-RELEASE:SCHEMA-OLD'),
+    JSON.stringify({ s: stateAfterAct.status, a: stateAfterAct.active_sha, rev: stateAfterAct.revision, before: stateBeforeAct.revision, http: homeAfterAct.status }));
+  const rbFail = cli(['rollback', '--sha=' + sha4b, '--root=' + root, '--json']);
+  check('schema: rollback to 4B without column rejected as schema_check_failed, previous release preserved',
+    rbFail.code !== 0 && rbFail.json.error_kind === 'schema_check_failed'
+    && readState(root).active_sha === shaOld && httpRequest(docroot, '/').status === 200,
+    rbFail.stdout + rbFail.stderr);
+
+  // --- C) deploy 4B without column: fail closed, never active ---
+  const dep4bMissing = cli(['deploy', '--sha=' + sha4b, '--artifact=' + art4b.file, '--root=' + root, '--json']);
+  check('schema: deploy 4B without column rejected as schema_check_failed',
+    dep4bMissing.code !== 0 && dep4bMissing.json && dep4bMissing.json.error_kind === 'schema_check_failed'
+    && /inventory_version/.test(dep4bMissing.json.message || ''),
+    dep4bMissing.stdout + dep4bMissing.stderr);
+  let state = readState(root);
+  check('schema: 4B deploy failure is failed/closed at stage schema_check_failed, never active',
+    state.status === 'failed' && state.active_sha === null && state.stage === 'schema_check_failed'
+    && state.last_error && state.last_error.stage === 'schema_check_failed',
+    JSON.stringify({ s: state.status, a: state.active_sha, st: state.stage }));
+  check('schema: health record stores schema mismatch with the missing column',
+    state.health && state.health.ok === false && state.health.sha === sha4b
+    && state.health.mode === 'schema_preflight'
+    && state.health.schema_contract_ok === false && state.health.schema_contract_status === 'present'
+    && state.health.schema_sql_status === 'ok'
+    && state.health.schema_checked > 0
+    && Array.isArray(state.health.schema_missing)
+    && state.health.schema_missing.some((m) => m.includes('products.inventory_version'))
+    && /products\.inventory_version: column missing/.test(state.health.reason || ''),
+    JSON.stringify(state.health));
+  check('schema: site stays 503 after 4B schema failure (incompatible release never opened)',
+    httpRequest(docroot, '/').status === 503);
+  const sj4b = JSON.parse(httpRequest(docroot, '/deploy-status.json').text);
+  check('schema: status.json honest after schema failure (failed, not serving, health_ok false)',
+    sj4b.status === 'failed' && sj4b.active_sha === null && sj4b.serving === false && sj4b.health_ok === false,
+    JSON.stringify(sj4b));
+  let dropAbsentFailed = false;
+  try { dbFix(dbFile, 'ALTER TABLE products DROP COLUMN inventory_version'); } catch (e) { dropAbsentFailed = true; }
+  check('schema: verification never ran a migration (column still absent after failed 4B deploy)', dropAbsentFailed);
+
+  // --- D) 4B with the column present ---
+  dbFix(dbFile, 'ALTER TABLE products ADD COLUMN inventory_version BIGINT UNSIGNED NOT NULL DEFAULT 0');
+  const sc4bOk = cli(['schema-check', '--sha=' + sha4b, '--root=' + root, '--json']);
+  check('schema: schema-check passes for 4B once the column exists with the declared definition',
+    sc4bOk.code === 0 && sc4bOk.json.result === 'ok' && sc4bOk.json.schema_ok === true && sc4bOk.json.checked > 0,
+    sc4bOk.stdout + sc4bOk.stderr);
+  const dep4bOk = cli(['deploy', '--sha=' + sha4b, '--artifact=' + art4b.file, '--root=' + root, '--json']);
+  check('schema: 4B deploys when the column exists (health schema ok)',
+    dep4bOk.code === 0 && dep4bOk.json.result === 'deployed' && dep4bOk.json.health.ok === true
+    && dep4bOk.json.health.schema_contract_ok === true && dep4bOk.json.health.schema_sql_status === 'ok'
+    && dep4bOk.json.health.schema_checked > 0 && dep4bOk.json.health.schema_missing.length === 0,
+    dep4bOk.stdout + dep4bOk.stderr);
+  const home4b = httpRequest(docroot, '/');
+  check('schema: site serves 4B after successful deploy',
+    home4b.status === 200 && home4b.text.includes('GISOO-TEST-RELEASE:SCHEMA-4B'));
+
+  // --- E) rollback to the older release still works with the 4B column present ---
+  const rbOld = cli(['rollback', '--sha=' + shaOld, '--root=' + root, '--json']);
+  check('schema: rollback from 4B to the older release succeeds while the 4B column still exists',
+    rbOld.code === 0 && rbOld.json.result === 'rolled_back' && rbOld.json.health.ok === true
+    && rbOld.json.health.schema_contract_ok === true,
+    rbOld.stdout + rbOld.stderr);
+  const homeRb = httpRequest(docroot, '/');
+  check('schema: site serves the older release after rollback',
+    homeRb.status === 200 && homeRb.text.includes('GISOO-TEST-RELEASE:SCHEMA-OLD'));
+
+  // --- F) DDL race AFTER the preflight (post-cutover): column dropped during activation ---
+  const held = cliAsync(['activate', '--sha=' + sha4b, '--root=' + root, '--json'], {
+    GISOO_RELEASE_TEST_FAILPOINTS: '1',
+    GISOO_RELEASE_TEST_HOLD_STAGE: 'activating',
+    GISOO_RELEASE_TEST_HOLD_MS: '8000',
+  });
+  let sawActivating = false;
+  for (let i = 0; i < 400; i++) {
+    await sleep(50);
+    try {
+      const st = readState(root);
+      if (st.status === 'activating' && st.stage === 'activating') { sawActivating = true; break; }
+    } catch (e) { /* state being replaced */ }
+  }
+  check('schema: activation passed the preflight and reached the post-cutover hold', sawActivating);
+  dbFix(dbFile, 'ALTER TABLE products DROP COLUMN inventory_version');
+  const heldRes = await waitForExit(held, 60000);
+  check('schema: DDL race after cutover is caught by the health probe (health_check_failed)',
+    heldRes.code !== 0 && heldRes.json && heldRes.json.error_kind === 'health_check_failed'
+    && /inventory_version/.test(heldRes.json.message || ''),
+    heldRes.stdout + heldRes.stderr);
+  state = readState(root);
+  check('schema: post-cutover schema failure leaves state failed/closed, 4B never active',
+    state.status === 'failed' && state.active_sha === null
+    && state.health && state.health.ok === false && state.health.schema_contract_ok === false
+    && Array.isArray(state.health.schema_missing)
+    && state.health.schema_missing.some((m) => m.includes('products.inventory_version')),
+    JSON.stringify({ s: state.status, a: state.active_sha, h: state.health }));
+  check('schema: site 503 after post-cutover schema failure', httpRequest(docroot, '/').status === 503);
+  dbFix(dbFile, 'ALTER TABLE products ADD COLUMN inventory_version BIGINT UNSIGNED NOT NULL DEFAULT 0');
+  const react4b = cli(['activate', '--sha=' + sha4b, '--root=' + root, '--json']);
+  check('schema: 4B activates once the column is restored',
+    react4b.code === 0 && react4b.json.result === 'activated' && react4b.json.health.schema_contract_ok === true,
+    react4b.stdout + react4b.stderr);
+
+  // --- G) column with an inconsistent definition ---
+  const actOldAgain = cli(['activate', '--sha=' + shaOld, '--root=' + root, '--json']);
+  check('schema: old release activates before inconsistent-definition checks',
+    actOldAgain.code === 0 && actOldAgain.json.result === 'activated', actOldAgain.stdout + actOldAgain.stderr);
+  dbFix(dbFile, 'ALTER TABLE products DROP COLUMN inventory_version');
+  dbFix(dbFile, 'ALTER TABLE products ADD COLUMN inventory_version INT NOT NULL DEFAULT 0');
+  const scType = cli(['schema-check', '--sha=' + sha4b, '--root=' + root, '--json']);
+  check('schema: column with wrong type reported (INT vs declared BIGINT UNSIGNED)',
+    scType.code !== 0 && scType.json.schema_ok === false
+    && scType.json.missing.some((m) => /products\.inventory_version: type INT does not match declared BIGINT UNSIGNED/.test(m)),
+    scType.stdout + scType.stderr);
+  const actWrongType = cli(['activate', '--sha=' + sha4b, '--root=' + root, '--json']);
+  check('schema: 4B rejected as schema_check_failed on inconsistent column type; old release preserved',
+    actWrongType.code !== 0 && actWrongType.json.error_kind === 'schema_check_failed'
+    && /does not match declared BIGINT UNSIGNED/.test(actWrongType.json.message || '')
+    && readState(root).active_sha === shaOld && readState(root).status === 'active'
+    && httpRequest(docroot, '/').status === 200,
+    actWrongType.stdout + actWrongType.stderr);
+  dbFix(dbFile, 'ALTER TABLE products DROP COLUMN inventory_version');
+  dbFix(dbFile, 'ALTER TABLE products ADD COLUMN inventory_version BIGINT UNSIGNED NULL DEFAULT 0');
+  const scNullable = cli(['schema-check', '--sha=' + sha4b, '--root=' + root, '--json']);
+  check('schema: nullable mismatch reported for the declared column',
+    scNullable.code !== 0 && scNullable.json.missing.some((m) => /products\.inventory_version: nullable mismatch/.test(m)),
+    scNullable.stdout + scNullable.stderr);
+  dbFix(dbFile, 'ALTER TABLE products DROP COLUMN inventory_version');
+  dbFix(dbFile, 'ALTER TABLE products ADD COLUMN inventory_version BIGINT UNSIGNED NOT NULL DEFAULT 5');
+  const scDefault = cli(['schema-check', '--sha=' + sha4b, '--root=' + root, '--json']);
+  check('schema: default mismatch reported for the declared column',
+    scDefault.code !== 0 && scDefault.json.missing.some((m) => /products\.inventory_version: default mismatch/.test(m)),
+    scDefault.stdout + scDefault.stderr);
+  dbFix(dbFile, 'ALTER TABLE products DROP COLUMN inventory_version');
+  dbFix(dbFile, 'ALTER TABLE products ADD COLUMN inventory_version BIGINT UNSIGNED NOT NULL DEFAULT 0');
+
+  // --- H) release without the optional contract file: schema.sql still enforced ---
+  const shaNoContract = makeSha('SCHEMA-4B-NOCONTRACT');
+  const artNoContract = registerArtifact(registry, shaNoContract, { mutate: (dest) => {
+    schema4bMutate('SCHEMA-4B-NOCONTRACT')(dest);
+    fs.unlinkSync(path.join(dest, 'database', 'schema-contract.json'));
+  } });
+  dbFix(dbFile, 'ALTER TABLE products DROP COLUMN inventory_version');
+  const prepNoContract = cli(['prepare', '--sha=' + shaNoContract, '--artifact=' + artNoContract.file, '--root=' + root, '--json']);
+  check('schema: 4B release without contract file still prepares (schema.sql is the source)',
+    prepNoContract.code === 0 && prepNoContract.json.result === 'prepared' && prepNoContract.json.schema_contract === null,
+    prepNoContract.stdout + prepNoContract.stderr);
+  const actNoContract = cli(['activate', '--sha=' + shaNoContract, '--root=' + root, '--json']);
+  check('schema: release whose schema.sql declares a missing column fails even without a contract file',
+    actNoContract.code !== 0 && actNoContract.json.error_kind === 'schema_check_failed'
+    && /products\.inventory_version: column missing/.test(actNoContract.json.message || '')
+    && readState(root).active_sha === shaOld,
+    actNoContract.stdout + actNoContract.stderr);
+  dbFix(dbFile, 'ALTER TABLE products ADD COLUMN inventory_version BIGINT UNSIGNED NOT NULL DEFAULT 0');
+  const actNoContractOk = cli(['activate', '--sha=' + shaNoContract, '--root=' + root, '--json']);
+  check('schema: contract-less 4B activates once the column exists (contract absent, schema.sql ok)',
+    actNoContractOk.code === 0 && actNoContractOk.json.result === 'activated'
+    && actNoContractOk.json.health.schema_contract_status === 'absent'
+    && actNoContractOk.json.health.schema_sql_status === 'ok'
+    && actNoContractOk.json.health.schema_contract_ok === true,
+    actNoContractOk.stdout + actNoContractOk.stderr);
+
+  // --- I) malformed / inconsistent schema metadata rejected when the artifact is built ---
+  const shaBadContract = makeSha('SCHEMA-BADJSON');
+  const artBadContract = registerArtifact(registry, shaBadContract, { mutate: (dest) => {
+    fs.writeFileSync(path.join(dest, 'database', 'schema-contract.json'), '{not json');
+  } });
+  const prepBad = cli(['prepare', '--sha=' + shaBadContract, '--artifact=' + artBadContract.file, '--root=' + root, '--json']);
+  check('schema: artifact with malformed contract rejected at build (verification_failed)',
+    prepBad.code !== 0 && prepBad.json.error_kind === 'verification_failed'
+    && /schema contract is invalid/.test(prepBad.json.message || ''),
+    prepBad.stdout + prepBad.stderr);
+  check('schema: malformed-contract release not installed', !fs.existsSync(path.join(root, 'releases', shaBadContract)));
+
+  const shaInconsistent = makeSha('SCHEMA-INCONSISTENT');
+  const artInconsistent = registerArtifact(registry, shaInconsistent, { mutate: (dest) => {
+    const f = path.join(dest, 'database', 'schema-contract.json');
+    const c = JSON.parse(fs.readFileSync(f, 'utf8'));
+    c.requires.push({ table: 'products', column: 'ghost_column', type: 'BIGINT UNSIGNED' });
+    fs.writeFileSync(f, JSON.stringify(c, null, 4) + '\n');
+  } });
+  const prepInconsistent = cli(['prepare', '--sha=' + shaInconsistent, '--artifact=' + artInconsistent.file, '--root=' + root, '--json']);
+  check('schema: contract inconsistent with schema.sql rejected at build',
+    prepInconsistent.code !== 0 && prepInconsistent.json.error_kind === 'verification_failed'
+    && /does not match database\/schema\.sql/.test(prepInconsistent.json.message || ''),
+    prepInconsistent.stdout + prepInconsistent.stderr);
+
+  const shaBadSchemaSql = makeSha('SCHEMA-BADSQL');
+  const artBadSchemaSql = registerArtifact(registry, shaBadSchemaSql, { mutate: (dest) => {
+    fs.appendFileSync(path.join(dest, 'database', 'schema.sql'), '\nthis is not a column definition\n');
+  } });
+  const prepBadSql = cli(['prepare', '--sha=' + shaBadSchemaSql, '--artifact=' + artBadSchemaSql.file, '--root=' + root, '--json']);
+  check('schema: schema.sql that cannot be parsed is rejected at build',
+    prepBadSql.code !== 0 && prepBadSql.json.error_kind === 'verification_failed'
+    && /schema\.sql cannot be parsed/.test(prepBadSql.json.message || ''),
+    prepBadSql.stdout + prepBadSql.stderr);
+
+  // --- J) contract cannot be swapped in an installed release (digest/hash binding) ---
+  const installedContract = path.join(root, 'releases', sha4b, 'database', 'schema-contract.json');
+  const origContract = fs.readFileSync(installedContract);
+  fs.writeFileSync(installedContract, origContract.toString('utf8').replace('"phase4b-inventory-version"', '"forged"'));
+  const scTampered = cli(['schema-check', '--sha=' + sha4b, '--root=' + root, '--json']);
+  check('schema: tampered contract in an installed release fails verification before any check',
+    scTampered.code !== 0 && scTampered.json.error_kind === 'verification_failed',
+    scTampered.stdout + scTampered.stderr);
+  fs.writeFileSync(installedContract, origContract);
+
+  // --- K) metadata trust matrix (manifest <-> contract file binding) ---
+  const metaDir = path.join(tmpBase, 'schema-meta-' + crypto.randomBytes(4).toString('hex'));
+  fs.mkdirSync(path.join(metaDir, 'database'), { recursive: true });
+  fs.copyFileSync(path.join(REPO, 'database', 'schema.sql'), path.join(metaDir, 'database', 'schema.sql'));
+  const cRaw = JSON.stringify({ format: 1, release: 'meta', requires: [{ table: 'settings' }] }, null, 2);
+  fs.writeFileSync(path.join(metaDir, 'database', 'schema-contract.json'), cRaw);
+  const evalMeta = (manifestObj) => {
+    fs.writeFileSync(path.join(metaDir, 'release.json'), JSON.stringify(manifestObj));
+    const res = spawnSync(process.execPath, [PHP_EXEC, 'cli', SCHEMA_EVAL, REPO, metaDir, dbFile], { encoding: 'utf8' });
+    try { return JSON.parse(res.stdout); } catch (e) { return { ok: false, error: 'parse: ' + (res.stdout || '').slice(0, 200) + (res.stderr || '').slice(0, 200) }; }
+  };
+  const metaGood = evalMeta({ schema_contract: { path: 'database/schema-contract.json', sha256: sha256(cRaw) } });
+  check('schema metadata: valid manifest-bound contract evaluates ok',
+    metaGood.ok === true && metaGood.contract_status === 'present', JSON.stringify(metaGood));
+  const metaNoRecord = evalMeta({ schema_contract: null });
+  check('schema metadata: contract file present but manifest records none -> invalid',
+    metaNoRecord.ok === false && metaNoRecord.error === 'contract_schema_contract_not_in_manifest', JSON.stringify(metaNoRecord));
+  const metaBadDigest = evalMeta({ schema_contract: { path: 'database/schema-contract.json', sha256: '0'.repeat(64) } });
+  check('schema metadata: manifest digest mismatch -> invalid',
+    metaBadDigest.ok === false && metaBadDigest.error === 'contract_schema_contract_manifest_mismatch', JSON.stringify(metaBadDigest));
+  const metaBadPath = evalMeta({ schema_contract: { path: 'database/other.json', sha256: sha256(cRaw) } });
+  check('schema metadata: manifest record with wrong path -> invalid',
+    metaBadPath.ok === false && metaBadPath.error === 'contract_schema_contract_manifest_record_invalid', JSON.stringify(metaBadPath));
+  fs.unlinkSync(path.join(metaDir, 'database', 'schema-contract.json'));
+  const metaGone = evalMeta({ schema_contract: { path: 'database/schema-contract.json', sha256: sha256(cRaw) } });
+  check('schema metadata: manifest records a contract whose file is missing -> invalid',
+    metaGone.ok === false && metaGone.error === 'contract_schema_contract_missing_from_release', JSON.stringify(metaGone));
+  const metaLegacy = evalMeta({});
+  check('schema metadata: legacy manifest without contract key and no file -> absent, schema.sql still checked',
+    metaLegacy.contract_status === 'absent' && metaLegacy.schema_sql_status === 'ok' && metaLegacy.ok === true,
+    JSON.stringify(metaLegacy));
+
+  // --- L) wrong schema (a table the release's schema.sql declares is missing) ---
+  dbFix(dbFile, 'DROP TABLE homepage_deals');
+  const scWrong = cli(['schema-check', '--sha=' + sha4b, '--root=' + root, '--json']);
+  check('schema: wrong schema (missing required table) reported by schema-check',
+    scWrong.code !== 0 && scWrong.json.missing.some((m) => /homepage_deals: table missing/.test(m)),
+    scWrong.stdout + scWrong.stderr);
+  const actWrongSchema = cli(['activate', '--sha=' + sha4b, '--root=' + root, '--json']);
+  check('schema: wrong schema rejects activation as schema_check_failed; active release preserved',
+    actWrongSchema.code !== 0 && actWrongSchema.json.error_kind === 'schema_check_failed'
+    && /homepage_deals: table missing/.test(actWrongSchema.json.message || '')
+    && readState(root).active_sha === shaNoContract && readState(root).status === 'active',
+    actWrongSchema.stdout + actWrongSchema.stderr);
+
+  // --- M) inaccessible DB: preflight defers, health probe fails closed (existing semantics) ---
+  const shaDbDown = makeSha('SCHEMA-DBDOWN');
+  const artDbDown = registerArtifact(registry, shaDbDown, { mutate: releaseMarker('SCHEMA-DBDOWN') });
+  const downRes = withBrokenSharedConfig(root, () => cli(['deploy', '--sha=' + shaDbDown, '--artifact=' + artDbDown.file, '--root=' + root, '--json']));
+  check('schema: inaccessible DB fails as health_check_failed (preflight defers to the health probe)',
+    downRes.code !== 0 && downRes.json && downRes.json.error_kind === 'health_check_failed',
+    downRes.stdout + downRes.stderr);
+  state = readState(root);
+  check('schema: state failed/closed after DB-inaccessible deploy; release never active',
+    state.status === 'failed' && state.active_sha === null && state.health && state.health.ok === false
+    && state.health.schema_contract_status === 'present'
+    && httpRequest(docroot, '/').status === 503,
+    JSON.stringify({ s: state.status, a: state.active_sha, h: state.health }));
+}
+
 async function testConcurrentDeploys(registry, site, shaActive) {
   console.log('\n[test] two concurrent deploys');
   const { root } = site;
@@ -1742,6 +2103,7 @@ async function testSmokeCommand(registry, site, sha) {
     await testProvenanceRejections(registry, site);
     const { shaAct } = await testHealthGate(registry, site, shaA);
     await testHealthWithoutProcOpen(registry);
+    await testSchemaContractMatrix(registry);
     const { shaB } = await testConcurrentDeploys(registry, site, shaAct);
     const { shaC } = await testConcurrentRequestPinning(registry, site, shaB);
     await testFailedAndInterruptedDeploy(registry, site, shaC);

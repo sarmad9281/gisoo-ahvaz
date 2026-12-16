@@ -17,6 +17,7 @@
  *   php deploy/release.php close
  *   php deploy/release.php recover
  *   php deploy/release.php smoke --url=https://gisooahvaz.ir
+ *   php deploy/release.php schema-check --sha=<40-hex>
  *   php deploy/release.php events [--lines=50]
  *
  * Options:
@@ -43,6 +44,7 @@ require __DIR__ . '/lib/Http.php';
 require __DIR__ . '/lib/WebProbe.php';
 require __DIR__ . '/lib/State.php';
 require __DIR__ . '/lib/PhpProcess.php';
+require __DIR__ . '/lib/SchemaContract.php';
 require __DIR__ . '/lib/HealthProbe.php';
 require __DIR__ . '/lib/Capabilities.php';
 require __DIR__ . '/lib/Provenance.php';
@@ -58,6 +60,7 @@ use GisooRelease\PhpProcess;
 use GisooRelease\ProvenanceException;
 use GisooRelease\ReleaseException;
 use GisooRelease\ReleaseManager;
+use GisooRelease\SchemaContractException;
 use GisooRelease\UsageException;
 use GisooRelease\Util;
 use GisooRelease\VerificationException;
@@ -132,6 +135,7 @@ Commands:
   restore-legacy                     Undo init and return to the legacy public_html/app layout (site must be closed)
   recover                            Mark an interrupted operation failed and clean staging (never auto-activates)
   smoke     --url=URL                CLI-only HTTP check of /deploy-status.json and / against local state
+  schema-check --sha=SHA             Read-only: compare an installed release's schema contract with the live database
   events    [--lines=N]              Show the tail of the deploy event log
 
 Options:
@@ -255,6 +259,10 @@ try {
             $result = $manager->smoke($url);
             break;
 
+        case 'schema-check':
+            $result = $manager->schemaCheck(gisoo_require_sha($opts));
+            break;
+
         case 'events':
             $lines = isset($opts['lines']) && is_string($opts['lines']) && ctype_digit($opts['lines'])
                 ? max(1, min((int) $opts['lines'], 500))
@@ -287,6 +295,8 @@ try {
     gisoo_fail($e, $jsonMode, 2, 'usage_error');
 } catch (ProvenanceException $e) {
     gisoo_fail($e, $jsonMode, 1, 'provenance_failed');
+} catch (SchemaContractException $e) {
+    gisoo_fail($e, $jsonMode, 1, 'schema_check_failed');
 } catch (HealthCheckException $e) {
     gisoo_fail($e, $jsonMode, 1, 'health_check_failed');
 } catch (VerificationException $e) {

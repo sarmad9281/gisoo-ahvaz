@@ -18,6 +18,11 @@
  *         - asset URLs are pinned to the exact release SHA
  *         - AppConfig loaded the shared config file (not a release-local copy)
  *         - the database connection works and its core tables are readable
+ *         - the release's schema requirements (every table/column declared in
+ *           the release's database/schema.sql, plus the optional
+ *           database/schema-contract.json rules: type/nullability/default)
+ *           are satisfied by the live database metadata (read-only; never
+ *           runs a migration)
  *       Prints one line: GISOO_HEALTH_RESULT:{json}
  *
  * The checks themselves live in deploy/lib/HealthProbe.php, so the child
@@ -34,6 +39,8 @@ if (PHP_SAPI !== 'cli') {
     exit(1);
 }
 
+require dirname(__DIR__) . '/lib/Util.php';
+require dirname(__DIR__) . '/lib/SchemaContract.php';
 require dirname(__DIR__) . '/lib/HealthProbe.php';
 
 use GisooRelease\HealthProbe;

@@ -20,6 +20,15 @@ final class HealthCheckException extends ReleaseException
 {
 }
 
+/**
+ * The target release's database schema contract is invalid or not satisfied
+ * by the live database (SchemaContract). Raised BEFORE the target release is
+ * activated; recorded as stage "schema_check_failed".
+ */
+final class SchemaContractException extends ReleaseException
+{
+}
+
 class VerificationException extends ReleaseException
 {
 }

@@ -626,6 +626,129 @@ final class ReleaseManager
     }
 
     /**
+     * Pre-activation schema preflight (read-only, no state change).
+     *
+     * Evaluates the TARGET RELEASE'S OWN database schema requirements against
+     * the live database: every table/column its database/schema.sql declares
+     * must exist, and every rule of its optional database/schema-contract.json
+     * (type/nullability/default) must hold. Version-aware by construction:
+     * an older release whose schema.sql predates a column passes without it.
+     * Never runs DDL.
+     *
+     * Outcome:
+     *  - schema requirements satisfied: proceed to activation.
+     *  - database cannot be connected: NOT failed here ("defer"); the health
+     *    probe reports that after cutover with the established
+     *    health_check_failed semantics, so existing failure behavior is kept.
+     *  - anything else (invalid contract, unparseable schema.sql, metadata
+     *    unreadable, requirement unmet): fail now with a clear reason, BEFORE
+     *    the state is switched to activating. In `activate`/`rollback` this
+     *    means a running release is not disturbed at all.
+     *
+     * @return array{fail: bool, state: string, reason: string, record: ?array<string, mixed>}
+     */
+    private function preflightSchemaContract(string $sha): array
+    {
+        $releaseDir = $this->layout->release($sha);
+        $contract = SchemaContract::loadFromRelease($releaseDir);
+        $contractSha = is_array($contract['contract'] ?? null) ? ($contract['contract']['sha256'] ?? null) : null;
+        if ($contract['status'] === 'invalid') {
+            $reason = 'release schema contract is invalid (' . (string) $contract['error'] . ')';
+            return [
+                'fail' => true,
+                'state' => 'invalid',
+                'reason' => $reason,
+                'record' => $this->schemaPreflightRecord($sha, $reason, [
+                    'schema_contract_status' => 'invalid',
+                    'schema_error' => 'contract_' . (string) $contract['error'],
+                ]),
+            ];
+        }
+        $rawSchema = @file_get_contents($releaseDir . '/' . SchemaContract::SCHEMA_PATH);
+        $parsed = is_string($rawSchema) && $rawSchema !== ''
+            ? SchemaContract::parseSchemaSql($rawSchema)
+            : ['ok' => false, 'error' => 'schema.sql is missing or unreadable'];
+        if (!$parsed['ok']) {
+            $reason = 'release schema.sql cannot be parsed into schema requirements: ' . (string) $parsed['error'];
+            return [
+                'fail' => true,
+                'state' => 'schema_sql_invalid',
+                'reason' => $reason,
+                'record' => $this->schemaPreflightRecord($sha, $reason, [
+                    'schema_contract_status' => $contract['status'],
+                    'schema_contract_sha256' => $contractSha,
+                    'schema_sql_status' => 'invalid',
+                    'schema_error' => 'schema_sql_unparseable: ' . (string) $parsed['error'],
+                ]),
+            ];
+        }
+        try {
+            $pdo = SchemaContract::connectFromSharedConfig($this->layout->sharedConfig());
+        } catch (\Throwable $e) {
+            // Defer to the health probe: the database is unreachable, which the
+            // probe reports as health_check_failed (existing behavior).
+            return ['fail' => false, 'state' => 'defer', 'reason' => '', 'record' => null];
+        }
+        $eval = SchemaContract::evaluateRelease($releaseDir, $pdo);
+        if ($eval['ok']) {
+            return ['fail' => false, 'state' => 'ok', 'reason' => '', 'record' => null];
+        }
+        $missing = $eval['missing'];
+        if ($eval['error'] !== null) {
+            $reason = 'schema requirements could not be verified: '
+                . $eval['error'] . ($missing === [] ? '' : ' [' . implode('; ', array_slice($missing, 0, 5)) . ']');
+        } else {
+            $reason = 'release ' . $sha . ' requires database schema objects that are missing or inconsistent: '
+                . implode('; ', array_slice($missing, 0, 8));
+        }
+        return [
+            'fail' => true,
+            'state' => (string) ($eval['reason'] ?? 'schema_mismatch'),
+            'reason' => $reason,
+            'record' => $this->schemaPreflightRecord($sha, $reason, [
+                'schema_contract_status' => $eval['contract_status'],
+                'schema_contract_sha256' => $eval['contract_sha256'],
+                'schema_sql_status' => $eval['schema_sql_status'],
+                'schema_checked' => (int) $eval['checked'],
+                'schema_missing' => $missing,
+                'schema_error' => $eval['error'],
+            ]),
+        ];
+    }
+
+    /**
+     * Failed health-style record for a schema preflight failure.
+     *
+     * @param array<string, mixed> $extra
+     * @return array<string, mixed>
+     */
+    private function schemaPreflightRecord(string $sha, string $reason, array $extra = []): array
+    {
+        return array_merge([
+            'ok' => false,
+            'sha' => $sha,
+            'checked_at' => Util::now(),
+            'mode' => 'schema_preflight',
+            'reason' => Util::sanitizeError($reason),
+            'http_code' => null,
+            'has_html' => false,
+            'has_sha_assets' => false,
+            'config_source_ok' => false,
+            'db_connected' => true,
+            'db_query_ok' => true,
+            'db_tables_ok' => true,
+            'schema_contract_status' => 'not_checked',
+            'schema_contract_ok' => false,
+            'schema_contract_sha256' => null,
+            'schema_sql_status' => 'not_checked',
+            'schema_checked' => 0,
+            'schema_missing' => [],
+            'schema_error' => null,
+            'elapsed_ms' => null,
+        ], $extra);
+    }
+
+    /**
      * Run the real application health probe for a candidate release before it
      * is made active (no web server involved, not reachable publicly).
      * Verifies: app renders 200 with no Throwable/fatal, asset URLs pinned to
@@ -711,6 +834,9 @@ final class ReleaseManager
             return ['ok' => false, 'record' => $this->healthRecord($sha, false, $reason), 'reason' => $reason];
         }
         $ok = ($decoded['ok'] ?? false) === true;
+        $schemaMissing = is_array($decoded['schema_missing'] ?? null)
+            ? array_values(array_filter($decoded['schema_missing'], 'is_string'))
+            : [];
         $record = [
             'ok' => $ok,
             'sha' => $sha,
@@ -720,6 +846,10 @@ final class ReleaseManager
                 (string) ($decoded['error'] ?? 'health_checks_failed')
                 . ($decoded['throwable'] ? ' throwable=' . $decoded['throwable'] : '')
                 . ($decoded['fatal'] ? ' fatal=' . $decoded['fatal'] : '')
+                . ($schemaMissing !== [] ? ' [' . implode('; ', array_slice($schemaMissing, 0, 5)) . ']' : '')
+                . (is_string($decoded['schema_error'] ?? null) && $decoded['schema_error'] !== ''
+                    ? ' [schema: ' . $decoded['schema_error'] . ']'
+                    : '')
             ),
             'http_code' => isset($decoded['http_code']) ? (int) $decoded['http_code'] : null,
             'has_html' => (bool) ($decoded['has_html'] ?? false),
@@ -728,6 +858,19 @@ final class ReleaseManager
             'db_connected' => (bool) ($decoded['db_connected'] ?? false),
             'db_query_ok' => (bool) ($decoded['db_query_ok'] ?? false),
             'db_tables_ok' => (bool) ($decoded['db_tables_ok'] ?? false),
+            'schema_contract_status' => is_string($decoded['schema_contract_status'] ?? null)
+                ? $decoded['schema_contract_status']
+                : 'not_checked',
+            'schema_contract_ok' => (bool) ($decoded['schema_contract_ok'] ?? false),
+            'schema_sql_status' => is_string($decoded['schema_sql_status'] ?? null)
+                ? $decoded['schema_sql_status']
+                : 'not_checked',
+            'schema_checked' => isset($decoded['schema_checked']) ? (int) $decoded['schema_checked'] : 0,
+            'schema_missing' => array_slice($schemaMissing, 0, 20),
+            'schema_error' => is_string($decoded['schema_error'] ?? null) ? Util::sanitizeError($decoded['schema_error']) : null,
+            'schema_contract_sha256' => is_string($decoded['schema_contract_sha256'] ?? null)
+                ? $decoded['schema_contract_sha256']
+                : null,
             'elapsed_ms' => isset($decoded['elapsed_ms']) ? (int) $decoded['elapsed_ms'] : null,
         ];
         if ($childNote !== null) {
@@ -785,6 +928,21 @@ final class ReleaseManager
                     'db_connected' => (bool) ($partial['db_connected'] ?? false),
                     'db_query_ok' => (bool) ($partial['db_query_ok'] ?? false),
                     'db_tables_ok' => (bool) ($partial['db_tables_ok'] ?? false),
+                    'schema_contract_status' => is_string($partial['schema_contract_status'] ?? null)
+                        ? $partial['schema_contract_status']
+                        : 'not_checked',
+                    'schema_contract_ok' => (bool) ($partial['schema_contract_ok'] ?? false),
+                    'schema_sql_status' => is_string($partial['schema_sql_status'] ?? null)
+                        ? $partial['schema_sql_status']
+                        : 'not_checked',
+                    'schema_checked' => isset($partial['schema_checked']) ? (int) $partial['schema_checked'] : 0,
+                    'schema_missing' => is_array($partial['schema_missing'] ?? null)
+                        ? array_slice(array_values(array_filter($partial['schema_missing'], 'is_string')), 0, 20)
+                        : [],
+                    'schema_error' => is_string($partial['schema_error'] ?? null) ? Util::sanitizeError($partial['schema_error']) : null,
+                    'schema_contract_sha256' => is_string($partial['schema_contract_sha256'] ?? null)
+                        ? $partial['schema_contract_sha256']
+                        : null,
                     'elapsed_ms' => isset($partial['elapsed_ms']) ? (int) $partial['elapsed_ms'] : null,
                 ];
                 $state['status'] = State::STATUS_FAILED;
@@ -1431,6 +1589,7 @@ final class ReleaseManager
                 'tree_hash' => $manifest['tree_hash'] ?? null,
                 'file_count' => $manifest['file_count'] ?? null,
                 'provenance' => $this->provenanceSummary($manifest),
+                'schema_contract' => $manifest['schema_contract'] ?? null,
                 'status' => State::effectiveStatus($state['status'], true),
             ];
         } finally {
@@ -1521,6 +1680,22 @@ final class ReleaseManager
             }
             testFailpointThrow('before_activate');
 
+            // Pre-activation schema preflight: evaluate the target release's
+            // own schema contract against the live database BEFORE entering
+            // activation. A mismatch/metadata error fails here with a clear
+            // reason (stage schema_check_failed) and the release is never
+            // activated. A database that simply cannot be reached is left to
+            // the health probe (health_check_failed) so the recorded failure
+            // stays the same as before. The health probe repeats this check
+            // against the candidate app's own connection before the atomic
+            // state write (DDL race after this point).
+            $preflight = $this->preflightSchemaContract($sha);
+            if ($preflight['fail']) {
+                $state['health'] = $preflight['record'];
+                State::save($layout, $state);
+                throw new SchemaContractException('Pre-activation schema contract check failed: ' . $preflight['reason']);
+            }
+
             $state['status'] = State::STATUS_ACTIVATING;
             $state['stage'] = 'activating';
             $state['staged_sha'] = $sha;
@@ -1580,6 +1755,7 @@ final class ReleaseManager
                 'tree_hash' => $manifest['tree_hash'] ?? null,
                 'file_count' => $manifest['file_count'] ?? null,
                 'provenance' => $this->provenanceSummary($manifest),
+                'schema_contract' => $manifest['schema_contract'] ?? null,
                 'health' => $health['record'],
             ];
         } catch (\Throwable $e) {
@@ -1636,6 +1812,16 @@ final class ReleaseManager
 
             $previousActive = State::isServing($state['status']) ? $state['active_sha'] : null;
             $old = $previousActive;
+
+            // Pre-activation schema preflight: evaluate the target release's
+            // own schema contract against the live database BEFORE entering
+            // activation, so a mismatch never disturbs a running release (no
+            // state write happens here at all). The health probe repeats the
+            // check after cutover against the candidate app's own connection.
+            $preflight = $this->preflightSchemaContract($sha);
+            if ($preflight['fail']) {
+                throw new SchemaContractException('Pre-activation schema contract check failed: ' . $preflight['reason']);
+            }
 
             // Fail closed: enter the maintenance state first. From here on a
             // failure or interruption leaves the site closed.
@@ -1709,6 +1895,7 @@ final class ReleaseManager
                 'status' => $state['status'],
                 'stage' => $state['stage'],
                 'provenance' => $this->provenanceSummary($manifest),
+                'schema_contract' => $manifest['schema_contract'] ?? null,
                 'health' => $health['record'],
             ];
         } catch (\Throwable $e) {
@@ -2021,6 +2208,15 @@ final class ReleaseManager
 
         $initComplete = State::initComplete($state);
         $health = is_array($state['health'] ?? null) ? $state['health'] : null;
+        $activeContract = null;
+        if ($state['active_sha'] !== null && is_dir($layout->release($state['active_sha']))) {
+            $loaded = SchemaContract::loadFromRelease($layout->release($state['active_sha']));
+            $activeContract = [
+                'status' => $loaded['status'],
+                'error' => $loaded['error'],
+                'sha256' => is_array($loaded['contract'] ?? null) ? ($loaded['contract']['sha256'] ?? null) : null,
+            ];
+        }
         $serving = $status === State::STATUS_ACTIVE
             && $state['active_sha'] !== null
             && $verified !== false
@@ -2046,6 +2242,7 @@ final class ReleaseManager
             'active_release_verified' => $verified,
             'active_release_error' => $verifyError,
             'health' => $health,
+            'active_schema_contract' => $activeContract,
             'last_error' => $state['last_error'],
             'last_deploy' => $state['last_deploy'],
             'last_rollback' => $state['last_rollback'] ?? null,
@@ -2085,12 +2282,18 @@ final class ReleaseManager
             } catch (\Throwable $e) {
                 $valid = false;
             }
+            $contractStatus = null;
+            if ($valid) {
+                $contract = SchemaContract::loadFromRelease($releaseDir);
+                $contractStatus = $contract['status'] === 'present' ? 'present' : $contract['status'];
+            }
             $out[] = [
                 'sha' => $item,
                 'valid' => $valid,
                 'tree_hash' => $treeHash,
                 'file_count' => $fileCount,
                 'provenance' => $provenance,
+                'schema_contract' => $contractStatus,
             ];
         }
         usort($out, static fn (array $a, array $b): int => strcmp($a['sha'], $b['sha']));
@@ -2110,6 +2313,69 @@ final class ReleaseManager
             'tree_hash' => $manifest['tree_hash'],
             'file_count' => $manifest['file_count'],
             'provenance' => $this->provenanceSummary($manifest),
+        ];
+    }
+
+    /**
+     * Read-only pre-flight: evaluate an installed release's schema
+     * requirements (schema.sql + optional contract) against the live database,
+     * without touching state, serving or the database. Used by operators to
+     * prove the database is ready BEFORE `deploy`/`activate`/`rollback` runs;
+     * the preflight and health apply the same evaluation at activation time.
+     *
+     * @return array<string, mixed>
+     */
+    public function schemaCheck(string $sha): array
+    {
+        if (!Util::isValidSha($sha)) {
+            throw new UsageException('Invalid SHA.');
+        }
+        $layout = $this->layout;
+        $releaseDir = $layout->release($sha);
+        if (!is_dir($releaseDir)) {
+            throw new ReleaseException('Release is not installed: ' . $sha);
+        }
+        // Verify the installed tree first: the schema declarations are only
+        // meaningful as part of a verified release.
+        Artifact::verifyRelease($releaseDir, $sha);
+        $contract = SchemaContract::loadFromRelease($releaseDir);
+        $base = [
+            'sha' => $sha,
+            'contract_status' => $contract['status'],
+            'contract_sha256' => is_array($contract['contract'] ?? null) ? ($contract['contract']['sha256'] ?? null) : null,
+            'contract_error' => $contract['error'],
+            'required' => is_array($contract['contract']['requires'] ?? null) ? $contract['contract']['requires'] : [],
+        ];
+        if ($contract['status'] === 'invalid') {
+            return $base + [
+                'result' => 'failed',
+                'schema_ok' => false,
+                'schema_sql_status' => 'not_checked',
+                'checked' => 0,
+                'missing' => [],
+                'schema_error' => 'contract_' . (string) $contract['error'],
+            ];
+        }
+        try {
+            $pdo = SchemaContract::connectFromSharedConfig($layout->sharedConfig());
+        } catch (\Throwable $e) {
+            return $base + [
+                'result' => 'failed',
+                'schema_ok' => false,
+                'schema_sql_status' => 'not_checked',
+                'checked' => 0,
+                'missing' => [],
+                'schema_error' => 'database_unavailable: ' . Util::sanitizeError($e->getMessage()),
+            ];
+        }
+        $eval = SchemaContract::evaluateRelease($releaseDir, $pdo);
+        return $base + [
+            'result' => $eval['ok'] ? 'ok' : 'failed',
+            'schema_ok' => $eval['ok'],
+            'schema_sql_status' => $eval['schema_sql_status'],
+            'checked' => $eval['checked'],
+            'missing' => $eval['missing'],
+            'schema_error' => $eval['error'],
         ];
     }
 
@@ -2569,7 +2835,9 @@ final class ReleaseManager
                 return;
             }
             $stage = $state['stage'];
-            if ($e instanceof HealthCheckException) {
+            if ($e instanceof SchemaContractException) {
+                $stage = 'schema_check_failed';
+            } elseif ($e instanceof HealthCheckException) {
                 $stage = 'health_check_failed';
             } elseif ($e instanceof ProvenanceException) {
                 $stage = 'provenance_failed';

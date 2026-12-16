@@ -1,0 +1,113 @@
+name: Release deploy tests
+
+# Automated checks for the immutable release deploy toolkit (deploy/) and the
+# release-bound database schema contract. Runs on pull requests that touch
+# deploy/, the schema/contract files or this workflow itself.
+#
+# Jobs:
+#   wasm-suite   - the full deploy/tests/run.cjs suite (PHP 8.3 via @php-wasm,
+#                  SQLite fixture DB) with the real-Apache rules test enabled
+#                  (system httpd 2.4 running PHP through the php-wasm CGI wrapper).
+#   native-mysql - the release schema contract + health probe against REAL
+#                  MySQL 8.0 and MariaDB 10.11 service containers with native
+#                  PHP (pdo_mysql), including a limited-privilege account for
+#                  the fail-closed metadata check. Disposable CI databases only.
+#
+# Neither job touches production or deploys anything. They are not a
+# substitute for verification on the real host (LiteSpeed/DirectAdmin and the
+# host's own MySQL/MariaDB version), which remains a separate manual step.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'deploy/**'
+      - 'database/schema.sql'
+      - 'database/schema-contract.json'
+      - 'src/config.php'
+      - 'src/db.php'
+      - '.github/workflows/deploy-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wasm-suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Apache httpd 2.4 (real .htaccess rules test)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apache2
+          APACHE_BIN="$(command -v apache2 || true)"
+          if [ -z "$APACHE_BIN" ]; then APACHE_BIN=/usr/sbin/apache2; fi
+          test -x "$APACHE_BIN"
+          echo "GISOO_TEST_APACHE_BIN=$APACHE_BIN" >> "$GITHUB_ENV"
+          echo "GISOO_TEST_APACHE_ROOT=/usr" >> "$GITHUB_ENV"
+          "$APACHE_BIN" -v || true
+
+      - name: Install deploy test tooling (php-wasm)
+        working-directory: deploy/tests
+        run: npm ci
+
+      - name: Run deploy test suite (PHP 8.3 webassembly + SQLite fixture + real Apache rules)
+        working-directory: deploy/tests
+        run: node run.cjs
+
+  native-mysql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: mysql-8.0
+            image: mysql:8.0
+          - engine: mariadb-10.11
+            image: mariadb:10.11
+    services:
+      mysql:
+        image: ${{ matrix.image }}
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-deploy-tests-password
+          MYSQL_DATABASE: gisoo_deploy_schema_ci
+          MARIADB_ROOT_PASSWORD: ci-only-deploy-tests-password
+          MARIADB_DATABASE: gisoo_deploy_schema_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-only-deploy-tests-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      GISOO_CI_MYSQL_HOST: 127.0.0.1
+      GISOO_CI_MYSQL_PORT: '3306'
+      GISOO_CI_MYSQL_DB: gisoo_deploy_schema_ci
+      GISOO_CI_MYSQL_USER: root
+      GISOO_CI_MYSQL_PASSWORD: ci-only-deploy-tests-password
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up native PHP 8.2 with MySQL and SQLite support
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, json, zip
+          coverage: none
+
+      - name: Verify PHP extensions
+        run: php -r 'foreach (["pdo_mysql","pdo_sqlite","zip","json"] as $e) { if (!extension_loaded($e)) { fwrite(STDERR, "missing $e\n"); exit(1); } } echo "php " . PHP_VERSION . " ok\n";'
+
+      - name: Release schema contract against ${{ matrix.engine }} (native PHP)
+        run: php deploy/tests/support/mysql-schema-test.php

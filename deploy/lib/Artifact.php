@@ -339,6 +339,40 @@ final class Artifact
         }
         ksort($manifestFiles, SORT_STRING);
 
+        // Release schema declarations: the schema.sql shipped in this release
+        // must parse into CREATE TABLE declarations (it is the source of the
+        // schema requirements health enforces), and an optional contract file
+        // must be valid and consistent with it. A malformed or inconsistent
+        // declaration is rejected at build time and never reaches a host. The
+        // contract digest is recorded in the manifest and checked again before
+        // every activation (SchemaContract::loadFromRelease).
+        $releaseSchema = SchemaContract::parseSchemaSql((string) @file_get_contents($releaseDir . '/' . SchemaContract::SCHEMA_PATH));
+        if (!$releaseSchema['ok']) {
+            throw new VerificationException(
+                'Release database/schema.sql cannot be parsed into schema requirements: ' . (string) $releaseSchema['error'] . '.'
+            );
+        }
+        $contract = SchemaContract::loadFromRelease($releaseDir);
+        if ($contract['status'] === 'invalid') {
+            throw new VerificationException(
+                'Release schema contract is invalid: ' . (string) $contract['error'] . '.'
+            );
+        }
+        $schemaContractRecord = null;
+        if ($contract['status'] === 'present' && is_array($contract['contract'])) {
+            $consistency = SchemaContract::compareWithSchema($releaseSchema['tables'], $contract['contract']);
+            if (!$consistency['ok']) {
+                throw new VerificationException(
+                    'Release schema contract does not match database/schema.sql: '
+                    . implode('; ', $consistency['problems']) . '.'
+                );
+            }
+            $schemaContractRecord = [
+                'path' => SchemaContract::RELEASE_PATH,
+                'sha256' => (string) $contract['contract']['sha256'],
+            ];
+        }
+
         $treeHash = self::treeHash($manifestFiles);
         $manifest = [
             'format' => 2,
@@ -347,6 +381,7 @@ final class Artifact
             'tree_hash' => $treeHash,
             'file_count' => count($manifestFiles),
             'provenance' => $provenance,
+            'schema_contract' => $schemaContractRecord,
             'files' => $manifestFiles,
         ];
         Util::writeFileAtomic($releaseDir . '/release.json', Util::jsonPretty($manifest), 0644);
@@ -438,6 +473,19 @@ final class Artifact
         }
         if (!hash_equals((string) $manifest['tree_hash'], self::treeHash($expectedFiles))) {
             throw new VerificationException('Release tree hash mismatch.');
+        }
+        if (array_key_exists('schema_contract', $manifest) && $manifest['schema_contract'] !== null) {
+            $record = $manifest['schema_contract'];
+            if (!is_array($record)
+                || ($record['path'] ?? null) !== SchemaContract::RELEASE_PATH
+                || !Util::isValidSha256((string) ($record['sha256'] ?? ''))) {
+                throw new VerificationException('Release schema contract record is invalid.');
+            }
+            $entry = $expectedFiles[SchemaContract::RELEASE_PATH] ?? null;
+            if (!is_array($entry) || !is_string($entry['sha256'] ?? null)
+                || !hash_equals(strtolower((string) $record['sha256']), strtolower($entry['sha256']))) {
+                throw new VerificationException('Release schema contract digest does not match the installed file.');
+            }
         }
         return $manifest;
     }

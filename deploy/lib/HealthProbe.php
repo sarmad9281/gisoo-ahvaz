@@ -10,9 +10,22 @@ namespace GisooRelease;
  * Verifies the real application renders the home page (HTTP 200, `</html>`,
  * asset URLs pinned to the exact release SHA), that it loaded the shared
  * config file (not a release-local copy or config.example.php), and that the
- * database connection, a trivial query and the core tables work. It runs
- * BEFORE the release is made active, so the site stays closed (503) and never
- * mixes old/new files while it runs.
+ * database connection, a trivial query and the core tables work.
+ *
+ * It also enforces the release's own database schema contract: the contract
+ * file shipped inside the release artifact (database/schema-contract.json,
+ * see SchemaContract) declares the tables/columns THIS release depends on
+ * (for example products.inventory_version for Phase 4B). The contract is read
+ * from the installed release after its hashes were verified and checked
+ * against the live database (information_schema on MySQL/MariaDB, PRAGMA
+ * table_info on SQLite) BEFORE any application code runs, so a release whose
+ * schema requirement is unmet never becomes active. A release without a
+ * contract (older releases) keeps the previous core-table check. A contract
+ * that exists but is invalid/unreadable makes health fail closed. The check
+ * is read-only and never runs a migration.
+ *
+ * It runs BEFORE the release is made active, so the site stays closed (503)
+ * and never mixes old/new files while it runs.
  *
  * Two execution modes, identical checks:
  *  - "child": deploy/probe/health.php is spawned in a separate PHP CLI process
@@ -51,6 +64,13 @@ final class HealthProbe
             'db_connected' => false,
             'db_query_ok' => false,
             'db_tables_ok' => false,
+            'schema_contract_status' => 'not_checked',
+            'schema_contract_sha256' => null,
+            'schema_sql_status' => 'not_checked',
+            'schema_contract_ok' => false,
+            'schema_checked' => 0,
+            'schema_missing' => [],
+            'schema_error' => null,
             'warnings' => [],
             'elapsed_ms' => 0,
             'error' => null,
@@ -156,6 +176,33 @@ final class HealthProbe
             if (defined($name) && constant($name) !== $value) {
                 return $failFast('probe_constant_conflict');
             }
+        }
+
+        // ---- Release schema contract (static validation, before any app
+        //      code runs) ------------------------------------------------------
+        // The release's own schema declarations are read from the verified
+        // release directory: database/schema.sql (required in every release)
+        // and database/schema-contract.json (optional; its digest must match
+        // the manifest). An invalid contract or unparseable schema.sql fails
+        // health immediately; the live database comparison happens after the
+        // render, using the app's own connection. The status is recorded on
+        // $state['result'] so an app abort still reports it.
+        $contract = SchemaContract::loadFromRelease($releaseRoot);
+        $state['result']['schema_contract_status'] = $contract['status'];
+        if ($contract['status'] === 'invalid') {
+            $state['result']['schema_error'] = 'contract_' . (string) $contract['error'];
+            return $failFast('schema_contract_invalid');
+        }
+        if ($contract['status'] === 'present' && is_array($contract['contract'])) {
+            $state['result']['schema_contract_sha256'] = $contract['contract']['sha256'] ?? null;
+        }
+        $rawSchema = @file_get_contents($releaseRoot . '/' . SchemaContract::SCHEMA_PATH);
+        $parsedSchema = is_string($rawSchema) && $rawSchema !== ''
+            ? SchemaContract::parseSchemaSql($rawSchema)
+            : ['ok' => false, 'error' => 'schema.sql is missing or unreadable', 'tables' => []];
+        if (!$parsedSchema['ok']) {
+            $state['result']['schema_error'] = 'schema_sql_unparseable: ' . (string) $parsedSchema['error'];
+            return $failFast('schema_sql_invalid');
         }
 
         error_reporting(E_ALL);
@@ -271,6 +318,19 @@ final class HealthProbe
                         }
                     }
                     $result['db_tables_ok'] = $tablesOk;
+                    if ($result['db_connected'] && $result['db_query_ok']) {
+                        $schema = SchemaContract::evaluateRelease($releaseRoot, $pdo);
+                        $result['schema_contract_status'] = $schema['contract_status'];
+                        $result['schema_contract_sha256'] = $schema['contract_sha256'];
+                        $result['schema_sql_status'] = $schema['schema_sql_status'];
+                        $result['schema_contract_ok'] = $schema['ok'];
+                        $result['schema_checked'] = $schema['checked'];
+                        $result['schema_missing'] = $schema['missing'];
+                        $result['schema_error'] = $schema['error'];
+                        if (!$schema['ok'] && $result['error'] === null) {
+                            $result['error'] = $schema['reason'];
+                        }
+                    }
                 } else {
                     $result['error'] = 'database_unavailable';
                 }
@@ -279,6 +339,15 @@ final class HealthProbe
             }
         } else {
             $result['error'] = 'database_class_missing';
+        }
+        if ($result['error'] === 'database_error' || $result['error'] === 'database_class_missing'
+            || $result['error'] === 'database_unavailable') {
+            // The schema requirements could not be evaluated because there was
+            // no usable connection; still report the contract's declared status.
+            $result['schema_contract_status'] = $contract['status'];
+            if ($contract['status'] === 'present' || $result['schema_sql_status'] === 'ok') {
+                $result['schema_error'] = 'database_unavailable_for_schema_check';
+            }
         }
 
         // Close any session the app opened and remove our isolated store.
@@ -323,7 +392,8 @@ final class HealthProbe
                 && $result['config_source_ok'] === true
                 && $result['db_connected'] === true
                 && $result['db_query_ok'] === true
-                && $result['db_tables_ok'] === true;
+                && $result['db_tables_ok'] === true
+                && $result['schema_contract_ok'] === true;
             if (!$result['ok']) {
                 $result['error'] = 'health_checks_failed';
             }

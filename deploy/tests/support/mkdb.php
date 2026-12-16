@@ -47,7 +47,9 @@ foreach ($statements as $statement) {
             continue;
         }
         $line = preg_replace('/\bAUTO_INCREMENT\b/i', '', $line) ?? $line;
-        $line = preg_replace('/\bUNSIGNED\b/i', '', $line) ?? $line;
+        // Keep UNSIGNED: SQLite stores it as part of the declared type name, so
+        // the fixture reports "BIGINT UNSIGNED" exactly like MySQL's COLUMN_TYPE
+        // and the schema contract checks run the same comparison as production.
         $line = preg_replace('/\bENUM\s*\([^)]*\)/i', 'TEXT', $line) ?? $line;
         $line = preg_replace('/\bJSON\b/i', 'TEXT', $line) ?? $line;
         $line = preg_replace('/\bON UPDATE CURRENT_TIMESTAMP\b/i', '', $line) ?? $line;
