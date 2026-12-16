@@ -55,3 +55,8 @@ jobs:
           grep -q 'schema_check_failed' "$d/precutover.log"
           grep -q 'inventory_version: column missing' "$d/precutover.log"
           test ! -e "$root/state/state.json"
+          rm "$d/.precutover-once.lock"
+          printf '\n// modified\n' >> "$d/gisoo-ahvaz-$s/deploy/lib/SchemaContract.php"
+          php "$d/preflight.php" && exit 1
+          grep -q 'tool_integrity_failed' "$d/precutover.log"
+          test ! -e "$root/state/state.json"
