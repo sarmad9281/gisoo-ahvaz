@@ -296,6 +296,99 @@ final class AdminController extends Controller
         } catch (Throwable $e) { $this->unavailable($e,'Coupon deletion failed'); }
     }
 
+    public function homepage(): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $tab=$_GET['tab']??'banners'; if (!is_string($tab) || !in_array($tab,['banners','highlights','deals'],true)) $tab='banners';
+            $rows=match($tab) { 'highlights'=>HomepageAdmin::allHighlights($pdo), 'deals'=>HomepageAdmin::allDeals($pdo), default=>HomepageAdmin::allBanners($pdo) };
+            $notice=$_SESSION['_admin_notice']??null; unset($_SESSION['_admin_notice']);
+            $this->renderPage('homepage',compact('tab','rows','notice')+['title'=>'محتوای صفحه اصلی']);
+        } catch (Throwable $e) { $this->unavailable($e,'Homepage unavailable'); }
+    }
+    private function homepageForm(string $type,string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        $id=filter_var($rawId,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]); if ($id===false) { http_response_code(404); return; }
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $defaults=['id'=>0,'title'=>'','subtitle'=>'','link'=>'','position'=>'hero','sort_order'=>0,'is_active'=>1,'starts_at'=>null,'ends_at'=>null,'product_id'=>0];
+            $item=$id ? match($type) { 'banners'=>HomepageAdmin::findBanner($pdo,$id), 'highlights'=>HomepageAdmin::findHighlight($pdo,$id), 'deals'=>HomepageAdmin::findDeal($pdo,$id) } : $defaults;
+            if (!$item) { http_response_code(404); return; }
+            $notice=$_SESSION['_admin_notice']??null; unset($_SESSION['_admin_notice']);
+            $data=['title'=>'محتوای صفحه اصلی','item'=>$item,'notice'=>$notice,'serverNow'=>HomepageAdmin::serverNow($pdo),'stories'=>$type==='highlights' && $id ? HomepageAdmin::storiesForHighlight($pdo,$id) : [],'products'=>$type==='deals' ? HomepageAdmin::productOptionsForDeals($pdo) : []];
+            $this->renderPage(match($type) { 'banners'=>'homepage-banner-form','highlights'=>'homepage-highlight-form','deals'=>'homepage-deal-form' },$data);
+        } catch (Throwable $e) { $this->unavailable($e,'Homepage form unavailable'); }
+    }
+    public function bannerForm(string $id='0'): void { $this->homepageForm('banners',$id); }
+    public function highlightForm(string $id='0'): void { $this->homepageForm('highlights',$id); }
+    public function dealForm(string $id='0'): void { $this->homepageForm('deals',$id); }
+    private function homepageUpload(string $key,bool $required): ?string
+    {
+        $file=$_FILES[$key]??null;
+        if ($file===null || (is_array($file) && ($file['error']??null)===UPLOAD_ERR_NO_FILE)) { if ($required) throw new DomainException('انتخاب تصویر الزامی است.'); return null; }
+        if (!is_array($file) || ($file['error']??null)!==UPLOAD_ERR_OK || !is_string($file['tmp_name']??null) || !is_uploaded_file($file['tmp_name'])) throw new DomainException('تصویر معتبر با حجم حداکثر ۵ مگابایت انتخاب کنید.');
+        try { return ProductImageStorage::encodeUploadedTemp($file['tmp_name']); } catch (RuntimeException $e) { throw new DomainException($e->getMessage(),0,$e); }
+    }
+    private function homepageSave(string $type): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); return; }
+        $id=filter_var($_POST['id']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]); if ($id===false) { http_response_code(404); return; }
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            if ($type==='banners') HomepageAdmin::saveBanner($pdo,$_POST,$this->homepageUpload('image',!$id));
+            elseif ($type==='highlights') HomepageAdmin::saveHighlight($pdo,$_POST,$this->homepageUpload('cover_image',!$id));
+            else HomepageAdmin::saveDeal($pdo,$_POST);
+            $_SESSION['_admin_notice']='تغییرات ذخیره شد.'; redirect('/admin/homepage?tab='.$type);
+        } catch (DomainException $e) { $_SESSION['_admin_notice']=$e->getMessage(); redirect('/admin/homepage/'.$type.'/'.($id?:'new')); }
+        catch (Throwable $e) { $this->unavailable($e,'Homepage save failed'); }
+    }
+    public function saveBanner(): void { $this->homepageSave('banners'); }
+    public function saveHighlight(): void { $this->homepageSave('highlights'); }
+    public function saveDeal(): void { $this->homepageSave('deals'); }
+    private function homepageAction(string $type,string $action,string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); return; }
+        $id=filter_var($rawId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]); if (!$id) { http_response_code(404); return; }
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $method=$action.match($type) { 'banners'=>'Banner','highlights'=>'Highlight','deals'=>'Deal' };
+            $result=HomepageAdmin::$method($pdo,$id); if ($result===null || ($action==='delete' && !$result)) { http_response_code(404); return; }
+            $_SESSION['_admin_notice']='تغییرات انجام شد.'; redirect('/admin/homepage?tab='.$type);
+        } catch (Throwable $e) { $this->unavailable($e,'Homepage action failed'); }
+    }
+    public function toggleBannerActive(string $id): void { $this->homepageAction('banners','toggle',$id); }
+    public function deleteBanner(string $id): void { $this->homepageAction('banners','delete',$id); }
+    public function toggleHighlightActive(string $id): void { $this->homepageAction('highlights','toggle',$id); }
+    public function deleteHighlight(string $id): void { $this->homepageAction('highlights','delete',$id); }
+    public function toggleDealActive(string $id): void { $this->homepageAction('deals','toggle',$id); }
+    public function deleteDeal(string $id): void { $this->homepageAction('deals','delete',$id); }
+    public function addHighlightStory(string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); return; }
+        $id=filter_var($rawId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]); if (!$id) { http_response_code(404); return; }
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $alt=HomepageAdmin::normalizeText($_POST['alt_text']??null,0,255,'متن جایگزین معتبر نیست.',false); $sort=HomepageAdmin::normalizeSortOrder($_POST['sort_order']??0);
+            $path=$this->homepageUpload('story_image',true); HomepageAdmin::addStory($pdo,$id,$path,$alt,$sort);
+            $_SESSION['_admin_notice']='اسلاید اضافه شد.';
+        } catch (DomainException $e) { $_SESSION['_admin_notice']=$e->getMessage(); }
+        catch (Throwable $e) { $this->unavailable($e,'Story save failed'); return; }
+        redirect('/admin/homepage/highlights/'.$id);
+    }
+    public function deleteHighlightStory(string $rawId,string $rawStoryId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); return; }
+        $id=filter_var($rawId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]); $storyId=filter_var($rawStoryId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]); if (!$id || !$storyId) { http_response_code(404); return; }
+        try { $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable'); if (!HomepageAdmin::deleteStory($pdo,$id,$storyId)) { http_response_code(404); return; } $_SESSION['_admin_notice']='اسلاید حذف شد.'; redirect('/admin/homepage/highlights/'.$id); }
+        catch (Throwable $e) { $this->unavailable($e,'Story deletion failed'); }
+    }
+
     public function users(): void
     {
         $this->privateHeaders(); if (!$this->requireAdmin()) return;

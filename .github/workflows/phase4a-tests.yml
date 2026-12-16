@@ -104,6 +104,7 @@ jobs:
           run_test tests/integration/phase4c-receipts-admin.php
           run_test tests/integration/phase4d-admin.php
           run_test tests/integration/phase4d-coupons.php
+          run_test tests/integration/phase4d-homepage.php
 
       - name: Create ephemeral admin configuration
         run: php tests/support/create-ci-config.php
