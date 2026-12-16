@@ -69,16 +69,22 @@ if ($requestedOgUrl === false) {
 <body class="storefront<?= $supportFabVisible ? ' has-support-fab' : '' ?>">
     <?php require __DIR__ . '/../partials/header.php'; ?>
 
-    <main class="main">
-        <div class="container">
-            <?php if ($flash !== null && !(str_ends_with((string)$file, '/pages/checkout.php') && ($checkoutStep ?? 1) === 2)): ?>
-                <div class="flash flash--<?= e($flash['type']) ?>" role="status">
+    <div class="toast-region" data-toast-region aria-live="polite" aria-atomic="true">
+        <?php if ($flash !== null && !(str_ends_with((string)$file, '/pages/checkout.php') && ($checkoutStep ?? 1) === 2)): ?>
+            <?php $flashType = ($flash['type'] ?? '') === 'error' ? 'error' : 'success'; ?>
+            <div class="flash flash--<?= $flashType ?>" role="<?= $flashType === 'error' ? 'alert' : 'status' ?>" data-flash-toast>
+                <?php if ($flashType === 'error'): ?>
+                    <svg class="flash__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <?php else: ?>
                     <svg class="flash__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-                    <span><?= e($flash['message']) ?></span>
-                </div>
-            <?php endif; ?>
-        </div>
+                <?php endif; ?>
+                <span class="flash__text"><?= e((string) ($flash['message'] ?? '')) ?></span>
+                <button type="button" class="flash__close" data-flash-close aria-label="بستن پیام">×</button>
+            </div>
+        <?php endif; ?>
+    </div>
 
+    <main class="main">
         <?php require $file; ?>
     </main>
 

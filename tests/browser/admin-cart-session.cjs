@@ -21,14 +21,23 @@ const { chromium } = require('playwright');
     await page.goto(productUrl, { waitUntil: 'networkidle' });
     await page.locator('form.add-to-cart button[type="submit"]').first().waitFor();
     const originalCustomerToken = await page.locator('form.add-to-cart input[name="_token"]').first().inputValue();
-    await page.locator('form.add-to-cart button[type="submit"]').first().click();
-    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => window.scrollTo(0, 120));
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes('/cart/add') && r.request().method() === 'POST' && r.status() === 200),
+      page.locator('form.add-to-cart button[type="submit"]').first().click(),
+    ]);
+    assert.equal(page.url(), productUrl, 'AJAX add-to-cart must keep the shopper on the current page without redirecting.');
+    await page.locator('[data-toast-region] [data-flash-toast]').first().waitFor({ state: 'visible' });
     await page.goto(`${base}/product/dior-sauvage`, { waitUntil: 'networkidle' });
-    await page.locator('form.add-to-cart button[type="submit"]').first().click();
-    await page.waitForLoadState('networkidle');
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes('/cart/add') && r.request().method() === 'POST' && r.status() === 200),
+      page.locator('form.add-to-cart button[type="submit"]').first().click(),
+    ]);
     await page.goto(`${base}/product/chanel-coco-mademoiselle`, { waitUntil: 'networkidle' });
-    await page.locator('form.add-to-cart button[type="submit"]').first().click();
-    await page.waitForLoadState('networkidle');
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes('/cart/add') && r.request().method() === 'POST' && r.status() === 200),
+      page.locator('form.add-to-cart button[type="submit"]').first().click(),
+    ]);
     await page.goto(`${base}/cart`, { waitUntil: 'networkidle' });
     assert.match(await page.locator('body').innerText(), /ادکلن زنانه لانکوم لا وی است بل/);
     assert.match(await page.locator('body').innerText(), /۳ کالا در سبد شما/);
@@ -37,6 +46,7 @@ const { chromium } = require('playwright');
     const getSessionId = async () => {
       const cookie = (await context.cookies(base)).find(item => item.name === cookieName);
       assert.ok(cookie && cookie.value, 'PHP session cookie is missing.');
+      assert.ok(cookie.expires > Math.floor(Date.now() / 1000) + 20 * 86400, 'PHP session cookie should have a persistent multi-week lifetime.');
       return cookie.value;
     };
     const guestSession = await getSessionId();
@@ -437,6 +447,14 @@ const { chromium } = require('playwright');
       await page.locator('input[name="card_number"]').fill('1234567890123456'); await page.locator('input[name="card_owner"]').fill('Test Owner');
       await Promise.all([page.waitForResponse(response => response.url() === `${base}/admin/settings` && response.request().method() === 'POST'),page.locator('form[action="/admin/settings"] button[type="submit"]').click()]);
       await page.goto(`${base}/checkout`, {waitUntil:'networkidle'});
+      const mobileBoxes = await page.evaluate(() => {
+        const s = document.querySelector('.checkout-summary')?.getBoundingClientRect();
+        const m = document.querySelector('.checkout-main-col')?.getBoundingClientRect();
+        return { s: s ? { x: s.x, w: s.width } : null, m: m ? { x: m.x, w: m.width } : null, sw: document.documentElement.scrollWidth, iw: window.innerWidth };
+      });
+      assert.ok(mobileBoxes.sw <= mobileBoxes.iw + 1, 'Active checkout must fit 390px without horizontal overflow.');
+      assert.ok(mobileBoxes.s && mobileBoxes.s.x >= 12 && mobileBoxes.s.w >= 340, `Checkout summary should span full mobile width with padding (got ${JSON.stringify(mobileBoxes.s)}).`);
+      assert.ok(mobileBoxes.m && mobileBoxes.m.x >= 12 && mobileBoxes.m.w >= 340, `Checkout form should span full mobile width with padding (got ${JSON.stringify(mobileBoxes.m)}).`);
       const shipping=page.locator('[data-shipping-form]'); await page.locator('[data-delivery="ahvaz"]').click();
       assert.equal(await shipping.locator('[name="city"]').inputValue(),'اهواز'); assert.equal(await shipping.locator('[name="postal_code"]').getAttribute('required'),'');
       if (!(await shipping.locator('[data-recipient-details]').evaluate(el => el.open))) await shipping.locator('[data-recipient-details] summary').click();

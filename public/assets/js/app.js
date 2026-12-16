@@ -333,6 +333,199 @@
         thumb.classList.add('is-active');
     }));
 
+    // Floating top toast notifications (auto-dismiss after 3 seconds).
+    const toastRegion = $('[data-toast-region]');
+    const TOAST_DURATION_MS = 3000;
+    const dismissToast = (toast) => {
+        if (!toast || toast.dataset.dismissed === '1') return;
+        toast.dataset.dismissed = '1';
+        if (toast._dismissTimer) {
+            window.clearTimeout(toast._dismissTimer);
+            toast._dismissTimer = 0;
+        }
+        if (prefersReducedMotion) {
+            toast.remove();
+            return;
+        }
+        toast.classList.add('is-leaving');
+        window.setTimeout(() => toast.remove(), 240);
+    };
+    const bindToast = (toast) => {
+        $('[data-flash-close]', toast)?.addEventListener('click', () => dismissToast(toast));
+        toast._dismissTimer = window.setTimeout(() => dismissToast(toast), TOAST_DURATION_MS);
+    };
+    const buildToastIcon = (isError) => {
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('class', 'flash__icon');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.setAttribute('aria-hidden', 'true');
+        if (isError) {
+            const c = document.createElementNS(ns, 'circle');
+            c.setAttribute('cx', '12'); c.setAttribute('cy', '12'); c.setAttribute('r', '10');
+            const l1 = document.createElementNS(ns, 'line');
+            l1.setAttribute('x1', '12'); l1.setAttribute('y1', '8'); l1.setAttribute('x2', '12'); l1.setAttribute('y2', '12');
+            const l2 = document.createElementNS(ns, 'line');
+            l2.setAttribute('x1', '12'); l2.setAttribute('y1', '16'); l2.setAttribute('x2', '12.01'); l2.setAttribute('y2', '16');
+            svg.append(c, l1, l2);
+        } else {
+            const p = document.createElementNS(ns, 'path');
+            p.setAttribute('d', 'M22 11.08V12a10 10 0 1 1-5.93-9.14');
+            const pl = document.createElementNS(ns, 'polyline');
+            pl.setAttribute('points', '22 4 12 14.01 9 11.01');
+            svg.append(p, pl);
+        }
+        return svg;
+    };
+    const showToast = (message, type = 'success') => {
+        if (!toastRegion || !message) return;
+        const safeType = type === 'error' ? 'error' : 'success';
+        while (toastRegion.children.length >= 2) {
+            dismissToast(toastRegion.firstElementChild);
+            if (toastRegion.children.length >= 2) toastRegion.firstElementChild?.remove();
+        }
+        const toast = document.createElement('div');
+        toast.className = `flash flash--${safeType}`;
+        toast.setAttribute('role', safeType === 'error' ? 'alert' : 'status');
+        toast.dataset.flashToast = '';
+        const text = document.createElement('span');
+        text.className = 'flash__text';
+        text.textContent = String(message);
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'flash__close';
+        close.dataset.flashClose = '';
+        close.setAttribute('aria-label', 'بستن پیام');
+        close.textContent = '×';
+        toast.append(buildToastIcon(safeType === 'error'), text, close);
+        toastRegion.append(toast);
+        bindToast(toast);
+    };
+    if (toastRegion) {
+        $$('[data-flash-toast]', toastRegion).forEach(bindToast);
+    }
+
+    // Progressive AJAX add-to-cart (keeps scroll position, updates badge, shows toast).
+    const updateCartBadges = (count) => {
+        const total = Math.max(0, Number.parseInt(String(count), 10) || 0);
+        $$('[data-cart-badge-wrap]').forEach((wrap) => {
+            let badge = $('[data-cart-badge]', wrap);
+            if (total > 0) {
+                if (!badge) {
+                    badge = document.createElement('span');
+                    badge.className = 'bottom-nav__badge';
+                    badge.dataset.cartBadge = '';
+                    wrap.append(badge);
+                }
+                badge.textContent = persianDigits(total);
+                badge.classList.remove('is-bumped');
+                void badge.offsetWidth;
+                badge.classList.add('is-bumped');
+            } else if (badge) {
+                badge.remove();
+            }
+        });
+    };
+    document.addEventListener('submit', async (event) => {
+        const form = event.target instanceof HTMLFormElement ? event.target : null;
+        if (!form) return;
+
+        if (form.matches('form[data-ajax-cart]')) {
+            if (form.dataset.submitting === '1') {
+                event.preventDefault();
+                return;
+            }
+            event.preventDefault();
+            form.dataset.submitting = '1';
+            const submitBtn = $('button[type="submit"]', form);
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.classList.add('is-busy');
+            }
+            try {
+                const response = await fetch(form.action, {
+                    method: 'POST',
+                    body: new FormData(form),
+                    credentials: 'same-origin',
+                    headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                });
+                const contentType = response.headers.get('content-type') || '';
+                if (!contentType.includes('application/json')) {
+                    window.location.reload();
+                    return;
+                }
+                const data = await response.json();
+                if (typeof data.count === 'number') updateCartBadges(data.count);
+                showToast(
+                    data.message || (data.ok ? 'محصول به سبد خرید اضافه شد.' : 'سبد خرید به‌روزرسانی نشد.'),
+                    data.type || (data.ok ? 'success' : 'error')
+                );
+            } catch (_) {
+                showToast('ارتباط با سرور برقرار نشد. لطفاً دوباره تلاش کنید.', 'error');
+            } finally {
+                delete form.dataset.submitting;
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.classList.remove('is-busy');
+                }
+            }
+            return;
+        }
+
+        if (form.matches('form.wishlist-toggle-form') && !/\/wishlist\/?$/.test(window.location.pathname)) {
+            if (form.dataset.submitting === '1') {
+                event.preventDefault();
+                return;
+            }
+            event.preventDefault();
+            form.dataset.submitting = '1';
+            const submitBtn = $('button[type="submit"]', form);
+            if (submitBtn) submitBtn.disabled = true;
+            try {
+                const response = await fetch(form.action, {
+                    method: 'POST',
+                    body: new FormData(form),
+                    credentials: 'same-origin',
+                    headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                });
+                const contentType = response.headers.get('content-type') || '';
+                if (!contentType.includes('application/json')) {
+                    window.location.reload();
+                    return;
+                }
+                const data = await response.json();
+                if (data.redirect) {
+                    window.location.href = data.redirect;
+                    return;
+                }
+                if (data.ok && typeof data.saved === 'boolean') {
+                    const pid = String(data.product_id || form.elements.product_id?.value || '');
+                    const label = data.saved ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها';
+                    $$('form.wishlist-toggle-form').forEach((otherForm) => {
+                        if (String(otherForm.elements.product_id?.value || '') !== pid) return;
+                        const btn = $('button.wishlist-toggle', otherForm);
+                        if (!btn) return;
+                        btn.classList.toggle('is-saved', data.saved);
+                        btn.setAttribute('aria-pressed', String(data.saved));
+                        btn.setAttribute('aria-label', label);
+                        btn.setAttribute('title', label);
+                    });
+                }
+                showToast(data.message || 'تغییرات ذخیره نشد.', data.type || (data.ok ? 'success' : 'error'));
+            } catch (_) {
+                showToast('ارتباط با سرور برقرار نشد. لطفاً دوباره تلاش کنید.', 'error');
+            } finally {
+                delete form.dataset.submitting;
+                if (submitBtn) submitBtn.disabled = false;
+            }
+        }
+    });
+
     // Reveal animations are progressive enhancement; content stays visible without JS.
     const revealItems = $$('.reveal');
     if ('IntersectionObserver' in window) {

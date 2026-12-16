@@ -23,9 +23,9 @@ $accountTabHref = !empty($_SESSION['user_id']) ? '/account' : '/auth?return_to=%
         <span>دسته‌بندی‌ها</span>
     </a>
     <a class="bottom-nav__item <?= $isCartTab ? 'is-active' : '' ?>" href="<?= e(url('/cart')) ?>" <?= $isCartTab ? 'aria-current="page"' : '' ?>>
-        <span class="bottom-nav__icon-wrap">
+        <span class="bottom-nav__icon-wrap" data-cart-badge-wrap>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.2 10.2a2 2 0 0 0 2 1.6h8.2a2 2 0 0 0 1.9-1.4L21 8H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>
-            <?php if ($cartCount > 0): ?><span class="bottom-nav__badge"><?= fa_num($cartCount) ?></span><?php endif; ?>
+            <?php if ($cartCount > 0): ?><span class="bottom-nav__badge" data-cart-badge><?= fa_num($cartCount) ?></span><?php endif; ?>
         </span>
         <span>سبد خرید</span>
     </a>

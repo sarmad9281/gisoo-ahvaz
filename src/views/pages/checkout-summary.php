@@ -7,7 +7,10 @@ $summaryTotal = max(0, $subtotal - $summaryDiscount + ($summaryShipping ?? 0));
     <details class="checkout-summary-details">
         <summary>
             <span>خلاصه سفارش <small>(<?= e(fa_num(count($items))) ?> قلم)</small></span>
-            <strong data-live-total><?= e(toman($summaryTotal)) ?></strong>
+            <span class="checkout-summary-details__meta">
+                <strong data-live-total><?= e(toman($summaryTotal)) ?></strong>
+                <svg class="checkout-summary-details__chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </span>
         </summary>
         <div class="checkout-summary__body">
             <div class="checkout-summary__items">
