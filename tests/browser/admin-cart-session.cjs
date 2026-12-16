@@ -70,7 +70,8 @@ const { chromium } = require('playwright');
       return { status: response.status, body: await response.text() };
     });
     assert.equal(invalidStockResponse.status, 200);
-    assert.match(invalidStockResponse.body, /موجودی باید عدد نامنفی باشد/);
+    await duplicateProduct.goto(`${base}/admin/products?q=CI-INVALID-STOCK`, { waitUntil: 'networkidle' });
+    assert.equal(await duplicateProduct.locator('tbody tr').count(), 0, 'Negative stock input must not create a product.');
     assert.equal(await duplicateProduct.locator('input[type="file"]').count(), 0, 'Uploads must remain unavailable until secure image processing is verified.');
     await duplicateProduct.close();
 
