@@ -18,12 +18,14 @@
     <?php endif; ?>
     <?php if (isset($errors['card_action'])): ?><p class="admin-error" role="alert"><?= e($errors['card_action']) ?></p><?php endif; ?>
     <?php if (isset($errors['card_pair'])): ?><p class="admin-error" role="alert"><?= e($errors['card_pair']) ?></p><?php endif; ?>
-    <p class="admin-hint">اگر سفارش کارت‌به‌کارت ثبت‌شده‌ای وجود داشته باشد، تغییر یا پاک‌کردن کارت و نام به‌صورت تراکنشی رد می‌شود. هزینه‌های ارسال مستقل‌اند. شماره کامل کارت در این صفحه نمایش داده نمی‌شود.</p>
+    <p class="admin-hint">تغییر کارت برای سفارش‌های جدید اثری ندارد؛ سفارش‌های قدیمی باز بدون اطلاعات کارت ذخیره‌شده مانع تغییر کارت هستند. شماره کامل کارت در این صفحه نمایش داده نمی‌شود.</p>
 </section>
 <section class="admin-card">
     <form class="admin-form" method="post" action="<?= e(url('/admin/settings')) ?>">
         <?= admin_csrf_field() ?>
-        <h2>مقادیر قابل ذخیره</h2>
+        <h2>تنظیمات فروش</h2>
+        <label class="admin-radio"><input type="checkbox" name="sales_enabled" value="1" <?= !empty($salesEnabled) ? 'checked' : '' ?>> فعال‌بودن ثبت سفارش و فروش در فروشگاه</label>
+        <?php if (isset($errors['sales_enabled'])): ?><div class="admin-error" role="alert"><?= e($errors['sales_enabled']) ?></div><?php endif; ?>
         <fieldset style="border:0;padding:0;margin:0">
             <legend class="admin-label">رفتار اطلاعات کارت</legend>
             <label class="admin-radio"><input type="radio" name="card_action" value="keep" <?= $cardAction === 'keep' ? 'checked' : '' ?>> <span><strong>حفظ اطلاعات فعلی</strong><br><span class="admin-hint">شماره کارت و نام ذخیره‌شده بدون تغییر می‌مانند.</span></span></label>
@@ -50,7 +52,7 @@
             </div>
         </div>
         <p class="admin-hint">هزینه‌ها عدد صحیح نامنفی هستند؛ صفر مجاز است و سقف هر مورد ۱٬۰۰۰٬۰۰۰٬۰۰۰ تومان است.</p>
-        <div class="admin-actions"><button class="admin-button" type="submit">ذخیره اتمی تنظیمات</button><a class="admin-button admin-button--quiet" href="<?= e(url('/admin')) ?>">بازگشت</a></div>
+        <div class="admin-actions"><button class="admin-button" type="submit">ذخیره تنظیمات</button><a class="admin-button admin-button--quiet" href="<?= e(url('/admin')) ?>">بازگشت</a></div>
     </form>
 </section>
 <section class="admin-card"><form method="post" action="<?= e(url('/admin/logout')) ?>"><?= admin_csrf_field() ?><button class="admin-button admin-button--quiet" type="submit">خروج امن</button></form></section>

@@ -52,6 +52,7 @@ function config(string $key, mixed $default = null): mixed
 require dirname(__DIR__, 2) . '/src/models/SettingsOrderLock.php';
 require dirname(__DIR__, 2) . '/src/models/Setting.php';
 require dirname(__DIR__, 2) . '/src/models/Checkout.php';
+require dirname(__DIR__, 2) . '/src/sample_data.php';
 
 $readiness = Checkout::cardTransferReady();
 if (Checkout::salesEnabled() || $readiness['ready'] !== false || $readiness['card_number'] !== '' || $readiness['card_owner'] !== '') {
@@ -286,7 +287,7 @@ function testCardFirstThenOrderGate(string $dsn, string $user, string $password,
             @fwrite($childSocket, "attempting:" . (string) $order->query('SELECT CONNECTION_ID()')->fetchColumn() . "\n");
             @fflush($childSocket);
             SettingsOrderLock::acquire($order);
-            if (Checkout::salesEnabled()) {
+            if (Checkout::salesEnabled($order)) {
                 $order->exec("INSERT INTO `orders` (`payment_method`) VALUES ('card_transfer')");
                 throw new RuntimeException('Sales gate unexpectedly allowed an order.');
             }
@@ -343,6 +344,14 @@ function testShippingConfigFallback(string $dsn, string $user, string $password)
     SettingsOrderLock::acquire($pdo);
     $pdo->commit();
     Database::$testConnection = $pdo;
+
+    Setting::invalidateCache();
+    Setting::set('card_number', '1234567890123456');
+    Setting::set('card_owner', 'Test Owner');
+    ensure(!Checkout::salesEnabled() && Checkout::cardTransferReady()['card_number'] === '', 'Sales must default closed even with a card.');
+    Setting::set('sales_enabled', true);
+    ensure(Checkout::salesEnabled(), 'Boolean sales setting did not enable sales.');
+    Setting::set('sales_enabled', false);
 
     // Both keys absent: transactional reads must preserve custom config defaults.
     assertShippingConfigRead($pdo, 'خوزستان', 'اهواز', 140000);

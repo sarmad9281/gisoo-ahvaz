@@ -15,14 +15,14 @@ final class AdminSettingsCardChangeBlockedException extends DomainException
 {
     public function __construct()
     {
-        parent::__construct('تغییر یا پاک‌کردن شماره کارت و نام صاحب آن تا زمانی که سفارش کارت‌به‌کارت ثبت‌شده وجود دارد مجاز نیست. هزینه‌های ارسال را می‌توانید جداگانه ذخیره کنید.');
+        parent::__construct('تغییر یا پاک‌کردن شماره کارت و نام صاحب آن تا زمانی که سفارش قدیمیِ باز بدون اطلاعات کارت ذخیره‌شده وجود دارد مجاز نیست. هزینه‌های ارسال را می‌توانید جداگانه ذخیره کنید.');
     }
 }
 
 /** Transactional storage for the four settings approved in Phase 4A. */
 final class AdminSettings
 {
-    private const KEYS = ['card_number', 'card_owner', 'shipping_ahvaz_cost', 'shipping_post_cost'];
+    private const KEYS = ['card_number', 'card_owner', 'sales_enabled', 'shipping_ahvaz_cost', 'shipping_post_cost'];
     public const MAX_SHIPPING_COST = 1000000000;
 
     /** @return array{card_number:mixed,card_owner:mixed,shipping_ahvaz_cost:mixed,shipping_post_cost:mixed} */
@@ -133,7 +133,15 @@ final class AdminSettings
             $post = 0;
         }
 
+        $salesEnabled = ($input['sales_enabled'] ?? null) === '1' || ($input['sales_enabled'] ?? null) === true;
+        if ($action === 'replace' && $cardNumber === '' && $owner === '' && $errors === []) {
+            $salesEnabled = false;
+        } elseif ($salesEnabled && !self::cardPairConfigured($cardNumber, $owner)) {
+            $errors['sales_enabled'] = 'برای فعال‌کردن فروش، ابتدا شماره کارت و نام صاحب کارت را ثبت کنید.';
+        }
+
         return [[
+            'sales_enabled' => $salesEnabled,
             'card_number' => $cardNumber,
             'card_owner' => $owner,
             'shipping_ahvaz_cost' => $ahvaz,
@@ -154,13 +162,20 @@ final class AdminSettings
         return $cost <= self::MAX_SHIPPING_COST ? $cost : null;
     }
 
-    /** Current/locking read, serialized after the mutex; catches all historical statuses. */
+    /** Block card changes only for open legacy orders without a card snapshot. */
     private static function hasCardTransferOrder(PDO $pdo): bool
     {
-        $stmt = $pdo->query(
-            "SELECT `id` FROM `orders` WHERE `payment_method` = 'card_transfer' ORDER BY `id` ASC LIMIT 1 FOR UPDATE"
-        );
-        return $stmt->fetchColumn() !== false;
+        $stmt = $pdo->prepare("SELECT `id` FROM `orders` WHERE `payment_method` = 'card_transfer'
+            AND `status` = 'awaiting_payment' AND `payment_status` IN ('unpaid','pending','rejected') ORDER BY `id` ASC FOR UPDATE");
+        $stmt->execute();
+        $payment = $pdo->prepare("SELECT `meta_json` FROM `payments` WHERE `order_id` = :id AND `gateway` = 'card_transfer' ORDER BY `id` DESC LIMIT 1 FOR UPDATE");
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $id) {
+            $payment->execute([':id' => $id]);
+            $json = $payment->fetchColumn();
+            $meta = is_string($json) ? json_decode($json, true) : null;
+            if (!is_array($meta) || !isset($meta['card_number']) || !is_string($meta['card_number']) || $meta['card_number'] === '') return true;
+        }
+        return false;
     }
 
     /** @return array{card_number:mixed,card_owner:mixed,shipping_ahvaz_cost:mixed,shipping_post_cost:mixed} */
@@ -182,6 +197,7 @@ final class AdminSettings
         $values = [
             'card_number' => '',
             'card_owner' => '',
+            'sales_enabled' => false,
             'shipping_ahvaz_cost' => config('shipping.ahvaz_cost', 100000),
             'shipping_post_cost' => config('shipping.post_cost', 195000),
         ];

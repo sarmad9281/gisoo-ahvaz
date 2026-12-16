@@ -304,7 +304,7 @@ const { chromium } = require('playwright');
     assert.equal(forgedCategory.status(),404);
 
     await page.goto(`${base}/admin`,  { waitUntil: 'networkidle' });
-    assert.match(await page.locator('body').innerText(), /همیشه بسته است/);
+    assert.match(await page.locator('body').innerText(), /فروش فعلاً بسته است/);
 
     const guestContext = await browser.newContext();
     const guestPage = await guestContext.newPage();

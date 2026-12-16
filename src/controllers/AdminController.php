@@ -148,7 +148,7 @@ final class AdminController extends Controller
         }
         try {
             AdminSettings::save($_POST);
-            $_SESSION['_admin_notice'] = 'تنظیمات ذخیره شد. فروش در این نسخه همچنان بسته است.';
+            $_SESSION['_admin_notice'] = 'تنظیمات ذخیره شد.';
             redirect('/admin/settings');
         } catch (AdminSettingsValidationException $exception) {
             try {
@@ -766,6 +766,7 @@ final class AdminController extends Controller
             'cardConfigured' => AdminSettings::cardPairConfigured($values['card_number'] ?? '', $values['card_owner'] ?? ''),
             'currentCardOwner' => is_string($values['card_owner'] ?? null) ? $values['card_owner'] : '',
             'cardAction' => ($old['card_action'] ?? null) === 'replace' ? 'replace' : 'keep',
+            'salesEnabled' => $old !== [] ? (($old['sales_enabled'] ?? null) === '1') : (($values['sales_enabled'] ?? false) === true),
             'shippingAhvaz' => $this->postedDisplay($old, 'shipping_ahvaz_cost', $values['shipping_ahvaz_cost'] ?? ''),
             'shippingPost' => $this->postedDisplay($old, 'shipping_post_cost', $values['shipping_post_cost'] ?? ''),
         ], $status);
@@ -781,6 +782,9 @@ final class AdminController extends Controller
 
     private function renderPage(string $page, array $data, int $status = 200): void
     {
+        if ($page === 'dashboard') {
+            try { $data['salesEnabled'] = Checkout::salesEnabled(); } catch (Throwable) { $data['salesEnabled'] = false; }
+        }
         http_response_code($status);
         extract($data, EXTR_SKIP);
         $file = __DIR__ . '/../views/admin/' . $page . '.php';
