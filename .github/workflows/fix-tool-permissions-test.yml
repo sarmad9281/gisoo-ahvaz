@@ -1,0 +1,45 @@
+name: Tool permissions repair
+on:
+  pull_request:
+    paths:
+      - 'tools/phase4b-fix-tool-permissions.php'
+      - '.github/workflows/fix-tool-permissions-test.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: zip
+      - name: Test repair, lock handling and safe rerun
+        run: |
+          set -euo pipefail
+          php -l tools/phase4b-fix-tool-permissions.php
+          d=/home/gisooahv/domains/gisooahvaz.ir/release-tool
+          s=95c928bfa516d0aa269e7610b3dee81c0508c235
+          sudo mkdir -p "$d" && sudo chown -R "$(id -u):$(id -g)" /home/gisooahv
+          curl -fsSL "https://codeload.github.com/sarmad9281/gisoo-ahvaz/zip/$s" -o "$d/gisoo-ahvaz-$s.zip"
+          unzip -q "$d/gisoo-ahvaz-$s.zip" -d "$d"
+          chmod 755 "$d" "$d/gisoo-ahvaz-$s"
+          chmod -R 777 "$d/gisoo-ahvaz-$s/deploy"
+          cp tools/phase4b-capabilities-once.php "$d/phase4b-capabilities-once.php"
+          cp tools/phase4b-fix-tool-permissions.php "$d/fix.php"
+          touch "$d/.capabilities-once.lock"
+          php "$d/fix.php" || true
+          grep -q 'Tool copy permissions repaired' "$d/permissions-fix.log"
+          grep -q 'Archive and tool files verified' "$d/capabilities.log"
+          test "$(stat -c %a "$d/gisoo-ahvaz-$s/deploy/gate")" = 755
+          test "$(stat -c %a "$d/gisoo-ahvaz-$s/deploy/release.php")" = 644
+          test ! -f /home/gisooahv/domains/gisooahvaz.ir/state/state.json
+          cp "$d/capabilities.log" /tmp/probe-before
+          php "$d/fix.php"
+          cmp /tmp/probe-before "$d/capabilities.log"
+          rm "$d/.fix-tool-permissions-once.lock"
+          rm "$d/gisoo-ahvaz-$s/deploy/release.php"
+          ln -s /etc/passwd "$d/gisoo-ahvaz-$s/deploy/release.php"
+          php "$d/fix.php" && exit 1
+          grep -q 'Unsafe link or path' "$d/permissions-fix.log"
