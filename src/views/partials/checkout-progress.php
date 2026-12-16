@@ -1,0 +1,2 @@
+<?php $progressStep = $progressStep ?? 1; ?>
+<nav class="checkout-progress" aria-label="مراحل سفارش"><?php foreach ([1=>'نشانی',2=>'واریز و رسید',3=>'ثبت شد!'] as $number=>$label): ?><div class="checkout-progress__item <?= $progressStep >= $number ? 'is-current' : '' ?>"><span><?= e($progressStep > $number || $progressStep === 3 ? '✓' : fa_num($number)) ?></span><b><?= e($label) ?></b></div><?php endforeach; ?></nav>

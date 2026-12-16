@@ -27,6 +27,24 @@ final class Checkout
         return ['ready' => true, 'card_number' => $number, 'card_owner' => trim($owner), 'reason' => null];
     }
 
+    public static function normalizeTrackingCode(mixed $raw): ?string
+    {
+        if ($raw === null || $raw === '') return null;
+        if (!is_string($raw) || preg_match('//u', $raw) !== 1 || preg_match('/[\x00-\x1F\x7F]/u', $raw) || self::length($raw) > 64) throw new DomainException('شماره پیگیری معتبر نیست.');
+        $value = trim(self::normalizeDigits($raw));
+        return $value === '' ? null : $value;
+    }
+
+    public static function currentShippingPreview(int $userId): ?array
+    {
+        $preview = $_SESSION['_checkout_shipping_preview'] ?? null;
+        if (!is_array($preview) || !is_string($preview['token'] ?? null) || !preg_match('/^[a-f0-9]{64}$/D', $preview['token'])) return null;
+        $address = self::shippingPreviewAddress($preview['token'], $userId);
+        $quote = self::shippingPreviewQuote($preview['token'], $userId);
+        if ($address === null || $quote === null || $quote['items'] === []) return null;
+        return ['user_id' => $userId, 'token' => $preview['token'], 'address' => $address, 'quote' => $quote];
+    }
+
     /** Store a validated address snapshot in the server-side session for the confirmation step. */
     public static function rememberShippingPreview(int $userId, array $address, array $quote): string
     {

@@ -66,7 +66,7 @@ if ($requestedOgUrl === false) {
         <link rel="stylesheet" href="<?= e(asset('css/support-fab.css')) ?>">
     <?php endif; ?>
 </head>
-<body<?= $supportFabVisible ? ' class="has-support-fab"' : '' ?>>
+<body class="storefront<?= $supportFabVisible ? ' has-support-fab' : '' ?>">
     <?php require __DIR__ . '/../partials/header.php'; ?>
 
     <main class="main">
@@ -90,5 +90,6 @@ if ($requestedOgUrl === false) {
     <?php require __DIR__ . '/../partials/login-required-modal.php'; ?>
 
     <script src="<?= e(asset('js/app.js')) ?>" defer></script>
+    <?php if (str_ends_with((string)$file, '/pages/checkout.php') || str_ends_with((string)$file, '/pages/order-success.php')): ?><script src="<?= e(asset('js/checkout.js')) ?>" defer></script><?php endif; ?>
 </body>
 </html>

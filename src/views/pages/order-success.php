@@ -4,15 +4,17 @@ $items = is_array($order['items'] ?? null) ? $order['items'] : [];
 $cardTransfer = is_array($cardTransfer ?? null) ? $cardTransfer : ['ready' => false];
 ?>
 <section class="checkout-page container order-success-page">
+    <?php $progressStep=3; require __DIR__ . '/../partials/checkout-progress.php'; ?><p>سفارش و رسیدت ثبت شد!</p>
     <div class="order-success glass-card">
         <span class="order-success__check" aria-hidden="true">✓</span>
         <span class="cart-page__eyebrow">تأیید سفارش</span>
         <h1>سفارش تو ثبت شد</h1>
         <p>کد سفارش</p>
         <strong class="order-success__number" dir="ltr"><?= e($order['order_no'] ?? '') ?></strong>
+        <button type="button" data-copy="<?= e($order['order_no'] ?? '') ?>">کپی کد سفارش</button>
         <?php
         $successStatusText = match ((string) ($order['payment_status'] ?? '')) {
-            'pending' => 'رسید ارسال شده و در انتظار تأیید فروشگاه است',
+            'pending' => 'رسیدت با موفقیت رسید! فروشگاه بررسیش می‌کنه و خیلی زود آماده‌سازی شروع می‌شه.',
             'paid' => 'پرداخت تأیید شده است',
             'rejected' => 'رسید قبلی رد شده؛ لطفاً رسید جدید ارسال کنید',
             default => 'در انتظار واریز و ارسال رسید پرداخت',

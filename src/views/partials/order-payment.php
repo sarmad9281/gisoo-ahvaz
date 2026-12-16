@@ -28,9 +28,9 @@ $buttonClass = $isSuccessPage ? 'btn btn--primary' : 'account-button';
         <form method="post" enctype="multipart/form-data" action="<?= e(url('/account/orders/' . $orderId . '/receipt')) ?>" style="display:grid;gap:12px;max-width:100%;margin-top:14px">
             <?= csrf_field() ?>
             <label style="display:grid;gap:6px;font-weight:700">
-                <span>تصویر رسید (JPEG، PNG یا WebP — حداکثر ۵ مگابایت)</span>
-                <input type="file" name="receipt" accept="image/jpeg,image/png,image/webp" required style="max-width:100%;padding:10px;border:1px solid #ead8df;border-radius:12px;background:#fff">
-            </label>
+                <span>تصویر رسید (JPEG، PNG یا WebP — حداکثر ۱.۵ مگابایت)</span>
+                <input type="file" name="receipt" data-receipt-max-bytes="1572864" accept="image/jpeg,image/png,image/webp" required style="max-width:100%;padding:10px;border:1px solid #ead8df;border-radius:12px;background:#fff">
+            </label><span data-receipt-error role="alert" style="color:#b42342" hidden></span>
             <label style="display:grid;gap:6px;font-weight:700">
                 <span>شماره پیگیری یا چهار رقم آخر کارت (اختیاری)</span>
                 <input type="text" name="tracking_code" maxlength="64" inputmode="numeric" dir="ltr" style="max-width:100%;min-height:44px;padding:10px 12px;border:1px solid #ead8df;border-radius:12px;background:#fff;text-align:left">

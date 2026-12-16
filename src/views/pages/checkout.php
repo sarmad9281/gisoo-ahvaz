@@ -1,70 +1,35 @@
 <?php
-/** @var array<string,mixed> $checkoutSummary */
-$summary = $checkoutSummary ?? ['subtotal' => 0, 'items' => [], 'warnings' => []];
-$items = is_array($summary['items'] ?? null) ? $summary['items'] : [];
-$warnings = is_array($summary['warnings'] ?? null) ? $summary['warnings'] : [];
-$old = is_array($checkoutOld ?? null) ? $checkoutOld : [];
-$errors = is_array($checkoutErrors ?? null) ? $checkoutErrors : [];
-$ready = !empty($cardTransfer['ready']);
-$subtotal = (int) ($summary['subtotal'] ?? 0);
-$fieldError = static fn(string $name): string => isset($errors[$name]) ? '<span class="checkout-error" id="error-' . e($name) . '" role="alert">' . e($errors[$name]) . '</span>' : '';
-$fieldInvalid = static fn(string $name): string => isset($errors[$name]) ? ' aria-invalid="true" aria-describedby="error-' . e($name) . '"' : '';
+$summary=$checkoutSummary??['subtotal'=>0,'items'=>[],'warnings'=>[]]; $items=$summary['items']; $subtotal=(int)$summary['subtotal']; $warnings=$summary['warnings'];
+$old=$checkoutOld??[]; $errors=$checkoutErrors??[]; $ready=!empty($cardTransfer['ready']); $step=$checkoutStep??1; $preview=$checkoutPreview??null; $quote=$preview['quote']??[]; $addr=$preview['address']??[];
+$fieldError=static fn(string $name): string=>isset($errors[$name])?'<span class="checkout-error" role="alert">'.e($errors[$name]).'</span>':'';
+$shipping=$preview ? Checkout::shippingFor($addr['province'],$addr['city']) : ['method'=>'post','label'=>'پست','cost'=>$shippingCosts['post']??0];
 ?>
-<section class="checkout-page container">
-    <header class="checkout-heading">
-        <span class="cart-page__eyebrow">تکمیل خرید</span>
-        <h1>تسویه‌حساب</h1>
-        <p>اطلاعات گیرنده را وارد کن؛ مبلغ نهایی پس از تأیید نشانی نمایش داده می‌شود.</p>
-    </header>
-
-    <?php if ($items === []): ?>
-        <div class="checkout-empty glass-card">
-            <span class="checkout-empty__mark" aria-hidden="true">♡</span>
-            <h2>سبدت خالیه</h2>
-            <p><?= $warnings !== [] ? 'محصولات سبد فعلاً قابل سفارش نیستند؛ می‌توانی محصولات دیگر را ببینی.' : 'برای ادامه‌ی خرید، اول محصولی به سبدت اضافه کن.' ?></p>
-            <?php foreach ($warnings as $warning): ?><p class="checkout-warning"><?= e($warning) ?></p><?php endforeach; ?>
-            <div class="checkout-actions">
-                <a class="btn btn--primary" href="<?= e(url('/products')) ?>">دیدن محصولات</a>
-                <a class="btn btn--outline" href="<?= e(url('/cart')) ?>">دیدن سبد خرید</a>
-            </div>
-        </div>
-    <?php else: ?>
-        <?php if (isset($errors['_form'])): ?><div class="checkout-alert" role="alert"><?= e($errors['_form']) ?></div><?php endif; ?>
-        <?php foreach ($warnings as $warning): ?><div class="checkout-alert checkout-alert--warning" role="status"><?= e($warning) ?> این قلم در جمع سفارش محاسبه نشده است.</div><?php endforeach; ?>
-
-        <?php if (!$ready): ?>
-            <div class="checkout-columns">
-                <section class="checkout-soon glass-card">
-                    <span class="cart-page__eyebrow">پرداخت کارت‌به‌کارت</span>
-                    <h2>به‌زودی</h2>
-                    <p>در حال آماده‌سازی پرداخت هستیم. به‌زودی امکان ثبت سفارش و پرداخت کارت‌به‌کارت فعال می‌شود.</p>
-                    <button class="btn btn--primary checkout-submit" type="button" aria-disabled="true" disabled>ثبت سفارش</button>
-                    <small>تا فعال‌شدن روش پرداخت، سفارش ثبت نمی‌شود.</small>
-                </section>
-                <?php require __DIR__ . '/checkout-summary.php'; ?>
-            </div>
-        <?php else: ?>
-            <div class="checkout-columns checkout-columns--form">
-                <form class="checkout-form glass-card" method="post" action="<?= e(url('/checkout/shipping')) ?>" novalidate>
-                    <?= csrf_field() ?>
-                    <h2>اطلاعات گیرنده و ارسال</h2>
-                    <div class="checkout-field-grid">
-                        <label class="checkout-field"><span>نام گیرنده</span><input name="recipient_name" value="<?= e($old['recipient_name'] ?? '') ?>" autocomplete="name" maxlength="160" required<?= $fieldInvalid('recipient_name') ?>><?= $fieldError('recipient_name') ?></label>
-                        <label class="checkout-field"><span>موبایل گیرنده</span><input type="tel" name="recipient_mobile" value="<?= e($old['recipient_mobile'] ?? '') ?>" inputmode="tel" autocomplete="tel" dir="ltr" maxlength="20" required<?= $fieldInvalid('recipient_mobile') ?>><?= $fieldError('recipient_mobile') ?></label>
-                        <label class="checkout-field"><span>استان</span>
-                            <select name="province" required<?= $fieldInvalid('province') ?>><option value="">انتخاب استان</option><?php foreach ($checkoutProvinces as $province): ?><option value="<?= e($province) ?>" <?= ($old['province'] ?? '') === $province ? 'selected' : '' ?>><?= e($province) ?></option><?php endforeach; ?></select><?= $fieldError('province') ?>
-                        </label>
-                        <label class="checkout-field"><span>شهر</span><input name="city" value="<?= e($old['city'] ?? '') ?>" maxlength="100" required<?= $fieldInvalid('city') ?>><?= $fieldError('city') ?></label>
-                        <label class="checkout-field"><span>کد پستی <small>(الزامی، ۱۰ رقم)</small></span><input name="postal_code" value="<?= e($old['postal_code'] ?? '') ?>" inputmode="numeric" autocomplete="postal-code" dir="ltr" maxlength="20" required<?= $fieldInvalid('postal_code') ?>><?= $fieldError('postal_code') ?></label>
-                        <label class="checkout-field checkout-field--wide"><span>آدرس کامل</span><textarea name="address_line" rows="3" maxlength="500" required<?= $fieldInvalid('address_line') ?>><?= e($old['address_line'] ?? '') ?></textarea><?= $fieldError('address_line') ?></label>
-                        <label class="checkout-field"><span>کد تخفیف <small>(اختیاری)</small></span><input name="coupon_code" dir="ltr" maxlength="40" value="<?= e($old['coupon_code'] ?? '') ?>"<?= $fieldInvalid('coupon_code') ?>><?= $fieldError('coupon_code') ?></label>
-                        <label class="checkout-field checkout-field--wide"><span>یادداشت سفارش <small>(اختیاری)</small></span><textarea name="note" rows="2" maxlength="500"<?= $fieldInvalid('note') ?>><?= e($old['note'] ?? '') ?></textarea><?= $fieldError('note') ?></label>
-                    </div>
-                    <p class="checkout-shipping-note">فقط استان خوزستان و شهر اهواز با پیک ارسال می‌شود؛ سایر شهرها با پست. تغییر شهر پس از نمایش مبلغ، نیازمند محاسبه‌ی دوباره است.</p>
-                    <button class="btn btn--primary checkout-submit" type="submit">ادامه و محاسبه‌ی مبلغ نهایی</button>
-                </form>
-                <?php require __DIR__ . '/checkout-summary.php'; ?>
-            </div>
-        <?php endif; ?>
-    <?php endif; ?>
-</section>
+<section class="checkout-page container" data-checkout data-subtotal="<?= e((string)$subtotal) ?>" data-ahvaz="<?= e((string)($shippingCosts['ahvaz']??0)) ?>" data-post="<?= e((string)($shippingCosts['post']??0)) ?>" data-coupon-url="<?= e(url('/checkout/coupon')) ?>">
+<header class="checkout-heading"><span class="cart-page__eyebrow">تکمیل خرید</span><h1>تسویه‌حساب</h1><p data-step-subtitle><?= $step===2?'یه قدم تا ثبت نهایی و آماده‌سازی بسته‌ت':'فقط بگو بسته‌ت رو کجا بفرستیم' ?></p></header>
+<?php $progressStep=$step; require __DIR__.'/../partials/checkout-progress.php'; ?>
+<?php if (!$items): ?><div class="checkout-empty glass-card"><h2>سبدت خالیه</h2><a class="btn btn--primary" href="<?= e(url('/products')) ?>">دیدن محصولات</a></div>
+<?php elseif (!$ready): ?><div class="checkout-columns"><section class="checkout-soon glass-card"><h2>به‌زودی</h2><p>در حال آماده‌سازی پرداخت هستیم.</p><button class="btn btn--primary checkout-submit" type="button" disabled>ثبت سفارش</button><small>تا فعال‌شدن روش پرداخت، سفارش ثبت نمی‌شود.</small></section><?php require __DIR__.'/checkout-summary.php'; ?></div>
+<?php else: ?>
+<?php foreach ($warnings as $warning): ?><div class="checkout-alert" role="status"><?= e($warning) ?></div><?php endforeach; ?>
+<div class="checkout-columns checkout-columns--form">
+<section data-step-one <?= $step===2?'hidden':'' ?>>
+<form class="checkout-form glass-card" method="post" action="<?= e(url('/checkout/shipping')) ?>" data-shipping-form novalidate><?= csrf_field() ?>
+<h2>اطلاعات گیرنده و ارسال</h2><div class="checkout-delivery"><button type="button" data-delivery="ahvaz">اهواز · پیک <small><?= e(toman((int)$shippingCosts['ahvaz'])) ?></small></button><button type="button" data-delivery="post">سایر شهرها · پست <small><?= e(toman((int)$shippingCosts['post'])) ?></small></button></div>
+<?php if (!empty($savedAddresses)): ?><div class="checkout-saved"><h3>نشانی‌های ذخیره‌شده</h3><?php foreach ($savedAddresses as $saved): ?><button type="button" data-saved-address data-name="<?= e($saved['receiver_name']) ?>" data-mobile="<?= e($saved['receiver_mobile']) ?>" data-province="<?= e($saved['province']) ?>" data-city="<?= e($saved['city']) ?>" data-postal="<?= e($saved['postal_code']??'') ?>" data-address="<?= e($saved['address_line']) ?>"><?= e($saved['receiver_name'].' · '.$saved['city'].' · '.$saved['address_line']) ?></button><?php endforeach; ?></div><?php endif; ?>
+<div class="checkout-field-grid">
+<label class="checkout-field"><span>نام گیرنده</span><input name="recipient_name" value="<?= e($old['recipient_name']??'') ?>" maxlength="160" required><?= $fieldError('recipient_name') ?></label>
+<label class="checkout-field"><span>موبایل گیرنده</span><input name="recipient_mobile" type="tel" dir="ltr" value="<?= e($old['recipient_mobile']??'') ?>" required><?= $fieldError('recipient_mobile') ?></label>
+<label class="checkout-field"><span>استان</span><select name="province" required><option value="">انتخاب استان</option><?php foreach ($checkoutProvinces as $province): ?><option value="<?= e($province) ?>" <?= ($old['province']??'')===$province?'selected':'' ?>><?= e($province) ?></option><?php endforeach; ?></select><?= $fieldError('province') ?></label>
+<label class="checkout-field"><span>شهر</span><input name="city" value="<?= e($old['city']??'') ?>" required><?= $fieldError('city') ?></label>
+<label class="checkout-field"><span>کد پستی (۱۰ رقم، الزامی)</span><input name="postal_code" dir="ltr" inputmode="numeric" maxlength="20" value="<?= e($old['postal_code']??'') ?>" required><?= $fieldError('postal_code') ?></label>
+<label class="checkout-field checkout-field--wide"><span>آدرس کامل</span><textarea name="address_line" rows="2" maxlength="500" required><?= e($old['address_line']??'') ?></textarea><?= $fieldError('address_line') ?></label></div>
+<details <?= !empty($old['coupon_code']) || isset($errors['coupon_code'])?'open':'' ?>><summary>کد تخفیف داری؟</summary><label class="checkout-field"><span>کد تخفیف</span><input name="coupon_code" dir="ltr" maxlength="40" value="<?= e($old['coupon_code']??'') ?>"><?= $fieldError('coupon_code') ?></label><button type="button" data-coupon-apply>اعمال</button> <button type="button" data-coupon-clear>حذف کد</button><p data-coupon-message role="status"></p></details>
+<details <?= !empty($old['note']) || isset($errors['note'])?'open':'' ?>><summary>یادداشت برای سفارش؟ (اختیاری)</summary><textarea name="note" rows="2" maxlength="500"><?= e($old['note']??'') ?></textarea><?= $fieldError('note') ?></details>
+<div data-form-error class="checkout-error" role="alert"><?= e($errors['_form']??'') ?></div><button class="btn btn--primary checkout-submit" type="submit">ادامه به پرداخت</button></form></section>
+<section data-step-two <?= $step!==2?'hidden':'' ?>>
+<div class="glass-card checkout-payment-step"><h2>واریز و ارسال رسید</h2><p data-preview-address><?= e(($addr['recipient_name']??'').' · '.($addr['province']??'').'، '.($addr['city']??'').' · '.($addr['address_line']??'').' · '.$shipping['label']) ?></p><a href="<?= e(url('/checkout?step=1')) ?>" data-edit-address>ویرایش نشانی</a>
+<div class="checkout-total-row"><span>جمع اقلام</span><strong data-preview-subtotal><?= e(toman($subtotal)) ?></strong></div><div class="checkout-total-row"><span>تخفیف</span><strong data-preview-discount><?= e(toman((int)($quote['discount_toman']??0))) ?></strong></div><div class="checkout-total-row"><span>هزینه ارسال</span><strong data-preview-shipping><?= e(toman((int)($quote['shipping_toman']??0))) ?></strong></div><div class="checkout-total-row checkout-total-row--grand"><span>مبلغ نهایی</span><strong data-preview-total><?= e(toman($subtotal-(int)($quote['discount_toman']??0)+(int)($quote['shipping_toman']??0))) ?></strong></div><button type="button" data-copy="<?= e((string)($subtotal-(int)($quote['discount_toman']??0)+(int)($quote['shipping_toman']??0))) ?>" data-copy-total>کپی مبلغ</button>
+<div class="checkout-bank"><span>شماره کارت</span><strong dir="ltr" data-card-number><?= e(trim(chunk_split($cardTransfer['card_number']??'',4,' '))) ?></strong><span data-card-owner><?= e($cardTransfer['card_owner']??'') ?></span><button type="button" data-copy="<?= e($cardTransfer['card_number']??'') ?>" data-copy-card>کپی شماره کارت</button></div><p>سفارش تنها پس از ارسال تصویر رسید ثبت می‌شود (برای کالاهای با موجودی محدود، اولویت با اولین رسید ثبت‌شده است).</p>
+<form method="post" action="<?= e(url('/checkout')) ?>" enctype="multipart/form-data" data-receipt-form><?= csrf_field() ?><input type="hidden" name="preview_token" value="<?= e($preview['token']??'') ?>"><label class="checkout-drop" data-dropzone><span>تصویر رسید (JPEG، PNG یا WebP — حداکثر ۱.۵ مگابایت)</span><input type="file" name="receipt" accept="image/jpeg,image/png,image/webp" required><span>انتخاب یا تغییر تصویر</span></label><p data-upload-error role="alert" class="checkout-error" hidden></p><div data-upload-preview hidden><img alt="پیش‌نمایش رسید" style="max-width:100%;max-height:180px;object-fit:contain"><p data-upload-name></p><strong>رسید آماده ارسال است ✓</strong></div>
+<label class="checkout-field"><span>شماره پیگیری یا چهار رقم آخر کارت (اختیاری)</span><input name="tracking_code" maxlength="64" inputmode="numeric" dir="ltr"></label><button class="btn btn--primary checkout-submit" type="submit">ثبت نهایی سفارش و ارسال رسید</button><p data-upload-hint hidden>ابتدا تصویر رسید واریز را انتخاب کن تا سفارش ثبت شود.</p></form></div></section>
+<?php require __DIR__.'/checkout-summary.php'; ?></div><?php endif; ?></section>

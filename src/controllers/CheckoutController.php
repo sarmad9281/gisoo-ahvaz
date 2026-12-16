@@ -14,174 +14,102 @@ final class CheckoutController extends Controller
 
     public function index(): void
     {
-        $userId = $this->sessionUserId();
-        if ($userId === null) {
-            redirect('/auth?return_to=%2Fcheckout');
-        }
+        header('Cache-Control: private, no-store, max-age=0');
+        $userId=$this->sessionUserId(); if ($userId===null) redirect('/auth?return_to=%2Fcheckout');
         try {
-            if (Database::connection() === null) {
-                throw new RuntimeException('Checkout database unavailable.');
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('Database unavailable');
+            $user=User::findActiveCustomerById($userId); if (!$user) redirect('/auth?return_to=%2Fcheckout');
+            $summary=Checkout::cartSummary(); $card=Checkout::cardTransferReady();
+            $preview=Checkout::currentShippingPreview($userId); $step=1;
+            if (($_GET['step']??'')==='2' && $card['ready'] && $summary['items']!==[] && $preview) {
+                $q=$preview['quote']; $valid=Checkout::itemSnapshotsMatch($q['items'],$summary['items']) && $q['subtotal']===(int)$summary['subtotal'];
+                if ($valid && $q['coupon_code']!=='') { $coupon=Coupon::evaluate($pdo,$q['coupon_code'],(int)$summary['subtotal']); $valid=$coupon['ok'] && (int)$coupon['discount_toman']===$q['discount_toman']; }
+                if ($valid) $step=2;
+                else { Checkout::clearShippingPreview($userId); $preview=null; flash_set('error','سبد خرید یا مبلغ سفارش تغییر کرده است؛ لطفاً نشانی را دوباره تأیید کنید.'); }
             }
-            $previewAddress = Checkout::clearShippingPreview($userId);
-            $user = User::findActiveCustomerById($userId);
-            if ($user === null) {
-                redirect('/auth?return_to=%2Fcheckout');
-            }
-            $summary = Checkout::cartSummary();
-            $cardTransfer = Checkout::cardTransferReady();
-            $savedAddress = $cardTransfer['ready'] && $previewAddress === null
-                ? Address::defaultForUser($userId)
-                : null;
-            $old = [
-                'recipient_name' => (string) ($previewAddress['recipient_name'] ?? $savedAddress['receiver_name'] ?? $user['name'] ?? ''),
-                'recipient_mobile' => (string) ($previewAddress['recipient_mobile'] ?? $savedAddress['receiver_mobile'] ?? $user['mobile'] ?? ''),
-                'province' => (string) ($previewAddress['province'] ?? $savedAddress['province'] ?? ''),
-                'city' => (string) ($previewAddress['city'] ?? $savedAddress['city'] ?? ''),
-                'postal_code' => (string) ($previewAddress['postal_code'] ?? $savedAddress['postal_code'] ?? ''),
-                'address_line' => (string) ($previewAddress['address_line'] ?? $savedAddress['address_line'] ?? ''),
-                'note' => (string) ($previewAddress['note'] ?? ''),
-                'coupon_code' => (string) ($previewAddress['coupon_code'] ?? ''),
+            $previewAddress=$step===1 ? Checkout::clearShippingPreview($userId) : $preview['address'];
+            $saved=$card['ready'] ? Address::forUser($userId) : [];
+            $default=$previewAddress===null && $card['ready'] ? Address::defaultForUser($userId) : null;
+            $old=[
+                'recipient_name'=>(string)($previewAddress['recipient_name']??$default['receiver_name']??$user['name']??''),
+                'recipient_mobile'=>(string)($previewAddress['recipient_mobile']??$default['receiver_mobile']??$user['mobile']??''),
+                'province'=>(string)($previewAddress['province']??$default['province']??''), 'city'=>(string)($previewAddress['city']??$default['city']??''),
+                'postal_code'=>(string)($previewAddress['postal_code']??$default['postal_code']??''), 'address_line'=>(string)($previewAddress['address_line']??$default['address_line']??''),
+                'note'=>(string)($previewAddress['note']??''), 'coupon_code'=>(string)($previewAddress['coupon_code']??''),
             ];
-            $this->renderCheckout($summary, $cardTransfer, $old, [], 200);
-        } catch (Throwable $exception) {
-            $this->logFailure('Checkout page failed', $exception);
-            $this->renderUnavailable();
-        }
+            $this->renderCheckout($summary,$card,$old,[],200,$step,$preview,$saved);
+        } catch (Throwable $exception) { $this->logFailure('Checkout page failed',$exception); $this->renderUnavailable(); }
     }
+
+    private function wantsJson(): bool { return str_contains(strtolower((string)($_SERVER['HTTP_ACCEPT']??'')),'application/json') || strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH']??''))==='xmlhttprequest'; }
+    private function jsonResponse(array $data,int $status=200): void { http_response_code($status); header('Content-Type: application/json; charset=utf-8'); echo json_encode($data,JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE); }
 
     public function shippingPreview(): void
     {
-        if (!is_string($_POST['_token'] ?? null) || !csrf_verify()) {
-            flash_set('error', 'درخواست نامعتبر است. لطفاً دوباره تلاش کنید.');
-            redirect('/checkout');
-        }
-        $userId = $this->sessionUserId();
-        if ($userId === null) {
-            redirect('/auth?return_to=%2Fcheckout');
-        }
-
+        header('Cache-Control: private, no-store, max-age=0'); $json=$this->wantsJson();
+        if (!is_string($_POST['_token']??null) || !csrf_verify()) { if ($json) { $this->jsonResponse(['ok'=>false,'errors'=>['_form'=>'درخواست نامعتبر است.']],422); return; } flash_set('error','درخواست نامعتبر است.'); redirect('/checkout'); }
+        $userId=$this->sessionUserId(); if ($userId===null) { if ($json) { $this->jsonResponse(['ok'=>false,'redirect'=>url('/auth?return_to=%2Fcheckout')],401); return; } redirect('/auth?return_to=%2Fcheckout'); }
         try {
-            if (Database::connection() === null) {
-                throw new RuntimeException('Checkout database unavailable.');
-            }
-            Checkout::clearShippingPreview($userId);
-            if (!Checkout::cardTransferReady()['ready']) {
-                flash_set('error', 'پرداخت هنوز فعال نشده است.');
-                redirect('/checkout');
-            }
-            $user = User::findActiveCustomerById($userId);
-            if ($user === null) {
-                redirect('/auth?return_to=%2Fcheckout');
-            }
-            $summary = Checkout::cartSummary();
-            $address = $this->oldInput($user);
-            if ($summary['items'] === []) {
-                $this->renderCheckout($summary, Checkout::cardTransferReady(), $address, ['_form' => 'سبد خرید خالی است یا محصولات آن قابل سفارش نیستند.'], 422);
-                return;
-            }
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('Database unavailable');
+            Checkout::clearShippingPreview($userId); $card=Checkout::cardTransferReady(); $user=User::findActiveCustomerById($userId);
+            if (!$user) { if ($json) { $this->jsonResponse(['ok'=>false,'redirect'=>url('/auth?return_to=%2Fcheckout')],401); return; } redirect('/auth?return_to=%2Fcheckout'); }
+            $summary=Checkout::cartSummary(); $address=$this->oldInput($user); $errors=$this->validateAddress($address);
+            if (!$card['ready']) $errors['_form']='پرداخت هنوز فعال نشده است.';
+            if (!$summary['items']) $errors['_form']='سبد خرید خالی است یا محصولات آن قابل سفارش نیستند.';
+            $couponCode=''; $discount=0;
+            if (trim($address['coupon_code'])!=='') { $coupon=Coupon::evaluate($pdo,$address['coupon_code'],(int)$summary['subtotal']); if (!$coupon['ok']) $errors['coupon_code']=$coupon['error']; else { $couponCode=$coupon['code']; $discount=(int)$coupon['discount_toman']; $address['coupon_code']=$couponCode; } }
+            if ($errors) { if ($json) $this->jsonResponse(['ok'=>false,'errors'=>$errors],422); else $this->renderCheckout($summary,$card,$address,$errors,422,1,null,$card['ready'] ? Address::forUser($userId) : []); return; }
+            $shipping=Checkout::shippingFor($address['province'],$address['city']); $subtotal=(int)$summary['subtotal'];
+            if ($subtotal-$discount>PHP_INT_MAX-$shipping['cost']) throw new RuntimeException('Amount overflow');
+            $token=Checkout::rememberShippingPreview($userId,$address,['subtotal'=>$subtotal,'shipping_method'=>$shipping['method'],'shipping_toman'=>$shipping['cost'],'coupon_code'=>$couponCode,'discount_toman'=>$discount,'items'=>Checkout::cartItemSnapshot($summary['items'])]);
+            if (!$json) redirect('/checkout?step=2');
+            $this->jsonResponse(['ok'=>true,'preview_token'=>$token,'address'=>$address,'shipping'=>$shipping,'subtotal'=>$subtotal,'discount'=>$discount,'coupon_code'=>$couponCode,'total'=>$subtotal-$discount+$shipping['cost'],'card'=>['number'=>$card['card_number'],'owner'=>$card['card_owner']]]);
+        } catch (Throwable $exception) { $this->logFailure('Checkout shipping preview failed',$exception); if ($json) $this->jsonResponse(['ok'=>false,'errors'=>['_form'=>'سرویس موقتاً در دسترس نیست. لطفاً دوباره تلاش کنید.']],503); else $this->renderUnavailable(); }
+    }
 
-            $errors = $this->validateAddress($address);
-            if ($errors !== []) {
-                $this->renderCheckout($summary, Checkout::cardTransferReady(), $address, $errors, 422);
-                return;
-            }
-            $shipping = Checkout::shippingFor($address['province'], $address['city']);
-            $couponCode = ''; $discount = 0;
-            if (trim($address['coupon_code']) !== '') {
-                $evaluated = Coupon::evaluate(Database::connection(), $address['coupon_code'], (int)$summary['subtotal']);
-                if (!$evaluated['ok']) {
-                    $this->renderCheckout($summary, Checkout::cardTransferReady(), $address, ['coupon_code'=>$evaluated['error']], 422);
-                    return;
-                }
-                $couponCode = $evaluated['code']; $discount = (int)$evaluated['discount_toman']; $address['coupon_code'] = $couponCode;
-            }
-            $netSubtotal = (int)$summary['subtotal'] - $discount;
-            if ($netSubtotal > PHP_INT_MAX - $shipping['cost']) throw new RuntimeException('Checkout amount overflow.');
-            $previewToken = Checkout::rememberShippingPreview($userId, $address, [
-                'subtotal' => (int) $summary['subtotal'],
-                'shipping_method' => $shipping['method'],
-                'shipping_toman' => $shipping['cost'],
-                'coupon_code' => $couponCode, 'discount_toman' => $discount,
-                'items' => Checkout::cartItemSnapshot($summary['items']),
-            ]);
-            header('Cache-Control: no-store, private');
-            $this->render('pages/checkout-confirmation', [
-                'title' => 'بازبینی سفارش | گیسو بیوتی',
-                'metaDescription' => 'بازبینی مبلغ و اطلاعات سفارش پیش از ثبت نهایی.',
-                'canonicalUrl' => url('/checkout'),
-                'metaRobots' => 'noindex, nofollow',
-                'checkoutSummary' => $summary,
-                'checkoutAddress' => $address,
-                'checkoutShipping' => $shipping,
-                'checkoutTotal' => $netSubtotal + $shipping['cost'],
-                'checkoutDiscount' => $discount, 'checkoutCouponCode' => $couponCode,
-                'checkoutPreviewToken' => $previewToken,
-                'cardTransfer' => Checkout::cardTransferReady(),
-            ]);
-        } catch (Throwable $exception) {
-            $this->logFailure('Checkout shipping preview failed', $exception);
-            $this->renderUnavailable();
-        }
+    public function previewCoupon(): void
+    {
+        header('Cache-Control: private, no-store, max-age=0');
+        if (!is_string($_POST['_token']??null) || !csrf_verify()) { $this->jsonResponse(['ok'=>false,'error'=>'درخواست نامعتبر است.'],422); return; }
+        $userId=$this->sessionUserId(); if (!$userId) { $this->jsonResponse(['ok'=>false,'redirect'=>url('/auth?return_to=%2Fcheckout')],401); return; }
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('Database unavailable');
+            if (!User::findActiveCustomerById($userId)) { $this->jsonResponse(['ok'=>false,'redirect'=>url('/auth?return_to=%2Fcheckout')],401); return; }
+            $summary=Checkout::cartSummary(); if (!Checkout::cardTransferReady()['ready'] || !$summary['items']) { $this->jsonResponse(['ok'=>false,'error'=>'پرداخت یا سبد خرید در دسترس نیست.'],422); return; }
+            $code=$_POST['coupon_code']??''; if (!is_string($code)) { $this->jsonResponse(['ok'=>false,'error'=>'کد تخفیف معتبر نیست.'],422); return; }
+            if (trim($code)==='') { $this->jsonResponse(['ok'=>true,'cleared'=>true,'code'=>'','discount'=>0]); return; }
+            $result=Coupon::evaluate($pdo,$code,(int)$summary['subtotal'],false);
+            if (!$result['ok']) { $this->jsonResponse(['ok'=>false,'error'=>$result['error']],422); return; }
+            $this->jsonResponse(['ok'=>true,'cleared'=>false,'code'=>$result['code'],'discount'=>(int)$result['discount_toman']]);
+        } catch (Throwable $exception) { $this->logFailure('Coupon preview failed',$exception); $this->jsonResponse(['ok'=>false,'error'=>'سرویس موقتاً در دسترس نیست.'],503); }
     }
 
     public function placeOrder(): void
     {
-        if (!is_string($_POST['_token'] ?? null) || !csrf_verify()) {
-            flash_set('error', 'درخواست نامعتبر است. لطفاً دوباره تلاش کنید.');
-            redirect('/checkout');
-        }
-        $userId = $this->sessionUserId();
-        if ($userId === null) {
-            redirect('/auth?return_to=%2Fcheckout');
-        }
+        header('Cache-Control: private, no-store, max-age=0');
+        if ((int)($_SERVER['CONTENT_LENGTH']??0)>ReceiptStorage::MAX_UPLOAD_BYTES+262_144 && $_POST===[] && $_FILES===[]) { flash_set('error','حجم تصویر رسید باید حداکثر ۱.۵ مگابایت باشد.'); redirect('/checkout?step=2'); }
+        if (!is_string($_POST['_token']??null) || !csrf_verify()) { flash_set('error','درخواست نامعتبر است. لطفاً دوباره تلاش کنید.'); redirect('/checkout'); }
+        $userId=$this->sessionUserId(); if (!$userId) redirect('/auth?return_to=%2Fcheckout');
+        $receiptFilename=null;
         try {
-            if (Database::connection() === null) {
-                throw new RuntimeException('Checkout database unavailable.');
-            }
-            if (!Checkout::cardTransferReady()['ready']) {
-                Checkout::clearShippingPreview($userId);
-                flash_set('error', 'پرداخت هنوز فعال نشده است.');
-                redirect('/checkout');
-            }
-            $previewToken = $_POST['preview_token'] ?? null;
-            $address = Checkout::shippingPreviewAddress($previewToken, $userId);
-            $quote = Checkout::shippingPreviewQuote($previewToken, $userId);
-            if ($address === null || $quote === null) {
-                flash_set('error', 'پیش‌نمایش نشانی منقضی یا نامعتبر است؛ دوباره آن را بررسی کنید.');
-                redirect('/checkout');
-            }
-            $user = User::findActiveCustomerById($userId);
-            if ($user === null) {
-                Checkout::clearShippingPreview($userId);
-                redirect('/auth?return_to=%2Fcheckout');
-            }
-            $summary = Checkout::cartSummary();
-            if ($summary['items'] === []) {
-                Checkout::clearShippingPreview($userId);
-                flash_set('error', 'سبد خرید خالی است یا محصولات آن دیگر قابل سفارش نیستند.');
-                redirect('/checkout');
-            }
-
-            $errors = $this->validateAddress($address);
-            if ($errors !== []) {
-                Checkout::clearShippingPreview($userId);
-                $this->renderCheckout($summary, Checkout::cardTransferReady(), $address, $errors, 422);
-                return;
-            }
-
-            $created = Order::createFromCart($userId, $address, $quote);
-            Checkout::clearShippingPreview($userId);
-            redirect('/order/success/' . rawurlencode($created['order_no']));
-        } catch (OrderQuoteChangedException) {
-            flash_set('error', 'مبلغ یا روش ارسال تغییر کرده است؛ لطفاً نشانی را دوباره بررسی و تأیید کنید.');
-            redirect('/checkout');
-        } catch (DomainException $exception) {
-            flash_set('error', $exception->getMessage());
-            redirect('/checkout');
-        } catch (Throwable $exception) {
-            $this->logFailure('Order placement failed', $exception);
-            $this->renderUnavailable();
-        }
+            if (!Database::connection()) throw new RuntimeException('Database unavailable');
+            if (!Checkout::cardTransferReady()['ready']) { Checkout::clearShippingPreview($userId); flash_set('error','پرداخت هنوز فعال نشده است.'); redirect('/checkout'); }
+            $token=$_POST['preview_token']??null; $address=Checkout::shippingPreviewAddress($token,$userId); $quote=Checkout::shippingPreviewQuote($token,$userId);
+            if (!$address || !$quote) { flash_set('error','پیش‌نمایش نشانی منقضی یا نامعتبر است؛ دوباره آن را بررسی کنید.'); redirect('/checkout'); }
+            if (!User::findActiveCustomerById($userId)) { Checkout::clearShippingPreview($userId); redirect('/auth?return_to=%2Fcheckout'); }
+            $summary=Checkout::cartSummary(); if (!$summary['items']) { Checkout::clearShippingPreview($userId); flash_set('error','سبد خرید خالی است.'); redirect('/checkout'); }
+            if ($this->validateAddress($address)) { Checkout::clearShippingPreview($userId); flash_set('error','نشانی معتبر نیست؛ لطفاً دوباره تأیید کنید.'); redirect('/checkout'); }
+            $tracking=Checkout::normalizeTrackingCode($_POST['tracking_code']??null);
+            $file=$_FILES['receipt']??null;
+            if (!is_array($file) || ($file['error']??UPLOAD_ERR_NO_FILE)===UPLOAD_ERR_NO_FILE) throw new DomainException('برای ثبت سفارش، ابتدا تصویر رسید واریز را انتخاب کنید.');
+            if (in_array($file['error']??null,[UPLOAD_ERR_INI_SIZE,UPLOAD_ERR_FORM_SIZE],true) || ($file['size']??0)>ReceiptStorage::MAX_UPLOAD_BYTES) throw new DomainException('حجم تصویر رسید باید حداکثر ۱.۵ مگابایت باشد.');
+            if (($file['error']??null)!==UPLOAD_ERR_OK || !is_string($file['tmp_name']??null) || !is_uploaded_file($file['tmp_name'])) throw new DomainException('بارگذاری تصویر رسید کامل نشد؛ لطفاً دوباره انتخاب کنید.');
+            try { $receiptFilename=ReceiptStorage::encodeUploadedTemp($file['tmp_name']); } catch (RuntimeException $e) { throw new DomainException($e->getMessage(),0,$e); }
+            $created=Order::createFromCart($userId,$address,$quote,$receiptFilename,$tracking); $receiptFilename=null;
+            Checkout::clearShippingPreview($userId); flash_set('success','سفارش و رسید شما با موفقیت ثبت شد! پس از بررسی فروشگاه، آماده‌سازی شروع می‌شود.'); redirect('/order/success/'.rawurlencode($created['order_no']));
+        } catch (OrderQuoteChangedException $exception) { if ($receiptFilename!==null) try { ReceiptStorage::deleteFile($receiptFilename); } catch (Throwable) {} Checkout::clearShippingPreview($userId); flash_set('error','مبلغ یا اقلام سفارش تغییر کرده است؛ لطفاً دوباره بررسی و تأیید کنید.'); redirect('/checkout'); }
+        catch (DomainException $exception) { if ($receiptFilename!==null) try { ReceiptStorage::deleteFile($receiptFilename); } catch (Throwable) {} flash_set('error',$exception->getMessage()); redirect('/checkout?step=2'); }
+        catch (Throwable $exception) { if ($receiptFilename!==null) try { ReceiptStorage::deleteFile($receiptFilename); } catch (Throwable) {} $this->logFailure('Order placement failed',$exception); $this->renderUnavailable(); }
     }
 
     public function success(string $orderNo): void
@@ -217,7 +145,7 @@ final class CheckoutController extends Controller
     }
 
     /** @param array<string,mixed> $summary @param array<string,mixed> $cardTransfer @param array<string,string> $old @param array<string,string> $errors */
-    private function renderCheckout(array $summary, array $cardTransfer, array $old, array $errors, int $status): void
+    private function renderCheckout(array $summary, array $cardTransfer, array $old, array $errors, int $status, int $step = 1, ?array $preview = null, array $savedAddresses = []): void
     {
         $this->render('pages/checkout', [
             'title' => 'تسویه‌حساب | گیسو بیوتی',
@@ -228,6 +156,8 @@ final class CheckoutController extends Controller
             'checkoutOld' => $old,
             'checkoutErrors' => $errors,
             'checkoutProvinces' => self::PROVINCES,
+            'checkoutStep' => $step, 'checkoutPreview' => $preview, 'savedAddresses' => $savedAddresses,
+            'shippingCosts' => ['ahvaz' => Checkout::shippingFor('خوزستان', 'اهواز')['cost'], 'post' => Checkout::shippingFor('تهران', 'تهران')['cost']],
         ], $status);
     }
 

@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
 const { chromium } = require('playwright');
 
 (async () => {
@@ -47,6 +48,7 @@ const { chromium } = require('playwright');
       page.waitForURL(`${base}/admin`),
       page.locator('form[action="/admin/login"] button[type="submit"]').click(),
     ]);
+    assert.ok(await page.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize) >= 14.5), 'Admin font must remain unchanged.');
     const adminSession = await getSessionId();
     assert.notEqual(adminSession, guestSession, 'Admin login did not rotate PHP session ID.');
 
@@ -423,6 +425,35 @@ const { chromium } = require('playwright');
     assert.match(await page.locator('body').innerText(), /به‌زودی/);
     assert.match(await page.locator('body').innerText(), /تا فعال‌شدن روش پرداخت، سفارش ثبت نمی‌شود/);
     assert.equal(await page.locator('button.checkout-submit:not([disabled])').count(), 0, 'Sales must remain closed; checkout cannot submit an order.');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Checkout fits 390px.');
+    assert.ok(await page.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize) <= 14.5), 'Storefront font size.');
+    try {
+      await page.goto(`${base}/admin/login`, {waitUntil:'networkidle'});
+      await page.locator('input[name="username"]').fill(username); await page.locator('input[name="password"]').fill(password);
+      await Promise.all([page.waitForURL(`${base}/admin`),page.locator('form[action="/admin/login"] button[type="submit"]').click()]);
+      await page.goto(`${base}/admin/settings`, {waitUntil:'networkidle'});
+      await page.locator('input[name="sales_enabled"]').check();
+      await page.locator('input[name="card_action"][value="replace"]').check();
+      await page.locator('input[name="card_number"]').fill('1234567890123456'); await page.locator('input[name="card_owner"]').fill('Test Owner');
+      await Promise.all([page.waitForURL(`${base}/admin/settings`),page.locator('form[action="/admin/settings"] button[type="submit"]').click()]);
+      await page.goto(`${base}/checkout`, {waitUntil:'networkidle'});
+      const shipping=page.locator('[data-shipping-form]'); await page.locator('[data-delivery="ahvaz"]').click();
+      assert.equal(await shipping.locator('[name="city"]').inputValue(),'اهواز'); assert.equal(await shipping.locator('[name="postal_code"]').getAttribute('required'),'');
+      await shipping.locator('[name="recipient_name"]').fill('نام گیرنده تست');await shipping.locator('[name="recipient_mobile"]').fill('09123456789');
+      await shipping.locator('[name="postal_code"]').fill('1234567890');await shipping.locator('[name="address_line"]').fill('نشانی کامل تست خیابان یک پلاک دو');
+      await shipping.locator('button[type="submit"]').click(); await page.locator('[data-step-two]:visible').waitFor();
+      assert.equal(new URL(page.url()).pathname,'/checkout'); const receipt=page.locator('[data-receipt-form]'); assert.equal(await receipt.locator('button[type="submit"]').isDisabled(),true);
+      await receipt.locator('input[name="receipt"]').setInputFiles({name:'large.jpg',mimeType:'image/jpeg',buffer:Buffer.alloc(1572865)}); assert.match(await page.locator('[data-upload-error]').innerText(),/۱.۵/);
+      const token=await receipt.locator('[name="_token"]').inputValue(), previewToken=await receipt.locator('[name="preview_token"]').inputValue();
+      const refused=await page.request.post(`${base}/checkout`,{form:{_token:token,preview_token:previewToken},maxRedirects:0});assert.equal(refused.status(),302);assert.match(refused.headers().location,/step=2/);
+      await page.goto(`${base}/checkout?step=2`,{waitUntil:'networkidle'});assert.match(await page.locator('body').innerText(),/ابتدا تصویر رسید/);
+      await page.locator('[data-receipt-form] input[name="receipt"]').setInputFiles(process.env.PHASE4B_TEST_JPEG);
+      await Promise.all([page.waitForURL(/\/order\/success\/GS-/),page.locator('[data-receipt-form] button[type="submit"]').click()]);
+      assert.match(await page.locator('body').innerText(),/رسیدت با موفقیت رسید/);
+    } finally {
+      const result=spawnSync('php',['tests/support/cleanup-phase4f-browser.php'],{encoding:'utf8',env:{...process.env,PHASE4A_TEST_HTTP:'YES'}});
+      assert.equal(result.status,0,`CI checkout cleanup failed: ${result.stderr}`);
+    }
     console.log('PASS: admin rotations and ambiguous cart-rebind recovery preserve items through customer login; session IDs rotate and customer CSRF survives admin actions.');
   } finally {
     await browser.close();

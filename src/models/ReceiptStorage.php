@@ -5,34 +5,34 @@ declare(strict_types=1);
 /** Fail-closed image decoder/re-encoder for the single managed product cover image. */
 final class ReceiptStorage
 {
-    public const MAX_UPLOAD_BYTES = 5_242_880;
+    public const MAX_UPLOAD_BYTES = 1_572_864;
     private const MAX_PIXELS = 24_000_000;
     private const MAX_SIDE = 8_000;
-    private const MAX_OUTPUT_BYTES = 5_242_880;
+    private const MAX_OUTPUT_BYTES = 1_572_864;
 
     /** @throws RuntimeException */
     public static function encodeUploadedTemp(string $temporaryPath): string
     {
         foreach (['imagecreatefromstring', 'imagecreatetruecolor', 'imagecopyresampled', 'imagejpeg', 'getimagesizefromstring'] as $function) {
             if (!function_exists($function)) {
-                throw new RuntimeException('پردازش امن تصویر روی این سرور در دسترس نیست؛ تصویر قبلی حفظ شد.');
+                throw new RuntimeException('پردازش امن تصویر روی این سرور در دسترس نیست.');
             }
         }
         if (!class_exists('finfo') || !function_exists('getimagesizefromstring')) {
-            throw new RuntimeException('بررسی MIME واقعی تصویر روی این سرور در دسترس نیست؛ تصویر قبلی حفظ شد.');
+            throw new RuntimeException('بررسی MIME واقعی تصویر روی این سرور در دسترس نیست.');
         }
         if (!is_file($temporaryPath) || !is_readable($temporaryPath)) {
-            throw new RuntimeException('فایل تصویر بارگذاری‌شده خوانده نشد؛ تصویر قبلی حفظ شد.');
+            throw new RuntimeException('فایل تصویر بارگذاری‌شده خوانده نشد.');
         }
         clearstatcache(true, $temporaryPath);
         $size = filesize($temporaryPath);
         if (!is_int($size) || $size < 1 || $size > self::MAX_UPLOAD_BYTES) {
-            throw new RuntimeException('حجم تصویر باید حداکثر ۵ مگابایت باشد؛ تصویر قبلی حفظ شد.');
+            throw new RuntimeException('حجم تصویر رسید باید حداکثر ۱.۵ مگابایت باشد.');
         }
 
         $bytes = file_get_contents($temporaryPath);
         if (!is_string($bytes) || strlen($bytes) !== $size) {
-            throw new RuntimeException('خواندن کامل تصویر انجام نشد؛ تصویر قبلی حفظ شد.');
+            throw new RuntimeException('خواندن کامل تصویر انجام نشد.');
         }
         $finfo = new finfo(FILEINFO_MIME_TYPE);
         $mime = $finfo->buffer($bytes);
@@ -45,36 +45,36 @@ final class ReceiptStorage
         if (!is_string($mime) || !isset($allowed[$mime]) || !is_array($imageInfo)
             || (int) ($imageInfo[2] ?? 0) !== $allowed[$mime]
             || !is_string($imageInfo['mime'] ?? null) || $imageInfo['mime'] !== $mime) {
-            throw new RuntimeException('فقط تصویر JPEG، PNG یا WebP معتبر پذیرفته می‌شود؛ تصویر قبلی حفظ شد.');
+            throw new RuntimeException('فقط تصویر JPEG، PNG یا WebP معتبر برای رسید پذیرفته می‌شود.');
         }
         $width = (int) ($imageInfo[0] ?? 0);
         $height = (int) ($imageInfo[1] ?? 0);
         if ($width < 1 || $height < 1 || $width > self::MAX_SIDE || $height > self::MAX_SIDE
             || $width * $height > self::MAX_PIXELS) {
-            throw new RuntimeException('ابعاد تصویر از حد امن بیشتر است؛ تصویر قبلی حفظ شد.');
+            throw new RuntimeException('ابعاد تصویر از حد امن بیشتر است.');
         }
         self::assertMemoryAvailable($width, $height);
 
         $source = @imagecreatefromstring($bytes);
         if ($source === false) {
-            throw new RuntimeException('محتوای تصویر قابل رمزگشایی نیست؛ تصویر قبلی حفظ شد.');
+            throw new RuntimeException('محتوای تصویر قابل رمزگشایی نیست.');
         }
-        $targetWidth = min($width, 4000);
-        $targetHeight = min($height, 4000);
+        $targetWidth = min($width, 2400);
+        $targetHeight = min($height, 2400);
         $scale = min($targetWidth / $width, $targetHeight / $height, 1.0);
         $targetWidth = max(1, (int) floor($width * $scale));
         $targetHeight = max(1, (int) floor($height * $scale));
         $target = imagecreatetruecolor($targetWidth, $targetHeight);
         if ($target === false) {
             imagedestroy($source);
-            throw new RuntimeException('ساخت تصویر امن ممکن نشد؛ تصویر قبلی حفظ شد.');
+            throw new RuntimeException('ساخت تصویر امن ممکن نشد.');
         }
         $white = imagecolorallocate($target, 255, 255, 255);
         imagefill($target, 0, 0, $white);
         if (!imagecopyresampled($target, $source, 0, 0, 0, 0, $targetWidth, $targetHeight, $width, $height)) {
             imagedestroy($source);
             imagedestroy($target);
-            throw new RuntimeException('بازکدگذاری تصویر کامل نشد؛ تصویر قبلی حفظ شد.');
+            throw new RuntimeException('بازکدگذاری تصویر کامل نشد.');
         }
         imagedestroy($source);
 
@@ -82,13 +82,13 @@ final class ReceiptStorage
         $temporaryOutput = tempnam($directory, '.gisoo-image-');
         if (!is_string($temporaryOutput)) {
             imagedestroy($target);
-            throw new RuntimeException('فضای امن ذخیره تصویر در دسترس نیست؛ تصویر قبلی حفظ شد.');
+            throw new RuntimeException('فضای امن ذخیره تصویر در دسترس نیست.');
         }
         try {
             $written = false;
-            foreach ([86, 78, 70, 62] as $quality) {
+            foreach ([84, 76, 68, 60, 52] as $quality) {
                 if (!imagejpeg($target, $temporaryOutput, $quality)) {
-                    throw new RuntimeException('بازکدگذاری JPEG انجام نشد؛ تصویر قبلی حفظ شد.');
+                    throw new RuntimeException('بازکدگذاری JPEG انجام نشد.');
                 }
                 clearstatcache(true, $temporaryOutput);
                 $outputSize = filesize($temporaryOutput);
@@ -98,7 +98,7 @@ final class ReceiptStorage
                 }
             }
             if (!$written) {
-                throw new RuntimeException('خروجی تصویر از ۵ مگابایت بیشتر است؛ تصویر قبلی حفظ شد.');
+                throw new RuntimeException('حجم خروجی تصویر رسید از ۱.۵ مگابایت بیشتر است؛ لطفاً تصویر کم‌حجم‌تری انتخاب کنید.');
             }
         } catch (Throwable $exception) {
             @unlink($temporaryOutput);
@@ -111,17 +111,17 @@ final class ReceiptStorage
             $filename = bin2hex(random_bytes(32)) . '.jpg';
         } catch (Throwable $exception) {
             @unlink($temporaryOutput);
-            throw new RuntimeException('نام تصادفی امن تصویر ساخته نشد؛ تصویر قبلی حفظ شد.', 0, $exception);
+            throw new RuntimeException('نام تصادفی امن تصویر ساخته نشد.', 0, $exception);
         }
 
         $finalPath = $directory . DIRECTORY_SEPARATOR . $filename;
         if (file_exists($finalPath) || !@rename($temporaryOutput, $finalPath)) {
             @unlink($temporaryOutput);
-            throw new RuntimeException('انتقال امن فایل تصویر انجام نشد؛ تصویر قبلی حفظ شد.');
+            throw new RuntimeException('انتقال امن فایل تصویر انجام نشد.');
         }
         if (!@chmod($finalPath, 0600) || !is_readable($finalPath)) {
             @unlink($finalPath);
-            throw new RuntimeException('دسترسی امن رسید برقرار نشد؛ تصویر قبلی حفظ شد.');
+            throw new RuntimeException('دسترسی امن رسید برقرار نشد.');
         }
         return $filename;
     }
@@ -193,7 +193,7 @@ final class ReceiptStorage
         $limit = self::memoryLimitBytes($limitRaw);
         $estimated = $width * $height * 6 + 12_000_000;
         if ($limit > 0 && memory_get_usage(true) + $estimated > $limit) {
-            throw new RuntimeException('تصویر برای حافظه موجود بزرگ است؛ تصویر قبلی حفظ شد.');
+            throw new RuntimeException('تصویر برای حافظه موجود بزرگ است.');
         }
     }
 
