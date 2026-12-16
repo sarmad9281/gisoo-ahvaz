@@ -125,7 +125,7 @@ const { chromium } = require('playwright');
     await duplicateProduct.locator('input[name="sku"]').fill('PRF-001');
     await duplicateProduct.locator('input[name="price_toman"]').fill('100');
     await duplicateProduct.locator('input[name="stock"]').fill('1');
-    await Promise.all([duplicateProduct.waitForURL(`${base}/admin/products`), duplicateProduct.locator('form[action="/admin/products/save"] button[type="submit"]').click()]);
+    await Promise.all([duplicateProduct.waitForURL(`${base}/admin/products/new`), duplicateProduct.locator('form[action="/admin/products/save"] button[type="submit"]').click()]);
     assert.match(await duplicateProduct.locator('body').innerText(), /SKU یا شناسهٔ یکتا تکراری است/);
     await duplicateProduct.goto(`${base}/admin/products/new`, { waitUntil: 'networkidle' });
     const invalidStockResponse = await duplicateProduct.evaluate(async () => {
