@@ -11,6 +11,15 @@ APP_DIR="${APP_DIR:-$DOMAIN_DIR/app}"
 
 SRC_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# Safety guard: the immutable release layout (deploy/release.php init) replaces
+# public_html with a gate and keeps releases outside the web root. This legacy
+# in-place script would destroy that layout, so refuse when it is initialized.
+if [ -f "$DOMAIN_DIR/state/state.json" ]; then
+  echo "REFUSED: the immutable release layout is initialized at $DOMAIN_DIR." >&2
+  echo "Use 'php deploy/release.php' instead; this legacy in-place deploy must not run." >&2
+  exit 2
+fi
+
 echo "==> Deploying from $SRC_ROOT"
 echo "==> public_html: $PUBLIC_HTML"
 echo "==> app dir: $APP_DIR"

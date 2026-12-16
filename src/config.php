@@ -14,12 +14,25 @@ final class AppConfig
     /** @var array<string, mixed> */
     private static array $data = [];
 
+    /** Absolute path of the config file that was actually loaded. */
+    private static string $sourceFile = '';
+
     public static function load(string $basePath): void
     {
         $local   = $basePath . '/config/config.local.php';
         $example = $basePath . '/config/config.example.php';
+        // Release layout: the real config lives outside every release directory
+        // (shared/config.local.php) and is referenced by the release gate.
+        $shared  = defined('GISOO_SHARED_CONFIG') ? (string) GISOO_SHARED_CONFIG : '';
 
-        $file = is_file($local) ? $local : $example;
+        if ($shared !== '' && is_file($shared)) {
+            $file = $shared;
+        } elseif (is_file($local)) {
+            $file = $local;
+        } else {
+            $file = $example;
+        }
+        self::$sourceFile = $file;
         $data = require $file;
 
         if (is_array($data)) {
@@ -30,6 +43,12 @@ final class AppConfig
         if (is_string($timezone) && $timezone !== '') {
             date_default_timezone_set($timezone);
         }
+    }
+
+    /** مسیر فایل کانفیگی که واقعاً بارگذاری شد (برای بررسی سلامت انتشار). */
+    public static function sourceFile(): string
+    {
+        return self::$sourceFile;
     }
 
     /**

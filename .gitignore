@@ -17,3 +17,7 @@ Thumbs.db
 .idea/
 .vscode/
 *.log
+
+# Test tooling (dev-only PHP runtime for deploy/tests)
+/node_modules/
+/deploy/tests/node_modules/
