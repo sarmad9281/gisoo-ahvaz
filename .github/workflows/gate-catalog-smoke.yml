@@ -1,0 +1,77 @@
+name: Gate catalog integration smoke
+on:
+  pull_request:
+    paths:
+      - 'tests/browser/gate-catalog-smoke.cjs'
+      - '.github/workflows/gate-catalog-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: ci-only-password
+          MARIADB_DATABASE: gisoo_phase4a_http_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    env:
+      MYSQL_PWD: ci-only-password
+      CI_MYSQL_PASSWORD: ci-only-password
+      PHASE4A_TEST_HTTP: YES
+      PHASE4A_TEST_ALLOW_DESTRUCTIVE: YES
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_mysql, gd, fileinfo
+          ini-values: upload_max_filesize=8M, post_max_size=10M, memory_limit=256M
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare disposable database and synthetic active gate state
+        run: |
+          set -euo pipefail
+          mysql -h 127.0.0.1 -uroot gisoo_phase4a_http_ci < database/schema.sql
+          mysql -h 127.0.0.1 -uroot gisoo_phase4a_http_ci < database/seed.sql
+          php tests/support/create-ci-config.php
+          php tests/support/create-phase4b-image-fixtures.php
+          root=/tmp/gisoo-gate-e2e
+          sha=95c928bfa516d0aa269e7610b3dee81c0508c235
+          mkdir -p "$root/public_html" "$root/shared/uploads" "$root/state" "$root/releases/$sha"
+          cp deploy/gate/index.php "$root/public_html/index.php"
+          cp config/config.local.php "$root/shared/config.local.php"
+          cp -a public src config database "$root/releases/$sha/"
+          rm -f "$root/releases/$sha/config/config.local.php"
+          printf '{}' > "$root/releases/$sha/release.json"
+          printf '{"format":1,"instance_id":"0123456789abcdef0123456789abcdef","status":"active","stage":"active","active_sha":"%s","health":{"ok":true,"sha":"%s"}}' "$sha" "$sha" > "$root/state/state.json"
+          # This fixture isolates gate/application behavior. It does NOT exercise init,
+          # artifact verification, Apache rewrite, or a real host transition.
+      - name: Install Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+      - name: Run catalog upload through the actual gate
+        run: |
+          set -euo pipefail
+          php -S 127.0.0.1:8129 -t /tmp/gisoo-gate-e2e/public_html /tmp/gisoo-gate-e2e/public_html/index.php >/tmp/gate-catalog-php.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8129/ >/dev/null; then break; fi
+            sleep 1
+          done
+          if ! node tests/browser/gate-catalog-smoke.cjs > /tmp/gate-catalog-browser.log 2>&1; then
+            cat /tmp/gate-catalog-browser.log /tmp/gate-catalog-php.log
+            summary="$(tail -c 1600 /tmp/gate-catalog-browser.log | tr '\r\n' '  ')"
+            summary="${summary//%/%25}"
+            echo "::error::Gate catalog smoke failed: $summary"
+            exit 1
+          fi
+          cat /tmp/gate-catalog-browser.log
