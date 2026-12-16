@@ -4,10 +4,10 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit; }
 $dir = '/home/gisooahv/domains/gisooahvaz.ir/release-tool';
 if (realpath(__DIR__) !== $dir || is_link(__DIR__)) { fwrite(STDERR, "Invalid tool location.\n"); exit(1); }
+umask(0077);
 $lock = @fopen($dir . '/.capabilities-once.lock', 'x');
 if ($lock === false) { exit(0); }
 fclose($lock);
-umask(0077);
 ob_start();
 register_shutdown_function(static function () use ($dir): void {
     $output = (string) ob_get_contents();
@@ -68,6 +68,8 @@ try {
     }
     if (count($seen) !== count($expected)) { throw new RuntimeException('Tool files missing.'); }
     echo "Archive and tool files verified.\n";
+    // The capability check creates non-secret directories for future web use.
+    umask(0022);
     $argv = [$deploy . '/release.php', 'capabilities', '--root=/home/gisooahv/domains/gisooahvaz.ir', '--json'];
     require $deploy . '/release.php';
 } catch (Throwable $e) {
