@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../../src/models/ProductImageStorage.php';
+require_once __DIR__ . '/../../src/config.php';
 require_once __DIR__ . '/../../src/helpers.php';
 
 $root = sys_get_temp_dir() . '/gisoo-shared-upload-' . bin2hex(random_bytes(8));
@@ -12,6 +13,8 @@ mkdir($documentRoot . '/uploads/products', 0755, true);
 mkdir($sharedUploads, 0755, true);
 $_SERVER['DOCUMENT_ROOT'] = $documentRoot;
 define('GISOO_SHARED_UPLOADS', $sharedUploads);
+$releaseSha = str_repeat('a', 40);
+define('GISOO_RELEASE_SHA', $releaseSha);
 
 $checks = 0;
 $assert = static function (bool $condition, string $message) use (&$checks): void {
@@ -33,6 +36,12 @@ try {
     file_put_contents($publicDecoy, 'public-decoy-must-not-be-used');
     $assert(public_upload_path('products/' . $hash . '.jpg') === null, 'Release helper must not fall back to a public_html decoy when the shared file is absent.');
     $assert(public_upload_path('products/../outside.jpg') === null, 'Shared uploads resolver must reject traversal.');
+    $staticUrl = asset('css/style.css');
+    $assert(str_starts_with($staticUrl, '/assets/' . $releaseSha . '/'), 'Gate-mode static asset URL must be pinned to the release SHA.');
+    $badUploadUrl = asset('uploads/products/../outside.jpg');
+    $assert(!str_contains($badUploadUrl, '..') && str_starts_with($badUploadUrl, '/assets/' . $releaseSha . '/icons/'), 'Malformed upload URL must fail closed to a release-pinned placeholder.');
+    $badStaticUrl = asset('../private/config.local.php');
+    $assert(!str_contains($badStaticUrl, '..') && !str_contains($badStaticUrl, 'config.local.php'), 'Static asset URL traversal must not escape the release assets root.');
 
     $image = imagecreatetruecolor(4, 4);
     if ($image === false) throw new RuntimeException('GD fixture allocation failed.');
@@ -43,6 +52,8 @@ try {
     $storedPath = $sharedUploads . '/products/' . basename($managed);
     $assert(str_starts_with($managed, 'uploads/products/'), 'Database image path must keep its stable public URL prefix.');
     $assert(is_file($storedPath), 'Encoded cover must be written to shared/uploads, not the web root.');
+    $managedUrl = asset($managed);
+    $assert(str_starts_with($managedUrl, '/uploads/products/'), 'Gate-mode managed image URL must use the stable shared uploads route, not an assets/release path.');
     $assert(public_upload_path(substr($managed, strlen('uploads/'))) === realpath($storedPath), 'Asset timestamp lookup must resolve the same shared file that the release gate serves.');
     $assert(!is_file($documentRoot . '/uploads/products/' . basename($managed)), 'No release upload copy may be written under public_html.');
     $replacementImage = imagecreatetruecolor(5, 5);

@@ -1,0 +1,43 @@
+# گیسو بیوتی — release gate BARRIER rules (intermediate, fail-closed)
+# GISOO_RELEASE_GATE_HTACCESS — managed by deploy/release.php
+# gisoo-gate-mode: barrier
+#
+# Written by `deploy/release.php init` BEFORE public_html/index.php is replaced
+# and BEFORE the gate rules (.htaccess mode "gate") are installed. While it is
+# in place every request returns 503 (or 403 when mod_rewrite is unavailable),
+# except existing ACME/TLS files under .well-known which are served as-is.
+#
+# This closes the crash window between replacing index.php and installing the
+# gate .htaccess: at no point can the still-legacy web root be served open.
+# init re-runs the installation idempotently on resume.
+
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteOptions InheritDownBefore
+
+    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteRule ^\.well-known/ - [L]
+
+    # Fail closed: 503 Service Unavailable for everything else.
+    RewriteRule ^ - [R=503,L]
+</IfModule>
+
+<IfModule !mod_rewrite.c>
+    <IfModule mod_authz_core.c>
+        <FilesMatch "^.*$">
+            Require all denied
+        </FilesMatch>
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</IfModule>
+
+<IfModule mod_authz_core.c>
+    <FilesMatch "(?i)^(?!index\.php$).*\.(php[0-9]?|phtml|phar|cgi|pl|py|sh)$">
+        Require all denied
+    </FilesMatch>
+</IfModule>

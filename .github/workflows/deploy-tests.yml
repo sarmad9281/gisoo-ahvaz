@@ -1,0 +1,208 @@
+name: Release deploy tests
+
+# Automated checks for the immutable release deploy toolkit (deploy/) and the
+# release-bound database schema contract. Runs on pull requests that touch
+# deploy/, the schema/contract files or this workflow itself.
+#
+# Jobs:
+#   wasm-suite   - the full deploy/tests/run.cjs suite (PHP 8.3 via @php-wasm,
+#                  SQLite fixture DB) with the real-Apache rules test enabled
+#                  (system httpd 2.4 running PHP through the php-wasm CGI wrapper).
+#   native-mysql - the release schema contract + health probe against REAL
+#                  MySQL 8.0 and MariaDB 10.11 service containers with native
+#                  PHP (pdo_mysql), including a limited-privilege account for
+#                  the fail-closed metadata check. Disposable CI databases only.
+#
+# Both jobs also run the REAL combined PR #65 + PR #66 artifact test (see
+# GISOO_COMBINED_PR66_SHA below). The combined tree is assembled in a temp
+# directory from git commit objects with `git merge-tree` + `git archive`; no
+# branch is created, modified or pushed. The PR #66 head commit is fetched
+# read-only into the CI clone. GISOO_REQUIRE_COMBINED_FIXTURE=1 makes a
+# missing fixture a hard FAILURE in CI (never a silent skip).
+#
+# Neither job touches production or deploys anything. They are not a
+# substitute for verification on the real host (LiteSpeed/DirectAdmin and the
+# host's own MySQL/MariaDB version), which remains a separate manual step.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'deploy/**'
+      - 'database/schema.sql'
+      - 'database/schema-contract.json'
+      - 'src/config.php'
+      - 'src/db.php'
+      - '.github/workflows/deploy-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wasm-suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The REAL combined PR #65 + PR #66 artifact test needs the PR #66 head
+      # commit object plus a merge base with this checkout. Fetch it read-only
+      # (no branch/ref is created in the repository) and require the fixture.
+      GISOO_COMBINED_PR66_SHA: 69bf6dd70d859ef8f3eaee78e7b0b0da3f344efe
+      GISOO_REQUIRE_COMBINED_FIXTURE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch PR #66 head commit read-only (combined-artifact fixture)
+        run: |
+          set -euo pipefail
+          # Read-only: fetch the PR #66 head object into the clone (no branch or
+          # ref is created). The test pins the exact SHA and file digests.
+          git fetch --no-tags origin "$GISOO_COMBINED_PR66_SHA" || git fetch --no-tags origin refs/pull/66/head
+          git cat-file -e "${GISOO_COMBINED_PR66_SHA}^{commit}"
+          git merge-base HEAD "$GISOO_COMBINED_PR66_SHA" >/dev/null
+          echo "PR #66 commit and merge base present"
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Apache httpd 2.4 (real .htaccess rules test)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apache2
+          APACHE_BIN="$(command -v apache2 || true)"
+          if [ -z "$APACHE_BIN" ]; then APACHE_BIN=/usr/sbin/apache2; fi
+          test -x "$APACHE_BIN"
+          echo "GISOO_TEST_APACHE_BIN=$APACHE_BIN" >> "$GITHUB_ENV"
+          "$APACHE_BIN" -v || true
+          "$APACHE_BIN" -V 2>&1 | grep -E 'HTTPD_ROOT|SERVER_CONFIG_FILE|MPM' || true
+          ls /usr/lib/apache2/modules | head -5 || true
+
+      - name: Install deploy test tooling (php-wasm)
+        working-directory: deploy/tests
+        run: npm ci
+
+      - name: Run deploy test suite (PHP 8.3 webassembly + SQLite fixture + real Apache rules)
+        working-directory: deploy/tests
+        run: |
+          set -o pipefail
+          node run.cjs 2>&1 | tee /tmp/deploy-tests.log
+
+      - name: Annotate failures
+        if: failure()
+        run: |
+          python3 - <<'PYEOF'
+          import re
+          raw = open('/tmp/deploy-tests.log', 'rb').read().decode('utf-8', 'replace')
+          text = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', raw)
+          lines = text.splitlines()
+          # Full FAIL blocks first (details can be multi-line JSON):
+          for i, line in enumerate(lines):
+              if re.match(r'^\s+FAIL ', line):
+                  chunk = '\n'.join(lines[i:i+45])[:2000]
+                  chunk = chunk.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+                  print('::error::' + chunk)
+          for line in lines:
+              if re.search(r'apache modules:|APACHE TESTS:|MYSQL SCHEMA TESTS:|^TOTAL:', line):
+                  print('::error::' + line.strip()[:500])
+          PYEOF
+
+      - name: Upload test log (failure only)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-suite-log
+          path: /tmp/deploy-tests.log
+          retention-days: 7
+
+  native-mysql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: mysql-8.0
+            image: mysql:8.0
+          - engine: mariadb-10.11
+            image: mariadb:10.11
+    services:
+      mysql:
+        image: ${{ matrix.image }}
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-deploy-tests-password
+          MYSQL_DATABASE: gisoo_deploy_schema_ci
+          MARIADB_ROOT_PASSWORD: ci-only-deploy-tests-password
+          MARIADB_DATABASE: gisoo_deploy_schema_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-only-deploy-tests-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      GISOO_CI_MYSQL_HOST: 127.0.0.1
+      GISOO_CI_MYSQL_PORT: '3306'
+      GISOO_CI_MYSQL_DB: gisoo_deploy_schema_ci
+      GISOO_CI_MYSQL_USER: root
+      GISOO_CI_MYSQL_PASSWORD: ci-only-deploy-tests-password
+      GISOO_CI_ENGINE_LABEL: ${{ matrix.engine }}
+      GISOO_COMBINED_PR66_SHA: 69bf6dd70d859ef8f3eaee78e7b0b0da3f344efe
+      GISOO_REQUIRE_COMBINED_FIXTURE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch PR #66 head commit read-only (combined-artifact fixture)
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$GISOO_COMBINED_PR66_SHA" || git fetch --no-tags origin refs/pull/66/head
+          git cat-file -e "${GISOO_COMBINED_PR66_SHA}^{commit}"
+          echo "PR #66 commit present"
+
+      - name: Set up native PHP 8.2 with MySQL and SQLite support
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, json, zip
+          coverage: none
+
+      - name: Verify PHP extensions
+        run: php -r 'foreach (["pdo_mysql","pdo_sqlite","zip","json"] as $e) { if (!extension_loaded($e)) { fwrite(STDERR, "missing $e\n"); exit(1); } } echo "php " . PHP_VERSION . " ok\n";'
+
+      - name: Release schema contract against ${{ matrix.engine }} (native PHP)
+        run: |
+          set -o pipefail
+          php deploy/tests/support/mysql-schema-test.php 2>&1 | tee /tmp/mysql-schema-test.log
+
+      - name: Annotate failures
+        if: failure()
+        run: |
+          python3 - <<'PYEOF'
+          import re
+          raw = open('/tmp/mysql-schema-test.log', 'rb').read().decode('utf-8', 'replace')
+          text = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', raw)
+          lines = text.splitlines()
+          for i, line in enumerate(lines):
+              if re.match(r'^\s*(FAIL|not ok)\b', line) or 'FAIL' in line:
+                  chunk = '\n'.join(lines[i:i+25])[:1500]
+                  chunk = chunk.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+                  print('::error::' + chunk)
+          for line in lines:
+              if re.search(r'MYSQL SCHEMA TESTS:', line):
+                  print('::error::' + line.strip()[:500])
+          PYEOF
+
+      - name: Upload test log (failure only)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mysql-schema-test-${{ matrix.engine }}
+          path: /tmp/mysql-schema-test.log
+          retention-days: 7

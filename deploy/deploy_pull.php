@@ -150,13 +150,14 @@ function extract_zip(string $zipFile, string $destDir): string {
     throw new RuntimeException('Extracted repo root not found');
 }
 
-// Refuse the old mutable path once the immutable release gate exists.
+// Safety guard: reject both the state marker and the gate entrypoint. This
+// legacy in-place deploy must never delete an initialized immutable layout.
 $releaseState = $domainDir . '/state/state.json';
 $gateMarker = is_file($publicHtml . '/index.php')
     ? strpos((string) @file_get_contents($publicHtml . '/index.php'), 'GISOO_RELEASE_GATE') !== false
     : false;
 if (is_file($releaseState) || $gateMarker) {
-    $msg = 'REFUSED: immutable release layout is initialized at ' . $domainDir . '. Use deploy/release.php instead.';
+    $msg = 'REFUSED: the immutable release layout is initialized at ' . $domainDir . '. Use deploy/release.php instead.';
     log_line($msg);
     fwrite(STDERR, $msg . PHP_EOL);
     exit(2);

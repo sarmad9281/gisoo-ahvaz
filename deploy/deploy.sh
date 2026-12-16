@@ -11,7 +11,9 @@ APP_DIR="${APP_DIR:-$DOMAIN_DIR/app}"
 
 SRC_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# This mutable legacy deploy must never replace an initialized immutable gate.
+# Safety guard: refuse the deprecated in-place deploy if either the release
+# state exists or public_html already contains the immutable gate. Keep the
+# upload/config protection checks before any tree mutation.
 if [ -f "$DOMAIN_DIR/state/state.json" ] || { [ -f "$PUBLIC_HTML/index.php" ] && grep -q 'GISOO_RELEASE_GATE' "$PUBLIC_HTML/index.php"; }; then
   echo "REFUSED: immutable release layout is initialized at $DOMAIN_DIR; use deploy/release.php." >&2
   exit 2
@@ -34,7 +36,6 @@ UPLOADS_SNAPSHOT='{}'
 if [ -d "$PUBLIC_HTML/uploads" ]; then
   UPLOADS_SNAPSHOT="$(php -r 'require $argv[1]; echo json_encode(\GisooRelease\LegacyUploadProtection::snapshotUploads($argv[2]), JSON_UNESCAPED_SLASHES);' "$PROTECTION_HELPER" "$PUBLIC_HTML/uploads")"
 fi
-
 echo "==> Deploying from $SRC_ROOT"
 echo "==> public_html: $PUBLIC_HTML"
 echo "==> app dir: $APP_DIR"
