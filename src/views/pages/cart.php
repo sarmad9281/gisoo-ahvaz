@@ -15,13 +15,14 @@ $cartSubtotal = max(0, (int) ($cartSubtotal ?? 0));
                 <p><?= fa_num($cartCount) ?> کالا در سبد شما</p>
             </div>
             <?php if ($cartItems !== []): ?>
-                <form method="post" action="<?= e(url('/cart/clear')) ?>" onsubmit="return confirm('سبد خرید خالی شود؟')">
+                <form method="post" action="<?= e(url('/cart/clear')) ?>" onsubmit="return confirm('همه اقلام سبد، حتی کالاهای موقتاً غیرفعال، حذف شوند؟')">
                     <?= csrf_field() ?>
                     <input type="hidden" name="return_to" value="/cart">
                     <button type="submit" class="cart-clear">خالی‌کردن سبد</button>
                 </form>
             <?php endif; ?>
         </header>
+        <?php if (is_string($cartNotice ?? null) && $cartNotice !== ''): ?><p class="cart-item__notice cart-item__notice--error" role="status"><?= e($cartNotice) ?></p><?php endif; ?>
 
         <?php if ($cartItems === []): ?>
             <div class="cart-empty glass-card">
@@ -36,47 +37,53 @@ $cartSubtotal = max(0, (int) ($cartSubtotal ?? 0));
                     <?php foreach ($cartItems as $item): ?>
                         <?php
                         $productExists = !empty($item['catalog_product_id']);
-                        $isAvailable = $productExists && (int) ($item['product_is_active'] ?? 0) === 1 && (int) ($item['stock'] ?? 0) > 0;
+                        $isCatalogVisible = $productExists && !empty($item['is_catalog_visible']);
+                        $isAvailable = $isCatalogVisible && (int) ($item['stock'] ?? 0) > 0;
                         $quantity = max(1, (int) ($item['quantity'] ?? 1));
                         $stock = max(0, (int) ($item['stock'] ?? 0));
                         $currentPrice = max(0, (int) ($item['current_price'] ?? 0));
                         $image = (string) ($item['image'] ?? 'icons/3d/perfume.svg');
                         ?>
                         <article class="cart-item glass-card <?= !$isAvailable ? 'cart-item--unavailable' : '' ?>">
-                            <a class="cart-item__image" href="<?= $productExists ? e(url('/product/' . (string) $item['slug'])) : e(url('/products')) ?>" aria-label="<?= e($item['name'] ?? 'محصول') ?>">
-                                <img src="<?= e(asset($image)) ?>" alt="" loading="lazy">
-                            </a>
+                            <?php if ($isCatalogVisible): ?>
+                                <a class="cart-item__image" href="<?= e(url('/product/' . (string) $item['slug'])) ?>" aria-label="<?= e($item['name'] ?? 'محصول') ?>">
+                                    <img src="<?= e(asset($image)) ?>" alt="" loading="lazy">
+                                </a>
+                            <?php else: ?>
+                                <span class="cart-item__image" aria-hidden="true"><img src="<?= e(asset('icons/3d/sparkle.svg')) ?>" alt=""></span>
+                            <?php endif; ?>
                             <div class="cart-item__content">
                                 <div class="cart-item__top">
                                     <div>
-                                        <?php if ($productExists): ?>
+                                        <?php if ($isCatalogVisible): ?>
                                             <a class="cart-item__name" href="<?= e(url('/product/' . (string) $item['slug'])) ?>"><?= e($item['name']) ?></a>
+                                            <?php if (!empty($item['brand'])): ?><span class="cart-item__brand"><?= e($item['brand']) ?></span><?php endif; ?>
                                         <?php else: ?>
-                                            <span class="cart-item__name">محصول حذف‌شده</span>
+                                            <span class="cart-item__name">کالای غیرفعال یا پنهان</span>
                                         <?php endif; ?>
-                                        <?php if (!empty($item['brand'])): ?><span class="cart-item__brand"><?= e($item['brand']) ?></span><?php endif; ?>
                                     </div>
                                     <form method="post" action="<?= e(url('/cart/remove')) ?>">
                                         <?= csrf_field() ?>
                                         <input type="hidden" name="item_id" value="<?= (int) $item['item_id'] ?>">
                                         <input type="hidden" name="return_to" value="/cart">
-                                        <button class="cart-item__remove" type="submit" aria-label="حذف <?= e($item['name'] ?? 'محصول') ?> از سبد">
+                                        <button class="cart-item__remove" type="submit" aria-label="حذف <?= $isCatalogVisible ? e($item['name'] ?? 'محصول') : 'کالای غیرفعال' ?> از سبد">
                                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6"/></svg>
                                             <span>حذف</span>
                                         </button>
                                     </form>
                                 </div>
 
-                                <?php if (!$isAvailable): ?>
-                                    <p class="cart-item__notice cart-item__notice--error">این محصول دیگر موجود نیست؛ از جمع سفارش محاسبه نمی‌شود.</p>
+                                <?php if (!$isCatalogVisible): ?>
+                                    <p class="cart-item__notice cart-item__notice--error">این قلم در سبد حفظ شده اما محصول غیرفعال/پنهان است؛ از مبلغ محاسبه نمی‌شود. برای حذف، دکمه حذف را بزنید.</p>
+                                <?php elseif ($stock <= 0): ?>
+                                    <p class="cart-item__notice cart-item__notice--error">این محصول فعلاً ناموجود است؛ قلم در سبد حفظ شده و از مبلغ محاسبه نمی‌شود.</p>
                                 <?php elseif ($quantity > $stock): ?>
                                     <p class="cart-item__notice">تنها <?= fa_num($stock) ?> عدد موجود است. برای ادامه، تعداد را اصلاح کنید.</p>
                                 <?php endif; ?>
 
                                 <div class="cart-item__bottom">
                                     <div class="cart-item__price">
-                                        <span><?= toman($currentPrice) ?></span>
-                                        <small>قیمت هر کالا</small>
+                                        <?php if ($isCatalogVisible): ?><span><?= toman($currentPrice) ?></span><small>قیمت هر کالا</small><?php else: ?><span>—</span><small>قیمت پنهان</small><?php endif; ?>
                                     </div>
                                     <?php if ($isAvailable): ?>
                                         <?php if ($quantity > $stock): ?>
@@ -96,8 +103,9 @@ $cartSubtotal = max(0, (int) ($cartSubtotal ?? 0));
                                                 <button type="submit" name="quantity" value="<?= $quantity - 1 ?>" aria-label="کاهش تعداد" <?= $quantity <= 1 ? 'disabled' : '' ?>>−</button>
                                             </form>
                                         <?php endif; ?>
-                                        <strong class="cart-item__total"><?= toman($currentPrice * $quantity) ?></strong>
+                                        <strong class="cart-item__total"><?= toman($currentPrice * min($quantity, $stock)) ?></strong>
                                     <?php else: ?>
+                                        <span class="cart-item__quantity-static">تعداد نگه‌داشته‌شده: <?= fa_num($quantity) ?></span>
                                         <strong class="cart-item__total cart-item__total--muted">—</strong>
                                     <?php endif; ?>
                                 </div>

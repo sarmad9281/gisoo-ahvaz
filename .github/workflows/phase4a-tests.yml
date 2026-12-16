@@ -49,7 +49,8 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          extensions: pdo_mysql, pcntl
+          extensions: pdo_mysql, pcntl, gd, fileinfo
+          ini-values: upload_max_filesize=8M, post_max_size=10M, memory_limit=256M
           coverage: none
 
       - name: Set up Node
@@ -97,6 +98,18 @@ jobs:
       - name: Create ephemeral admin configuration
         run: php tests/support/create-ci-config.php
 
+      - name: Verify Phase 4B migrations, image processing, and concurrent inventory writes
+        run: |
+          set -euo pipefail
+          php tests/integration/phase4b-migration.php
+          php tests/integration/phase4b-inventory-concurrency.php
+          php tests/integration/phase4b-cart-merge.php
+          php tests/integration/phase4b-image-upload.php
+          bash tests/integration/phase4b-deploy-preservation.sh
+
+      - name: Generate isolated browser upload fixtures
+        run: php tests/support/create-phase4b-image-fixtures.php
+
       - name: Install browser test runtime
         run: |
           npm install --no-save --no-package-lock playwright
@@ -128,3 +141,8 @@ jobs:
             echo "::error title=Chromium admin catalog test failed::${summary}"
           fi
           exit "$result"
+
+      - name: Clean isolated Phase 4B browser fixtures
+        if: always()
+        run: |
+          if [ -f config/config.local.php ]; then php tests/support/cleanup-phase4b-browser.php; fi

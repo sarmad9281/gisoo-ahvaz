@@ -97,6 +97,7 @@ final class Cart
             return null;
         }
         $userId = self::currentUserId();
+        if ($userId !== null) self::retryPendingGuestCartMerges($userId);
         $sessionId = self::guestSessionIdForCurrent();
         if ($sessionId === '') {
             return null;
@@ -154,14 +155,14 @@ final class Cart
         $stmt = $pdo->prepare(
             'SELECT ci.`id` AS `item_id`, ci.`cart_id`, ci.`product_id`, ci.`quantity`, ci.`unit_price_toman`,
                     p.`id` AS `catalog_product_id`, p.`slug`, p.`name`, p.`brand`, p.`price_toman`,
-                    p.`sale_price_toman`, p.`stock`, (p.`is_active` AND c.`is_active`) AS `product_is_active`,
-                    c.`slug` AS `category_slug`, c.`name` AS `category_name`,
+                    p.`sale_price_toman`, p.`stock`, p.`is_active` AS `product_is_active`,
+                    c.`is_active` AS `category_is_active`, c.`slug` AS `category_slug`, c.`name` AS `category_name`,
                     (SELECT pi.`path` FROM `product_images` pi WHERE pi.`product_id` = p.`id`
                      ORDER BY pi.`sort_order` ASC, pi.`id` ASC LIMIT 1) AS `image`
              FROM `cart_items` ci
              LEFT JOIN `products` p ON p.`id` = ci.`product_id`
              LEFT JOIN `categories` c ON c.`id` = p.`category_id`
-             WHERE ci.`cart_id` = :cart_id AND (p.`id` IS NULL OR (p.`is_active` = 1 AND c.`is_active` = 1))
+             WHERE ci.`cart_id` = :cart_id
              ORDER BY ci.`created_at` DESC, ci.`id` DESC'
         );
         $stmt->execute([':cart_id' => (int) $cart['id']]);
@@ -170,9 +171,12 @@ final class Cart
             $item['quantity'] = (int) $item['quantity'];
             $item['stock'] = (int) ($item['stock'] ?? 0);
             $item['product_is_active'] = (int) ($item['product_is_active'] ?? 0);
-            $item['current_price'] = isset($item['catalog_product_id']) ? final_price($item) : 0;
-            if (empty($item['image'])) {
-                $item['image'] = 'icons/3d/perfume.svg';
+            $item['category_is_active'] = (int) ($item['category_is_active'] ?? 0);
+            $item['is_catalog_visible'] = isset($item['catalog_product_id'])
+                && $item['product_is_active'] === 1 && $item['category_is_active'] === 1;
+            $item['current_price'] = $item['is_catalog_visible'] ? final_price($item) : 0;
+            if (!$item['is_catalog_visible'] || empty($item['image'])) {
+                $item['image'] = 'icons/3d/sparkle.svg';
             }
         }
         unset($item);
@@ -306,8 +310,9 @@ final class Cart
             }
             self::lockCart($pdo, (int) $cart['id']);
             $stmt = $pdo->prepare(
-                'SELECT ci.`id`, ci.`quantity`, p.`stock`, p.`is_active`, p.`price_toman`, p.`sale_price_toman`
+                'SELECT ci.`id`, ci.`quantity`, p.`stock`, p.`is_active`, c.`is_active` AS `category_is_active`, p.`price_toman`, p.`sale_price_toman`
                  FROM `cart_items` ci JOIN `products` p ON p.`id` = ci.`product_id`
+                 JOIN `categories` c ON c.`id` = p.`category_id`
                  WHERE ci.`id` = :item_id AND ci.`cart_id` = :cart_id LIMIT 1 FOR UPDATE'
             );
             $stmt->execute([':item_id' => $itemId, ':cart_id' => (int) $cart['id']]);
@@ -316,9 +321,9 @@ final class Cart
                 $pdo->rollBack();
                 return self::result(false, 0, false, 0, 'این قلم در سبد فعلی پیدا نشد.');
             }
-            if ((int) $row['is_active'] !== 1) {
+            if ((int) $row['is_active'] !== 1 || (int) $row['category_is_active'] !== 1) {
                 $pdo->rollBack();
-                return self::result(false, (int) $row['quantity'], false, (int) $row['stock'], 'این محصول دیگر در دسترس نیست؛ آن را از سبد حذف کنید.');
+                return self::result(false, (int) $row['quantity'], false, (int) $row['stock'], 'این قلم فعلاً پنهان/غیرفعال است؛ تعداد آن تغییر نکرد. برای حذف، دکمه حذف را بزنید.');
             }
             $stock = (int) $row['stock'];
             if ($stock <= 0) {
@@ -397,79 +402,104 @@ final class Cart
         self::invalidateCountCache();
     }
 
-    /** Merge a previous guest cart into a customer's single persistent cart; never block authentication. */
+    /** Merge guest carts without dropping unavailable items; failed source IDs remain retryable in session. */
     public static function mergeGuestInto(
         int $userId,
         ?string $guestSessionId,
         ?string $alternateGuestSessionId = null
-    ): void {
-        if ($userId < 1) {
-            return;
-        }
-        // A COMMIT can succeed while its client reports failure, leaving the session's
-        // fallback alias on the old ID although the cart row is already under the
-        // pre-login current ID. Try both keys so the successful side cannot be lost.
-        if (is_string($alternateGuestSessionId) && $alternateGuestSessionId !== ''
-            && $alternateGuestSessionId !== $guestSessionId) {
-            self::mergeGuestInto($userId, $alternateGuestSessionId);
-        }
-        if ($guestSessionId === null || $guestSessionId === '') {
-            return;
-        }
-        if ($guestSessionId === session_id()) {
-            $guestSessionId = self::guestSessionIdForCurrent();
-        }
-        $pdo = Database::connection();
-        if ($pdo === null) {
-            return;
-        }
+    ): bool {
+        if ($userId < 1) return false;
+        $sessionIds = array_values(array_unique(array_filter(
+            [$guestSessionId, $alternateGuestSessionId],
+            static fn (mixed $id): bool => is_string($id) && $id !== '' && strlen($id) <= 128
+        )));
+        if ($sessionIds === []) return true;
 
+        $pending = is_array($_SESSION['_pending_guest_cart_session_ids'] ?? null)
+            ? $_SESSION['_pending_guest_cart_session_ids'] : [];
+        $allMerged = true;
+        foreach ($sessionIds as $sessionId) {
+            $ok = self::mergeOneGuestCart($userId, $sessionId);
+            if ($ok) {
+                $pending = array_values(array_filter($pending, static fn ($id): bool => !is_string($id) || !hash_equals($id, $sessionId)));
+            } else {
+                $allMerged = false;
+                if (!in_array($sessionId, $pending, true)) $pending[] = $sessionId;
+            }
+        }
+        if ($pending !== []) {
+            $_SESSION['_pending_guest_cart_session_ids'] = array_slice($pending, 0, 4);
+            $_SESSION['_pending_guest_cart_merge_notice'] = 'ورود انجام شد، اما ادغام بخشی از سبد مهمان موقتاً ناموفق بود. اقلام حذف نشده‌اند و برای تلاش دوباره نگه داشته شده‌اند.';
+        } else {
+            unset($_SESSION['_pending_guest_cart_session_ids'], $_SESSION['_pending_guest_cart_merge_notice']);
+        }
+        return $allMerged && $pending === [];
+    }
+
+    /** Retry previous merge failures before serving the authenticated cart. */
+    private static function retryPendingGuestCartMerges(int $userId): void
+    {
+        $pending = $_SESSION['_pending_guest_cart_session_ids'] ?? null;
+        if (!is_array($pending) || $pending === []) return;
+        // Use the same transaction path for each alias, without recursively resolving the cart.
+        $remaining = [];
+        foreach ($pending as $sessionId) {
+            if (!is_string($sessionId) || $sessionId === '' || strlen($sessionId) > 128) continue;
+            if (!self::mergeOneGuestCart($userId, $sessionId)) $remaining[] = $sessionId;
+        }
+        if ($remaining !== []) {
+            $_SESSION['_pending_guest_cart_session_ids'] = array_values(array_unique($remaining));
+        } else {
+            unset($_SESSION['_pending_guest_cart_session_ids'], $_SESSION['_pending_guest_cart_merge_notice']);
+        }
+    }
+
+    private static function mergeOneGuestCart(int $userId, string $guestSessionId): bool
+    {
+        if ($guestSessionId === session_id()) $guestSessionId = self::guestSessionIdForCurrent();
+        $pdo = Database::connection();
+        if ($pdo === null) return false;
         try {
             $pdo->beginTransaction();
             $guestStmt = $pdo->prepare(
-                'SELECT `id` FROM `carts` WHERE `session_id` = :session_id AND `user_id` IS NULL LIMIT 1 FOR UPDATE'
+                'SELECT `id` FROM `carts` WHERE `session_id`=:session_id AND `user_id` IS NULL LIMIT 1 FOR UPDATE'
             );
-            $guestStmt->execute([':session_id' => $guestSessionId]);
+            $guestStmt->execute([':session_id'=>$guestSessionId]);
             $guestCart = $guestStmt->fetch();
             if (!is_array($guestCart)) {
                 $pdo->commit();
                 self::clearGuestSessionAlias($guestSessionId);
-                return;
+                return true;
             }
-            $guestCartId = (int) $guestCart['id'];
+            $guestCartId = (int)$guestCart['id'];
             $userCart = self::findUserCartForUpdate($pdo, $userId);
             if ($userCart === null) {
                 try {
-                    $assign = $pdo->prepare('UPDATE `carts` SET `user_id` = :user_id WHERE `id` = :cart_id AND `user_id` IS NULL');
-                    $assign->execute([':user_id' => $userId, ':cart_id' => $guestCartId]);
+                    $assign = $pdo->prepare('UPDATE `carts` SET `user_id`=:user_id WHERE `id`=:cart_id AND `user_id` IS NULL');
+                    $assign->execute([':user_id'=>$userId, ':cart_id'=>$guestCartId]);
                     $pdo->commit();
                     self::invalidateCountCache();
                     self::clearGuestSessionAlias($guestSessionId);
-                    return;
+                    return true;
                 } catch (PDOException $exception) {
-                    if ((string) $exception->getCode() !== '23000') {
-                        throw $exception;
-                    }
+                    if ((string)$exception->getCode() !== '23000') throw $exception;
                     $userCart = self::findUserCartForUpdate($pdo, $userId);
-                    if ($userCart === null) {
-                        throw $exception;
-                    }
+                    if ($userCart === null) throw $exception;
                 }
             }
-
-            self::lockCart($pdo, (int) $userCart['id']);
-            self::mergeCartItems($pdo, (int) $userCart['id'], $guestCartId);
-            self::touchCart($pdo, (int) $userCart['id']);
-            $delete = $pdo->prepare('DELETE FROM `carts` WHERE `id` = :cart_id AND `user_id` IS NULL');
-            $delete->execute([':cart_id' => $guestCartId]);
+            self::lockCart($pdo, (int)$userCart['id']);
+            self::mergeCartItems($pdo, (int)$userCart['id'], $guestCartId);
+            self::touchCart($pdo, (int)$userCart['id']);
+            $delete = $pdo->prepare('DELETE FROM `carts` WHERE `id`=:cart_id AND `user_id` IS NULL');
+            $delete->execute([':cart_id'=>$guestCartId]);
             $pdo->commit();
             self::invalidateCountCache();
             self::clearGuestSessionAlias($guestSessionId);
+            return true;
         } catch (Throwable $exception) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            error_log('Guest cart merge failed: ' . get_class($exception));
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('Guest cart merge failed (' . get_class($exception) . ').');
+            return false;
         }
     }
 
@@ -591,54 +621,51 @@ final class Cart
     private static function mergeCartItems(PDO $pdo, int $targetCartId, int $guestCartId): void
     {
         $stmt = $pdo->prepare(
-            'SELECT ci.`product_id`, ci.`quantity`, p.`price_toman`, p.`sale_price_toman`, p.`stock`
-             FROM `cart_items` ci JOIN `products` p ON p.`id` = ci.`product_id`
+            'SELECT ci.`product_id`, ci.`quantity`, ci.`unit_price_toman`,
+                    p.`price_toman`, p.`sale_price_toman`, p.`stock`, p.`is_active`, c.`is_active` AS `category_is_active`
+             FROM `cart_items` ci
+             JOIN `products` p ON p.`id` = ci.`product_id`
+             JOIN `categories` c ON c.`id` = p.`category_id`
              WHERE ci.`cart_id` = :guest_cart_id ORDER BY ci.`id` ASC FOR UPDATE'
         );
         $stmt->execute([':guest_cart_id' => $guestCartId]);
         $guestItems = $stmt->fetchAll();
-        $targetRows = self::rowCount($pdo, $targetCartId);
+        $maxQuantity = 4_294_967_295;
 
         foreach ($guestItems as $guestItem) {
             $productId = (int) $guestItem['product_id'];
-            $stock = (int) $guestItem['stock'];
-            if ($stock <= 0) {
-                continue;
-            }
             $existing = self::findItemForUpdate($pdo, $targetCartId, $productId);
-            if ($existing === null && $targetRows >= 50) {
-                continue;
-            }
             $guestQuantity = (int) $guestItem['quantity'];
             $currentQuantity = (int) ($existing['quantity'] ?? 0);
-            $quantity = min($currentQuantity + $guestQuantity, $stock);
-            if ($quantity < 1) {
-                continue;
+            $quantity = $currentQuantity + $guestQuantity;
+            if ($quantity < 1 || $quantity > $maxQuantity) {
+                // Abort the whole transaction; the guest source cart remains intact.
+                throw new RuntimeException('Merged cart quantity exceeds the database-supported range.');
             }
-            $price = final_price($guestItem);
+            $isVisible = (int) $guestItem['is_active'] === 1 && (int) $guestItem['category_is_active'] === 1;
+            $price = $isVisible ? final_price($guestItem) : (int) $guestItem['unit_price_toman'];
             if ($existing !== null) {
-                $update = $pdo->prepare('UPDATE `cart_items` SET `quantity` = :quantity, `unit_price_toman` = :unit_price WHERE `id` = :item_id AND `cart_id` = :cart_id');
+                $update = $pdo->prepare(
+                    'UPDATE `cart_items` SET `quantity` = :quantity, `unit_price_toman` = :unit_price
+                     WHERE `id` = :item_id AND `cart_id` = :cart_id'
+                );
                 $update->execute([
                     ':quantity' => $quantity,
-                    ':unit_price' => $price,
+                    ':unit_price' => max(0, $price),
                     ':item_id' => (int) $existing['id'],
                     ':cart_id' => $targetCartId,
                 ]);
             } else {
                 $insert = $pdo->prepare(
                     'INSERT INTO `cart_items` (`cart_id`, `product_id`, `quantity`, `unit_price_toman`)
-                     VALUES (:cart_id, :product_id, :quantity, :unit_price)
-                     ON DUPLICATE KEY UPDATE `quantity` = LEAST(`quantity` + VALUES(`quantity`), :stock),
-                                             `unit_price_toman` = VALUES(`unit_price_toman`)'
+                     VALUES (:cart_id, :product_id, :quantity, :unit_price)'
                 );
                 $insert->execute([
                     ':cart_id' => $targetCartId,
                     ':product_id' => $productId,
-                    ':quantity' => min($guestQuantity, $stock),
-                    ':unit_price' => $price,
-                    ':stock' => $stock,
+                    ':quantity' => $quantity,
+                    ':unit_price' => max(0, $price),
                 ]);
-                $targetRows++;
             }
         }
     }

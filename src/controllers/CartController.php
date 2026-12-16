@@ -13,8 +13,9 @@ final class CartController extends Controller
             $count = Cart::countForCurrentKey();
             $subtotal = 0;
             foreach ($items as $item) {
-                if ((int) ($item['product_is_active'] ?? 0) === 1 && (int) ($item['stock'] ?? 0) > 0) {
-                    $subtotal += (int) $item['current_price'] * (int) $item['quantity'];
+                if (!empty($item['is_catalog_visible']) && (int) ($item['stock'] ?? 0) > 0) {
+                    $billableQuantity = min((int) $item['quantity'], (int) $item['stock']);
+                    $subtotal += (int) $item['current_price'] * $billableQuantity;
                 }
             }
             $this->render('pages/cart', [
@@ -22,6 +23,8 @@ final class CartController extends Controller
                 'cartItems' => $items,
                 'cartCount' => $count,
                 'cartSubtotal' => $subtotal,
+                'cartNotice' => is_string($_SESSION['_pending_guest_cart_merge_notice'] ?? null)
+                    ? $_SESSION['_pending_guest_cart_merge_notice'] : null,
             ]);
         } catch (Throwable $exception) {
             error_log('Cart page failed: ' . get_class($exception));

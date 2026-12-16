@@ -55,19 +55,20 @@ if [ -f "$SRC_ROOT/public/uploads/.gitkeep" ] && [ ! -f "$PUBLIC_HTML/uploads/.g
 fi
 
 # Adjust entrypoint for DirectAdmin layout
-php -r '
-  $f = $argv[1];
-  $s = file_get_contents($f);
-  $s2 = str_replace(
-    "dirname(__DIR__) . \'/src/bootstrap.php\'",
-    "dirname(__DIR__) . \'/app/src/bootstrap.php\'",
+php - "$PUBLIC_HTML/index.php" <<'PHP'
+<?php
+$f = $argv[1];
+$s = file_get_contents($f);
+$s2 = str_replace(
+    "dirname(__DIR__) . '/src/bootstrap.php'",
+    "dirname(__DIR__) . '/app/src/bootstrap.php'",
     $s
-  );
-  if ($s2 === $s && strpos($s, "/app/src/bootstrap.php") === false) {
+);
+if ($s2 === $s && strpos($s, '/app/src/bootstrap.php') === false) {
     fwrite(STDERR, "index.php pattern not found\n");
     exit(1);
-  }
-  file_put_contents($f, $s2);
-' "$PUBLIC_HTML/index.php"
+}
+file_put_contents($f, $s2);
+PHP
 
 echo "==> Deploy complete."

@@ -93,15 +93,41 @@ function public_asset_path(string $path): ?string
     return null;
 }
 
+/** Resolve the stable, deploy-preserved uploads tree without allowing path traversal. */
+function public_upload_path(string $path): ?string
+{
+    $relativePath = ltrim(str_replace('\\', '/', $path), '/');
+    if ($relativePath === '' || preg_match('#(?:^|/)\\.\\.(?:/|$)#', $relativePath) === 1) {
+        return null;
+    }
+    $candidates = [
+        dirname(__DIR__) . '/public/uploads/' . $relativePath,
+        dirname(__DIR__, 2) . '/public_html/uploads/' . $relativePath,
+    ];
+    $documentRoot = rtrim((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''), '/');
+    if ($documentRoot !== '') {
+        array_unshift($candidates, $documentRoot . '/uploads/' . $relativePath);
+    }
+    foreach ($candidates as $candidate) {
+        if (is_file($candidate)) {
+            return $candidate;
+        }
+    }
+    return null;
+}
+
 /** ساخت URL برای asset (CSS/JS/تصویر/فونت) */
 function asset(string $path): string
 {
     static $versions = [];
 
     $relativePath = ltrim($path, '/');
-    $assetUrl = url('/assets/' . $relativePath);
+    $isProductUpload = str_starts_with($relativePath, 'uploads/products/');
+    $assetUrl = $isProductUpload ? url('/' . $relativePath) : url('/assets/' . $relativePath);
     if (!array_key_exists($relativePath, $versions)) {
-        $filePath = public_asset_path($relativePath);
+        $filePath = $isProductUpload
+            ? public_upload_path(substr($relativePath, strlen('uploads/')))
+            : public_asset_path($relativePath);
         $modifiedAt = $filePath !== null ? @filemtime($filePath) : false;
         $versions[$relativePath] = $modifiedAt === false ? null : (string) $modifiedAt;
     }

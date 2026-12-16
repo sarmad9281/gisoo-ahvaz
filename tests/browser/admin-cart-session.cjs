@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const { chromium } = require('playwright');
 
 (async () => {
@@ -21,8 +22,15 @@ const { chromium } = require('playwright');
     const originalCustomerToken = await page.locator('form.add-to-cart input[name="_token"]').first().inputValue();
     await page.locator('form.add-to-cart button[type="submit"]').first().click();
     await page.waitForLoadState('networkidle');
+    await page.goto(`${base}/product/dior-sauvage`, { waitUntil: 'networkidle' });
+    await page.locator('form.add-to-cart button[type="submit"]').first().click();
+    await page.waitForLoadState('networkidle');
+    await page.goto(`${base}/product/chanel-coco-mademoiselle`, { waitUntil: 'networkidle' });
+    await page.locator('form.add-to-cart button[type="submit"]').first().click();
+    await page.waitForLoadState('networkidle');
     await page.goto(`${base}/cart`, { waitUntil: 'networkidle' });
     assert.match(await page.locator('body').innerText(), /ادکلن زنانه لانکوم لا وی است بل/);
+    assert.match(await page.locator('body').innerText(), /۳ کالا در سبد شما/);
 
     const cookieName = process.env.PHP_SESSION_NAME || 'PHPSESSID';
     const getSessionId = async () => {
@@ -45,14 +53,70 @@ const { chromium } = require('playwright');
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${base}/admin/products`, { waitUntil: 'networkidle' });
     assert.match(await page.locator('h1').innerText(), /محصولات/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Admin product list should fit a 390px mobile viewport without page-level horizontal overflow.');
     await page.goto(`${base}/admin/categories`, { waitUntil: 'networkidle' });
     assert.match(await page.locator('h1').innerText(), /دسته/);
     await page.goto(`${base}/admin/products/new`, { waitUntil: 'networkidle' });
     assert.ok(await page.locator('input[name="inventory_version"]').count());
     const csrfFailure = await page.evaluate(async () => (await fetch('/admin/categories/save', { method: 'POST', credentials: 'same-origin' })).status);
     assert.equal(csrfFailure, 419, 'Catalogue mutations must reject missing CSRF tokens.');
+    const productCsrfFailure = await page.evaluate(async () => (await fetch('/admin/products/save', { method: 'POST', credentials: 'same-origin' })).status);
+    assert.equal(productCsrfFailure, 419, 'Product mutations must reject missing CSRF tokens.');
 
     const productEditUrl = `${base}/admin/products/1`;
+    const uploadFixture = key => {
+      const filePath = process.env[key];
+      assert.ok(filePath && fs.existsSync(filePath), `Missing isolated upload fixture ${key}`);
+      return filePath;
+    };
+    await page.goto(productEditUrl, { waitUntil: 'networkidle' });
+    const originalImageUrl = await page.locator('img[alt="ادکلن زنانه لانکوم لا وی است بل"]').first().getAttribute('src');
+    await page.locator('input[name="main_image"]').setInputFiles(uploadFixture('PHASE4B_TEST_PNG'));
+    await Promise.all([
+      page.waitForURL(`${base}/admin/products`),
+      page.locator('button[name="image_action"][value="keep"]').click(),
+    ]);
+    await page.goto(productEditUrl, { waitUntil: 'networkidle' });
+    let managedImageUrl = await page.locator('img[alt="ادکلن زنانه لانکوم لا وی است بل"]').first().getAttribute('src');
+    assert.ok(new URL(managedImageUrl, base).pathname.startsWith('/uploads/products/'), 'asset() must resolve managed image paths to the stable /uploads tree.');
+    const imageResponse = await page.request.get(new URL(managedImageUrl, base).href);
+    assert.equal(imageResponse.status(), 200);
+    assert.match(imageResponse.headers()['content-type'], /image\/jpeg/);
+    assert.notEqual(managedImageUrl, originalImageUrl, 'Successful replacement must change only the primary image.');
+
+    await page.locator('input[name="main_image"]').setInputFiles(uploadFixture('PHASE4B_TEST_BAD_IMAGE'));
+    await Promise.all([page.waitForURL(productEditUrl), page.locator('button[name="image_action"][value="keep"]').click()]);
+    assert.match(await page.locator('body').innerText(), /فقط تصویر JPEG، PNG یا WebP/);
+    assert.equal(await page.locator('img[alt="ادکلن زنانه لانکوم لا وی است بل"]').first().getAttribute('src'), managedImageUrl, 'Invalid MIME must preserve the previous image.');
+
+    await page.locator('input[name="main_image"]').setInputFiles(uploadFixture('PHASE4B_TEST_OVERSIZE'));
+    await Promise.all([page.waitForURL(productEditUrl), page.locator('button[name="image_action"][value="keep"]').click()]);
+    assert.match(await page.locator('body').innerText(), /حجم تصویر باید حداکثر ۵ مگابایت باشد/);
+    assert.equal(await page.locator('img[alt="ادکلن زنانه لانکوم لا وی است بل"]').first().getAttribute('src'), managedImageUrl, 'Oversize upload must preserve the previous image.');
+
+    await page.locator('input[name="sku"]').fill('PRF-002');
+    await page.locator('input[name="main_image"]').setInputFiles(uploadFixture('PHASE4B_TEST_JPEG'));
+    await Promise.all([page.waitForURL(productEditUrl), page.locator('button[name="image_action"][value="keep"]').click()]);
+    assert.match(await page.locator('body').innerText(), /SKU تکراری است/);
+    assert.equal(await page.locator('img[alt="ادکلن زنانه لانکوم لا وی است بل"]').first().getAttribute('src'), managedImageUrl, 'DB failure must preserve the previous primary image.');
+
+    await page.locator('input[name="main_image"]').setInputFiles(uploadFixture('PHASE4B_TEST_WEBP'));
+    await Promise.all([page.waitForURL(`${base}/admin/products`), page.locator('button[name="image_action"][value="keep"]').click()]);
+    await page.goto(productEditUrl, { waitUntil: 'networkidle' });
+    const replacedWebpUrl = await page.locator('img[alt="ادکلن زنانه لانکوم لا وی است بل"]').first().getAttribute('src');
+    assert.notEqual(replacedWebpUrl, managedImageUrl, 'Valid WebP replacement must atomically replace the cover.');
+    await page.goto(productUrl, { waitUntil: 'networkidle' });
+    assert.equal(await page.locator('.product-gallery__thumbs .product-gallery__thumb').count(), 2, 'Replacing the cover must preserve the secondary gallery image.');
+    assert.equal((await page.request.get(new URL(managedImageUrl, base).href)).status(), 404, 'A committed replacement should retire the old managed file.');
+    const deleteDialog = page.waitForEvent('dialog').then(dialog => dialog.accept());
+    await Promise.all([page.waitForURL(`${base}/admin/products`), page.locator('button[name="image_action"][value="delete"]').click()]);
+    await deleteDialog;
+    await page.goto(productEditUrl, { waitUntil: 'networkidle' });
+    const galleryFallbackUrl = await page.locator('img[alt="ادکلن زنانه لانکوم لا وی است بل"]').first().getAttribute('src');
+    assert.ok(new URL(galleryFallbackUrl, base).pathname.endsWith('/assets/icons/3d/sparkle.svg'), 'Deleting the cover must leave the secondary gallery image intact.');
+    await page.goto(productUrl, { waitUntil: 'networkidle' });
+    assert.equal(await page.locator('.product-gallery__thumbs .product-gallery__thumb').count(), 0, 'Only the primary row was deleted; the retained gallery row becomes the sole image.');
+
     const duplicateProduct = await context.newPage();
     await duplicateProduct.goto(`${base}/admin/products/new`, { waitUntil: 'networkidle' });
     await duplicateProduct.locator('input[name="name"]').fill('CI duplicate SKU should not persist');
@@ -72,8 +136,33 @@ const { chromium } = require('playwright');
     assert.equal(invalidStockResponse.status, 200);
     await duplicateProduct.goto(`${base}/admin/products?q=CI-INVALID-STOCK`, { waitUntil: 'networkidle' });
     assert.equal(await duplicateProduct.locator('tbody tr').count(), 0, 'Negative stock input must not create a product.');
-    assert.equal(await duplicateProduct.locator('input[type="file"]').count(), 0, 'Uploads must remain unavailable until secure image processing is verified.');
+    assert.equal(await duplicateProduct.locator('input[name="main_image"][accept="image/jpeg,image/png,image/webp"]').count(), 1, 'The admin must expose the explicitly bounded image uploader.');
     await duplicateProduct.close();
+
+    await page.goto(`${base}/admin/products/2`, { waitUntil: 'networkidle' });
+    await page.locator('form[action="/admin/products/save"] input[name="is_active"]').uncheck();
+    await Promise.all([page.waitForURL(`${base}/admin/products`), page.locator('button[name="image_action"][value="keep"]').click()]);
+    await page.goto(`${base}/cart`, { waitUntil: 'networkidle' });
+    assert.match(await page.locator('body').innerText(), /۳ کالا در سبد شما/, 'Inactive item quantities remain counted until the shopper removes them.');
+    assert.doesNotMatch(await page.locator('body').innerText(), /عطر مردانه دیور ساواج/);
+    const hiddenDior = page.locator('.cart-item').filter({ hasText: 'کالای غیرفعال یا پنهان' }).first();
+    const hiddenDiorId = await hiddenDior.locator('input[name="item_id"]').inputValue();
+    const hiddenDiorCsrf = await hiddenDior.locator('input[name="_token"]').first().inputValue();
+    assert.match(await page.locator('.cart-summary__total strong').innerText(), /۸٬۷۸۰٬۰۰۰ تومان/, 'Unavailable product value must be excluded from the total.');
+    const hiddenEdit = await page.evaluate(async ({ itemId, token }) => {
+      const body = new URLSearchParams({ _token: token, item_id: itemId, quantity: '2', return_to: '/cart' });
+      const response = await fetch('/cart/update', { method: 'POST', credentials: 'same-origin', body });
+      return response.status;
+    }, { itemId: hiddenDiorId, token: hiddenDiorCsrf });
+    assert.equal(hiddenEdit, 200);
+    await page.goto(`${base}/cart`, { waitUntil: 'networkidle' });
+    assert.match(await page.locator('.cart-item').filter({ hasText: 'کالای غیرفعال یا پنهان' }).first().innerText(), /تعداد نگه‌داشته‌شده: ۱/);
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle' }), hiddenDior.locator('form[action="/cart/remove"] button').click()]);
+    assert.match(await page.locator('body').innerText(), /۲ کالا در سبد شما/);
+    assert.match(await page.locator('body').innerText(), /ادکلن زنانه لانکوم لا وی است بل/);
+    await page.goto(`${base}/admin/products/2`, { waitUntil: 'networkidle' });
+    await page.locator('form[action="/admin/products/save"] input[name="is_active"]').check();
+    await Promise.all([page.waitForURL(`${base}/admin/products`), page.locator('button[name="image_action"][value="keep"]').click()]);
 
     const staleEditor = await context.newPage();
     await staleEditor.goto(productEditUrl, { waitUntil: 'networkidle' });
@@ -118,25 +207,99 @@ const { chromium } = require('playwright');
     await page.locator('form[action="/admin/products/save"] input[name="stock"]').fill('8');
     await Promise.all([page.waitForURL(`${base}/admin/products`), page.locator('form[action="/admin/products/save"] button[type="submit"]').click()]);
 
+    await page.goto(`${base}/admin/categories/new`, { waitUntil: 'networkidle' });
+    await page.locator('input[name="name"]').fill('Phase 4B child category');
+    await page.locator('select[name="parent_id"]').selectOption('1');
+    await Promise.all([page.waitForURL(`${base}/admin/categories`), page.locator('form[action="/admin/categories/save"] button[type="submit"]').click()]);
+    const childRow = page.locator('tbody tr').filter({ hasText: 'Phase 4B child category' });
+    const childUrl = await childRow.locator('a').getAttribute('href');
+    const childId = Number(new URL(childUrl, base).pathname.split('/').pop());
+    assert.ok(childId > 0, 'Child category fixture must be created.');
+
+    await page.goto(`${base}/admin/categories/1`, { waitUntil: 'networkidle' });
+    await page.locator('select[name="parent_id"]').selectOption(String(childId));
+    await Promise.all([page.waitForURL(/\/admin\/categories\/save$/), page.locator('form[action="/admin/categories/save"] button[type="submit"]').click()]);
+    assert.match(await page.locator('body').innerText(), /چرخهٔ والد\/فرزند/);
+    await page.locator('select[name="parent_id"]').selectOption('');
+    await Promise.all([page.waitForURL(`${base}/admin/categories`), page.locator('form[action="/admin/categories/save"] button[type="submit"]').click()]);
+
+    await page.goto(`${base}/admin/categories/1`, { waitUntil: 'networkidle' });
+    const categoryInvalid = await page.evaluate(async () => {
+      const token=document.querySelector('input[name="_admin_token"]').value;
+      const form=new URLSearchParams({_admin_token:token,id:'1',name:'عطر و ادکلن',parent_id:'',is_active:'1',description:'x'.repeat(10001)});
+      const response=await fetch('/admin/categories/save',{method:'POST',credentials:'same-origin',body:form});
+      return {status:response.status,body:await response.text()};
+    });
+    assert.equal(categoryInvalid.status,422);
+    assert.match(categoryInvalid.body,/توضیحات حداکثر/,'Oversized category description must show an inline form error.');
+    const missingCategory = await page.evaluate(async () => {
+      const token=document.querySelector('input[name="_admin_token"]').value;
+      const form=new URLSearchParams({_admin_token:token,id:'99999999',name:'missing category',parent_id:'',is_active:'1',description:''});
+      const response=await fetch('/admin/categories/save',{method:'POST',credentials:'same-origin',body:form});
+      return {status:response.status,body:await response.text()};
+    });
+    assert.equal(missingCategory.status,404);
+    assert.match(missingCategory.body,/دستهٔ مورد ویرایش دیگر وجود ندارد/);
+    const missingParent = await page.evaluate(async () => {
+      const token=document.querySelector('input[name="_admin_token"]').value;
+      const form=new URLSearchParams({_admin_token:token,id:'1',name:'دستهٔ ورودی حفظ‌شده',parent_id:'99999999',is_active:'1',description:'توضیح حفظ‌شده'});
+      const response=await fetch('/admin/categories/save',{method:'POST',credentials:'same-origin',body:form});
+      return {status:response.status,body:await response.text()};
+    });
+    assert.equal(missingParent.status,422);
+    assert.match(missingParent.body,/دستهٔ والد باید موجود و فعال باشد/);
+    assert.match(missingParent.body,/value="دستهٔ ورودی حفظ‌شده"/,'Category input must remain in the form after parent validation failure.');
+    assert.match(missingParent.body,/توضیح حفظ‌شده/,'Category description must remain in the form after validation failure.');
+
     await page.goto(`${base}/admin/categories/1`, { waitUntil: 'networkidle' });
     await page.locator('form[action="/admin/categories/save"]').evaluate(form => {
-      const forged = document.createElement('input'); forged.type = 'hidden'; forged.name = 'slug'; forged.value = 'forged-category-slug'; form.appendChild(forged);
+      const forged=document.createElement('input');forged.type='hidden';forged.name='slug';forged.value='forged-category-slug';form.appendChild(forged);
+    });
+    await page.locator('form[action="/admin/categories/save"] input[name="is_active"]').uncheck();
+    await Promise.all([page.waitForURL(/\/admin\/categories\/save$/), page.locator('form[action="/admin/categories/save"] button[type="submit"]').click()]);
+    assert.match(await page.locator('body').innerText(),/زیردسته‌های فعال/,'An active child must prevent parent deactivation and show a form-level conflict.');
+    const parentStillVisible = await page.goto(`${base}/category/perfume`, { waitUntil: 'networkidle' });
+    assert.equal(parentStillVisible.status(),200);
+
+    await page.goto(`${base}/admin/categories/${childId}`, { waitUntil: 'networkidle' });
+    await page.locator('form[action="/admin/categories/save"] input[name="is_active"]').uncheck();
+    await Promise.all([page.waitForURL(`${base}/admin/categories`), page.locator('form[action="/admin/categories/save"] button[type="submit"]').click()]);
+    await page.goto(`${base}/admin/categories/1`, { waitUntil: 'networkidle' });
+    await page.locator('form[action="/admin/categories/save"]').evaluate(form => {
+      const forged=document.createElement('input');forged.type='hidden';forged.name='slug';forged.value='forged-category-slug';form.appendChild(forged);
     });
     await page.locator('form[action="/admin/categories/save"] input[name="is_active"]').uncheck();
     await Promise.all([page.waitForURL(`${base}/admin/categories`), page.locator('form[action="/admin/categories/save"] button[type="submit"]').click()]);
     const hiddenProductResponse = await page.goto(`${base}/product/lancome-la-vie-est-belle`, { waitUntil: 'networkidle' });
-    assert.equal(hiddenProductResponse.status(), 404, 'A disabled category product must not resolve by direct URL.');
-    await page.goto(`${base}/cart`, { waitUntil: 'networkidle' });
-    assert.doesNotMatch(await page.locator('body').innerText(), /ادکلن زنانه لانکوم لا وی است بل/, 'Guest cart must not reveal products from disabled categories.');
-    await page.goto(`${base}/admin/categories/1`, { waitUntil: 'networkidle' });
+    assert.equal(hiddenProductResponse.status(),404,'A disabled category product must not resolve by direct URL.');
+    await page.goto(`${base}/cart`,{waitUntil:'networkidle'});
+    assert.match(await page.locator('body').innerText(),/۲ کالا در سبد شما/,'Hidden items stay in the cart count until the shopper removes them.');
+    assert.doesNotMatch(await page.locator('body').innerText(),/ادکلن زنانه لانکوم لا وی است بل|ادکلن شنل کوکو مادموزیل/,'Cart must redact products from a disabled category.');
+    assert.match(await page.locator('.cart-summary__total strong').innerText(),/۰ تومان/,'Disabled-category cart lines must not contribute to the total.');
+    const hiddenLines=page.locator('.cart-item');
+    const protectedLine=hiddenLines.last();
+    const protectedId=await protectedLine.locator('input[name="item_id"]').inputValue();
+    const cartToken=await protectedLine.locator('input[name="_token"]').first().inputValue();
+    const addHidden=await page.evaluate(async token=>{const response=await fetch('/cart/add',{method:'POST',credentials:'same-origin',body:new URLSearchParams({_token:token,product_id:'1',quantity:'1',return_to:'/cart'})});return response.status;},cartToken);
+    assert.equal(addHidden,200);
+    await page.goto(`${base}/cart`,{waitUntil:'networkidle'});
+    assert.match(await page.locator('body').innerText(),/۲ کالا در سبد شما/,'Direct cart-add must not bypass category visibility.');
+    const staleHiddenUpdate=await page.evaluate(async ({itemId,token})=>{const response=await fetch('/cart/update',{method:'POST',credentials:'same-origin',body:new URLSearchParams({_token:token,item_id:itemId,quantity:'2',return_to:'/cart'})});return response.status;},{itemId:protectedId,token:cartToken});
+    assert.equal(staleHiddenUpdate,200);
+    await page.goto(`${base}/cart`,{waitUntil:'networkidle'});
+    assert.match(await page.locator('body').innerText(),/۲ کالا در سبد شما/,'Direct edit must not change a retained hidden cart row.');
+    await Promise.all([page.waitForNavigation({waitUntil:'networkidle'}),page.locator('.cart-item').first().locator('form[action="/cart/remove"] button').click()]);
+    assert.match(await page.locator('body').innerText(),/۱ کالا در سبد شما/,'Explicit removal must remove exactly one hidden line.');
+
+    await page.goto(`${base}/admin/categories/1`,{waitUntil:'networkidle'});
     await page.locator('form[action="/admin/categories/save"] input[name="is_active"]').check();
-    await Promise.all([page.waitForURL(`${base}/admin/categories`), page.locator('form[action="/admin/categories/save"] button[type="submit"]').click()]);
-    const restoredProductResponse = await page.goto(`${base}/product/lancome-la-vie-est-belle`, { waitUntil: 'networkidle' });
-    assert.equal(restoredProductResponse.status(), 200, 'Reactivating category should restore product visibility.');
-    const originalCategory = await page.goto(`${base}/category/perfume`, { waitUntil: 'networkidle' });
-    assert.equal(originalCategory.status(), 200, 'A forged category slug must not replace the stored slug.');
-    const forgedCategory = await page.goto(`${base}/category/forged-category-slug`, { waitUntil: 'networkidle' });
-    assert.equal(forgedCategory.status(), 404);
+    await Promise.all([page.waitForURL(`${base}/admin/categories`),page.locator('form[action="/admin/categories/save"] button[type="submit"]').click()]);
+    const restoredProductResponse=await page.goto(`${base}/product/lancome-la-vie-est-belle`,{waitUntil:'networkidle'});
+    assert.equal(restoredProductResponse.status(),200,'Reactivating category should restore product visibility.');
+    const originalCategory=await page.goto(`${base}/category/perfume`,{waitUntil:'networkidle'});
+    assert.equal(originalCategory.status(),200,'A forged category slug must not replace the stored slug.');
+    const forgedCategory=await page.goto(`${base}/category/forged-category-slug`,{waitUntil:'networkidle'});
+    assert.equal(forgedCategory.status(),404);
 
     await page.goto(`${base}/admin`,  { waitUntil: 'networkidle' });
     assert.match(await page.locator('body').innerText(), /همیشه بسته است/);
@@ -149,6 +312,8 @@ const { chromium } = require('playwright');
 
     await page.goto(`${base}/cart`, { waitUntil: 'networkidle' });
     assert.match(await page.locator('body').innerText(), /ادکلن زنانه لانکوم لا وی است بل/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Guest cart should fit a 390px mobile viewport without page-level horizontal overflow.');
 
     await page.goto(productUrl, { waitUntil: 'networkidle' });
     assert.equal(
@@ -201,6 +366,10 @@ const { chromium } = require('playwright');
       /ادکلن زنانه لانکوم لا وی است بل/,
       'Guest cart item disappeared after customer login with an ambiguous cart-rebind commit.'
     );
+    await page.goto(`${base}/checkout`, { waitUntil: 'networkidle' });
+    assert.match(await page.locator('body').innerText(), /به‌زودی/);
+    assert.match(await page.locator('body').innerText(), /تا فعال‌شدن روش پرداخت، سفارش ثبت نمی‌شود/);
+    assert.equal(await page.locator('button.checkout-submit:not([disabled])').count(), 0, 'Sales must remain closed; checkout cannot submit an order.');
     console.log('PASS: admin rotations and ambiguous cart-rebind recovery preserve items through customer login; session IDs rotate and customer CSRF survives admin actions.');
   } finally {
     await browser.close();
