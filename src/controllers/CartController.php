@@ -40,6 +40,12 @@ final class CartController extends Controller
             return;
         }
 
+        $rawVariant = $_POST['variant_id'] ?? null;
+        $variantId = $rawVariant === null || $rawVariant === '' ? null : $this->validatedInt($rawVariant, 1, PHP_INT_MAX);
+        if ($variantId === false) {
+            $this->respondMutation(false, 'error', 'گزینه انتخاب‌شده معتبر نیست.', $returnTo, 422);
+            return;
+        }
         $productId = $this->validatedInt($_POST['product_id'] ?? null, 1, PHP_INT_MAX);
         $rawQuantity = $_POST['quantity'] ?? 1;
         $quantity = $this->validatedInt($rawQuantity, 1, 99);
@@ -53,7 +59,7 @@ final class CartController extends Controller
         }
 
         try {
-            $result = Cart::add($productId, $quantity);
+            $result = Cart::add($productId, $quantity, $variantId);
             $ok = !empty($result['ok']);
             $this->respondMutation(
                 $ok,
@@ -63,6 +69,7 @@ final class CartController extends Controller
                 $ok ? 200 : 422,
                 [
                     'product_id' => $productId,
+                    'variant_id' => (int) ($result['variant_id'] ?? 0),
                     'quantity' => (int) ($result['quantity'] ?? 0),
                     'stock' => (int) ($result['stock'] ?? 0),
                     'limited' => !empty($result['limited']),
@@ -82,6 +89,12 @@ final class CartController extends Controller
             return;
         }
 
+        $rawVariant = $_POST['variant_id'] ?? null;
+        $variantId = $rawVariant === null || $rawVariant === '' ? null : $this->validatedInt($rawVariant, 1, PHP_INT_MAX);
+        if ($variantId === false) {
+            $this->respondMutation(false, 'error', 'گزینه انتخاب‌شده معتبر نیست.', $returnTo, 422);
+            return;
+        }
         $productId = $this->validatedInt($_POST['product_id'] ?? null, 1, PHP_INT_MAX);
         $quantity = $this->validatedInt($_POST['quantity'] ?? null, 0, 99);
         if ($productId === false) {
@@ -94,7 +107,7 @@ final class CartController extends Controller
         }
 
         try {
-            $result = Cart::setProductQuantity($productId, $quantity);
+            $result = Cart::setProductQuantity($productId, $quantity, $variantId);
             $ok = !empty($result['ok']);
             $this->respondMutation(
                 $ok,
@@ -104,6 +117,7 @@ final class CartController extends Controller
                 $ok ? 200 : 422,
                 [
                     'product_id' => $productId,
+                    'variant_id' => (int) ($result['variant_id'] ?? 0),
                     'quantity' => (int) ($result['quantity'] ?? 0),
                     'stock' => (int) ($result['stock'] ?? 0),
                     'limited' => !empty($result['limited']),

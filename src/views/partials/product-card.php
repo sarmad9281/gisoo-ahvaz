@@ -6,6 +6,7 @@
 $discount = discount_percent($product);
 $price = final_price($product);
 $stock = (int) ($product['stock'] ?? 0);
+$variantSummary = class_exists(ProductVariant::class, false) ? ProductVariant::cardSummary((int)$product['id']) : ['has_variants' => false];
 $isNew = isset($product['created_at']) && strtotime((string) $product['created_at']) > time() - 30 * 86400;
 $image = (string) ($product['image'] ?? 'icons/3d/perfume.svg');
 $wishlistUserId = (int) ($_SESSION['user_id'] ?? 0);
@@ -44,15 +45,20 @@ $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/wishlist');
         </h3>
 
         <?php require __DIR__ . '/review-mini.php'; ?>
+        <?php if (!empty($variantSummary['has_variants']) && !empty($variantSummary['swatches'])): ?>
+            <div class="variant-swatches-mini" aria-label="رنگ‌های موجود"><?php foreach ($variantSummary['swatches'] as $swatch): ?><?php if (preg_match('/^#[0-9A-Fa-f]{6}$/D', (string)$swatch['hex'])): ?><span title="<?= e($swatch['label']) ?>" aria-label="<?= e($swatch['label']) ?>" style="display:inline-block;width:12px;height:12px;border-radius:50%;border:1px solid rgba(31,24,38,.18);background:<?= e($swatch['hex']) ?>"></span><?php endif; ?><?php endforeach; ?><?php if (($variantSummary['swatch_total'] ?? 0) > 4): ?><small>+<?= e(fa_num($variantSummary['swatch_total'] - 4)) ?></small><?php endif; ?></div>
+        <?php endif; ?>
         <div class="product-card__price">
             <?php if ($discount > 0): ?>
                 <del class="price-old"><?= toman((int) $product['price_toman']) ?></del>
             <?php endif; ?>
-            <span class="price-now"><?= toman($price) ?></span>
+            <span class="price-now"><?php if (!empty($variantSummary['has_variants']) && $variantSummary['min_price'] < $variantSummary['max_price']): ?>از <?php endif; ?><?= toman($price) ?></span>
         </div>
 
         <?php if ($stock > 0 && $stock <= 3): ?><p class="product-card__stock">فقط <?= fa_num($stock) ?> عدد موجود</p><?php endif; ?>
-        <?php if ($stock > 0): ?>
+        <?php if ($stock > 0 && !empty($variantSummary['has_variants'])): ?>
+            <a class="btn btn--outline btn--block" href="<?= e(url('/product/' . $product['slug'])) ?>">انتخاب گزینه</a>
+        <?php elseif ($stock > 0): ?>
             <?php
             $cardProductId = (int) $product['id'];
             $cardMaxQty = min(99, $stock);
@@ -74,6 +80,7 @@ $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/wishlist');
                 $stepperQty = $cardInCart;
                 $stepperMax = $cardMaxQty;
                 $stepperReturnTo = $cardReturnTo;
+                $stepperVariantId = null;
                 $stepperVariant = 'card';
                 $stepperManagedByWrapper = false;
                 require __DIR__ . '/cart-stepper.php';

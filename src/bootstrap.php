@@ -29,6 +29,8 @@ require $basePath . '/src/models/Setting.php';
 require $basePath . '/src/models/Support.php';
 require $basePath . '/src/models/Category.php';
 require $basePath . '/src/models/Product.php';
+require_once $basePath . '/src/models/ProductAttribute.php';
+require_once $basePath . '/src/models/ProductVariant.php';
 require $basePath . '/src/models/ProductImageStorage.php';
 require $basePath . '/src/models/ReceiptStorage.php';
 require $basePath . '/src/models/ProductImageWriteTransaction.php';

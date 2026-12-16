@@ -47,20 +47,37 @@ final class Order
             }
 
             $rowsStmt = $pdo->prepare(
-                'SELECT ci.`id` AS `item_id`, ci.`product_id`, ci.`quantity`,
+                'SELECT ci.`id` AS `item_id`, ci.`product_id`, ci.`variant_id`, ci.`quantity`,
+                        pv.`id` AS `variant_found`, pv.`option_name` AS `variant_option_name`, pv.`label` AS `variant_option_label`,
+                        pv.`is_active` AS `variant_active`, pv.`stock` AS `variant_stock`, pv.`price_toman` AS `variant_price`, pv.`sale_price_toman` AS `variant_sale`,
                         p.`name`, p.`price_toman`, p.`sale_price_toman`, p.`stock`, p.`is_active`,
                         c.`is_active` AS `category_is_active`
                  FROM `cart_items` ci
                  INNER JOIN `products` p ON p.`id` = ci.`product_id`
                  INNER JOIN `categories` c ON c.`id` = p.`category_id`
-                 WHERE ci.`cart_id` = :cart_id ORDER BY ci.`product_id` ASC FOR UPDATE'
+                 LEFT JOIN `product_variants` pv ON pv.`id` = ci.`variant_id` AND pv.`product_id` = ci.`product_id`
+                 WHERE ci.`cart_id` = :cart_id ORDER BY ci.`product_id` ASC, ci.`variant_key` ASC FOR UPDATE'
             );
             $rowsStmt->execute([':cart_id' => $cartId]);
             $rows = $rowsStmt->fetchAll();
             $valid = [];
             $subtotal = 0;
+            $activeVariantCheck = $pdo->prepare('SELECT id FROM product_variants WHERE product_id = ? AND is_active = 1 LIMIT 1 FOR UPDATE');
             foreach ($rows as $row) {
                 $quantity = (int) $row['quantity'];
+                $variantId = $row['variant_id'] === null ? null : (int) $row['variant_id'];
+                $variantLabel = null;
+                if ($variantId !== null) {
+                    if ($row['variant_found'] === null || (int) $row['variant_active'] !== 1) continue;
+                    $row['stock'] = $row['variant_stock'];
+                    $row['price_toman'] = $row['variant_price'];
+                    $row['sale_price_toman'] = $row['variant_sale'];
+                    if (!class_exists('ProductVariant', false)) require_once __DIR__ . '/ProductVariant.php';
+                    $variantLabel = ProductVariant::formatLabel((string) $row['variant_option_name'], (string) $row['variant_option_label']);
+                } else {
+                    $activeVariantCheck->execute([(int) $row['product_id']]);
+                    if ($activeVariantCheck->fetchColumn() !== false) continue;
+                }
                 $stock = (int) $row['stock'];
                 if ((int) $row['is_active'] !== 1 || (int) $row['category_is_active'] !== 1 || $stock < 1 || $quantity < 1 || $quantity > $stock) {
                     continue;
@@ -76,6 +93,8 @@ final class Order
                 $subtotal += $lineTotal;
                 $valid[] = [
                     'product_id' => (int) $row['product_id'],
+                    'variant_id' => $variantId,
+                    'variant_label' => $variantLabel,
                     'name' => (string) $row['name'],
                     'quantity' => $quantity,
                     'price' => $price,
@@ -118,10 +137,19 @@ final class Order
             $total = $netSubtotal + $shipping['cost'];
             $deduct = $pdo->prepare('UPDATE `products` SET `stock` = `stock` - :qty,
                 `inventory_version` = `inventory_version` + 1 WHERE `id` = :id AND `stock` >= :minimum');
+            $deductVariant = $pdo->prepare('UPDATE `product_variants` SET `stock` = `stock` - :qty WHERE `id` = :id AND `stock` >= :minimum');
+            $touchedProducts = [];
             foreach ($valid as $item) {
-                $deduct->execute([':qty' => $item['quantity'], ':minimum' => $item['quantity'], ':id' => $item['product_id']]);
-                if ($deduct->rowCount() !== 1) throw new DomainException('موجودی یکی از محصولات کافی نیست یا تغییر کرده است.');
+                if ($item['variant_id'] !== null) {
+                    $deductVariant->execute([':qty' => $item['quantity'], ':minimum' => $item['quantity'], ':id' => $item['variant_id']]);
+                    if ($deductVariant->rowCount() !== 1) throw new DomainException('موجودی یکی از محصولات کافی نیست یا تغییر کرده است.');
+                    $touchedProducts[$item['product_id']] = true;
+                } else {
+                    $deduct->execute([':qty' => $item['quantity'], ':minimum' => $item['quantity'], ':id' => $item['product_id']]);
+                    if ($deduct->rowCount() !== 1) throw new DomainException('موجودی یکی از محصولات کافی نیست یا تغییر کرده است.');
+                }
             }
+            foreach (array_keys($touchedProducts) as $productId) ProductVariant::syncProductSummary($pdo, $productId);
 
             $insertOrder = $pdo->prepare(
                 'INSERT INTO `orders` (`order_no`,`user_id`,`status`,`payment_method`,`payment_status`,`stock_state`,
@@ -156,14 +184,16 @@ final class Order
             $orderId = (int) $pdo->lastInsertId();
 
             $insertItem = $pdo->prepare(
-                'INSERT INTO `order_items` (`order_id`,`product_id`,`product_name`,`quantity`,`unit_price_toman`,`line_total_toman`)
-                 VALUES (:order_id,:product_id,:product_name,:quantity,:unit_price,:line_total)'
+                'INSERT INTO `order_items` (`order_id`,`product_id`,`variant_id`,`product_name`,`variant_label`,`quantity`,`unit_price_toman`,`line_total_toman`)
+                 VALUES (:order_id,:product_id,:variant_id,:product_name,:variant_label,:quantity,:unit_price,:line_total)'
             );
             foreach ($valid as $item) {
                 $insertItem->execute([
                     ':order_id' => $orderId,
                     ':product_id' => $item['product_id'],
                     ':product_name' => $item['name'],
+                    ':variant_id' => $item['variant_id'],
+                    ':variant_label' => $item['variant_label'],
                     ':quantity' => $item['quantity'],
                     ':unit_price' => $item['price'],
                     ':line_total' => $item['line_total'],
@@ -216,7 +246,7 @@ final class Order
             return null;
         }
         $items = $pdo->prepare(
-            'SELECT oi.`product_id`, oi.`product_name`, oi.`quantity`, oi.`unit_price_toman`, oi.`line_total_toman`,
+            'SELECT oi.`product_id`, oi.`variant_id`, oi.`variant_label`, oi.`product_name`, oi.`quantity`, oi.`unit_price_toman`, oi.`line_total_toman`,
                     (SELECT pi.`path` FROM `product_images` pi WHERE pi.`product_id` = oi.`product_id`
                      ORDER BY pi.`sort_order`, pi.`id` LIMIT 1) AS `image`
              FROM `order_items` oi WHERE oi.`order_id` = :order_id ORDER BY oi.`id`'
@@ -275,7 +305,7 @@ final class Order
             return null;
         }
         $items = $pdo->prepare(
-            'SELECT `product_name`,`quantity`,`unit_price_toman`,`line_total_toman`
+            'SELECT `product_name`,`variant_id`,`variant_label`,`quantity`,`unit_price_toman`,`line_total_toman`
              FROM `order_items` WHERE `order_id`=:order_id ORDER BY `id`'
         );
         $items->execute([':order_id' => (int) $order['id']]);

@@ -23,7 +23,7 @@ $id = (int) $order['id'];
     <?php if (!empty($order['note'])): ?><p><strong>یادداشت مشتری:</strong> <?= e($order['note']) ?></p><?php endif; ?>
     <h2 style="margin-top:18px">اقلام سفارش</h2>
     <?php foreach ($order['items'] as $item): ?>
-        <p><?= e($item['product_name']) ?> · <?= e(fa_num((int) $item['quantity'])) ?> × <?= e(toman((int) $item['unit_price_toman'])) ?> = <strong><?= e(toman((int) $item['line_total_toman'])) ?></strong></p>
+        <p><?= e($item['product_name']) ?><?php if (!empty($item['variant_label'])): ?> <small class="variant-label-pill"><?= e($item['variant_label']) ?></small><?php endif; ?> · <?= e(fa_num((int) $item['quantity'])) ?> × <?= e(toman((int) $item['unit_price_toman'])) ?> = <strong><?= e(toman((int) $item['line_total_toman'])) ?></strong></p>
     <?php endforeach; ?>
     <p style="margin-top:12px">جمع اقلام: <?= e(toman((int) $order['subtotal_toman'])) ?>
         <?php if ((int) $order['discount_toman'] > 0): ?> · تخفیف: <?= e(toman((int) $order['discount_toman'])) ?><?php if (!empty($meta['coupon_code'])): ?> (کد: <span dir="ltr"><?= e($meta['coupon_code']) ?></span>)<?php endif; ?><?php endif; ?>

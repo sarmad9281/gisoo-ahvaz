@@ -30,6 +30,7 @@ final class CategoryController extends Controller
 
         $products = Product::byCategory((int) $category['id'], $sort);
         Review::primeSummaries(array_column($products, 'id'));
+        ProductVariant::primeCardSummaries(array_column($products, 'id'));
         $this->render('pages/category', [
             'title' => (string) $category['name'] . ' | گیسو بیوتی',
             'metaDescription' => $categoryDescription,

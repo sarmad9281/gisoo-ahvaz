@@ -10,6 +10,7 @@ final class WishlistController extends Controller
         $userId = $this->currentUserId();
         $wishlistItems = $userId === null ? [] : Wishlist::itemsForUser($userId);
         Review::primeSummaries(array_column($wishlistItems, 'id'));
+        ProductVariant::primeCardSummaries(array_column($wishlistItems, 'id'));
         $this->render('pages/wishlist', [
             'title' => 'علاقه‌مندی‌های من | گیسو بیوتی',
             'isAuthenticated' => $userId !== null,

@@ -127,7 +127,29 @@ CREATE TABLE IF NOT EXISTS `product_attributes` (
   `sort_order` INT NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   KEY `idx_product_attributes_product` (`product_id`,`sort_order`),
+  KEY `idx_product_attributes_name_value` (`name`(80), `value`(80)),
   CONSTRAINT `fk_product_attributes_product` FOREIGN KEY (`product_id`) REFERENCES `products` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `product_variants` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `product_id` BIGINT UNSIGNED NOT NULL,
+  `option_name` VARCHAR(80) NOT NULL DEFAULT 'نوع',
+  `label` VARCHAR(120) NOT NULL,
+  `color_hex` VARCHAR(7) NULL DEFAULT NULL,
+  `sku` VARCHAR(80) NULL DEFAULT NULL,
+  `price_toman` BIGINT UNSIGNED NOT NULL,
+  `sale_price_toman` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `stock` INT UNSIGNED NOT NULL DEFAULT 0,
+  `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+  `sort_order` INT NOT NULL DEFAULT 0,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_product_variants_sku` (`sku`),
+  UNIQUE KEY `uq_product_variants_product_label` (`product_id`, `label`),
+  KEY `idx_product_variants_product_active` (`product_id`, `is_active`, `sort_order`, `id`),
+  CONSTRAINT `fk_product_variants_product` FOREIGN KEY (`product_id`) REFERENCES `products` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `carts` (
@@ -146,15 +168,20 @@ CREATE TABLE IF NOT EXISTS `cart_items` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `cart_id` BIGINT UNSIGNED NOT NULL,
   `product_id` BIGINT UNSIGNED NOT NULL,
+  `variant_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `variant_key` BIGINT UNSIGNED NOT NULL DEFAULT 0,
   `quantity` INT UNSIGNED NOT NULL DEFAULT 1,
   `unit_price_toman` BIGINT UNSIGNED NOT NULL,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_cart_items_product` (`cart_id`,`product_id`),
+  UNIQUE KEY `uq_cart_items_product_variant` (`cart_id`,`product_id`,`variant_key`),
+  KEY `idx_cart_items_cart` (`cart_id`),
+  KEY `idx_cart_items_variant` (`variant_id`),
   KEY `idx_cart_items_product` (`product_id`),
   CONSTRAINT `fk_cart_items_cart` FOREIGN KEY (`cart_id`) REFERENCES `carts` (`id`) ON DELETE CASCADE,
-  CONSTRAINT `fk_cart_items_product` FOREIGN KEY (`product_id`) REFERENCES `products` (`id`) ON DELETE RESTRICT
+  CONSTRAINT `fk_cart_items_product` FOREIGN KEY (`product_id`) REFERENCES `products` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_cart_items_variant` FOREIGN KEY (`variant_id`) REFERENCES `product_variants` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `wishlists` (
@@ -204,15 +231,19 @@ CREATE TABLE IF NOT EXISTS `order_items` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `order_id` BIGINT UNSIGNED NOT NULL,
   `product_id` BIGINT UNSIGNED NULL,
+  `variant_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `product_name` VARCHAR(220) NOT NULL,
+  `variant_label` VARCHAR(160) NULL DEFAULT NULL,
   `quantity` INT UNSIGNED NOT NULL,
   `unit_price_toman` BIGINT UNSIGNED NOT NULL,
   `line_total_toman` BIGINT UNSIGNED NOT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_order_items_order` (`order_id`),
   KEY `idx_order_items_product` (`product_id`),
+  KEY `idx_order_items_variant` (`variant_id`),
   CONSTRAINT `fk_order_items_order` FOREIGN KEY (`order_id`) REFERENCES `orders` (`id`) ON DELETE CASCADE,
-  CONSTRAINT `fk_order_items_product` FOREIGN KEY (`product_id`) REFERENCES `products` (`id`) ON DELETE SET NULL
+  CONSTRAINT `fk_order_items_product` FOREIGN KEY (`product_id`) REFERENCES `products` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_order_items_variant` FOREIGN KEY (`variant_id`) REFERENCES `product_variants` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `payments` (

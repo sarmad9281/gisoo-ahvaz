@@ -42,7 +42,7 @@ $successStatusText = match ($paymentStatus) {
             <h2>اقلام سفارش</h2>
             <?php foreach ($items as $item): ?>
                 <div class="order-success__item">
-                    <span><?= e((string) ($item['product_name'] ?? '')) ?> × <?= e(fa_num((int) ($item['quantity'] ?? 0))) ?></span>
+                    <span><?= e((string) ($item['product_name'] ?? '')) ?><?php if (!empty($item['variant_label'])): ?> <small class="variant-label-pill"><?= e($item['variant_label']) ?></small><?php endif; ?> × <?= e(fa_num((int) ($item['quantity'] ?? 0))) ?></span>
                     <strong><?= e(toman((int) ($item['line_total_toman'] ?? 0))) ?></strong>
                 </div>
             <?php endforeach; ?>

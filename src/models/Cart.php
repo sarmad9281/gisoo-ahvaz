@@ -156,7 +156,10 @@ final class Cart
         }
 
         $stmt = $pdo->prepare(
-            'SELECT ci.`id` AS `item_id`, ci.`cart_id`, ci.`product_id`, ci.`quantity`, ci.`unit_price_toman`,
+            'SELECT ci.`id` AS `item_id`, ci.`cart_id`, ci.`product_id`, ci.`variant_id`, ci.`quantity`, ci.`unit_price_toman`,
+                    pv.`id` AS `variant_found`, pv.`option_name` AS `variant_option_name`, pv.`label` AS `variant_option_label`,
+                    pv.`stock` AS `variant_stock`, pv.`price_toman` AS `variant_price`, pv.`sale_price_toman` AS `variant_sale`, pv.`is_active` AS `variant_active`,
+                    EXISTS(SELECT 1 FROM `product_variants` av WHERE av.`product_id` = ci.`product_id` AND av.`is_active` = 1) AS `has_active_variants`,
                     p.`id` AS `catalog_product_id`, p.`slug`, p.`name`, p.`brand`, p.`price_toman`,
                     p.`sale_price_toman`, p.`stock`, p.`is_active` AS `product_is_active`,
                     c.`is_active` AS `category_is_active`, c.`slug` AS `category_slug`, c.`name` AS `category_name`,
@@ -164,6 +167,7 @@ final class Cart
                      ORDER BY pi.`sort_order` ASC, pi.`id` ASC LIMIT 1) AS `image`
              FROM `cart_items` ci
              LEFT JOIN `products` p ON p.`id` = ci.`product_id`
+             LEFT JOIN `product_variants` pv ON pv.`id` = ci.`variant_id` AND pv.`product_id` = ci.`product_id`
              LEFT JOIN `categories` c ON c.`id` = p.`category_id`
              WHERE ci.`cart_id` = :cart_id
              ORDER BY ci.`created_at` DESC, ci.`id` DESC'
@@ -177,6 +181,19 @@ final class Cart
             $item['category_is_active'] = (int) ($item['category_is_active'] ?? 0);
             $item['is_catalog_visible'] = isset($item['catalog_product_id'])
                 && $item['product_is_active'] === 1 && $item['category_is_active'] === 1;
+            $item['variant_id'] = $item['variant_id'] === null ? null : (int) $item['variant_id'];
+            $item['variant_label'] = null;
+            if ($item['variant_id'] !== null) {
+                $item['is_catalog_visible'] = $item['is_catalog_visible'] && $item['variant_found'] !== null && (int) $item['variant_active'] === 1;
+                $item['stock'] = (int) ($item['variant_stock'] ?? 0);
+                if ($item['variant_found'] !== null) {
+                    $item['variant_label'] = trim((string) $item['variant_option_name']) . ': ' . trim((string) $item['variant_option_label']);
+                    $item['price_toman'] = $item['variant_price'];
+                    $item['sale_price_toman'] = $item['variant_sale'];
+                }
+            } elseif ((int) $item['has_active_variants'] === 1) {
+                $item['is_catalog_visible'] = false;
+            }
             $item['current_price'] = $item['is_catalog_visible'] ? final_price($item) : 0;
             if (!$item['is_catalog_visible'] || empty($item['image'])) {
                 $item['image'] = 'icons/3d/sparkle.svg';
@@ -210,7 +227,7 @@ final class Cart
                 self::$countCache[$key] = 0;
                 return self::$quantitiesCache[$key] = [];
             }
-            $stmt = $pdo->prepare('SELECT `product_id`, `quantity` FROM `cart_items` WHERE `cart_id` = :cart_id');
+            $stmt = $pdo->prepare('SELECT `product_id`, `variant_key`, `quantity` FROM `cart_items` WHERE `cart_id` = :cart_id');
             $stmt->execute([':cart_id' => (int) $cart['id']]);
             $map = [];
             $total = 0;
@@ -218,7 +235,7 @@ final class Cart
                 $pid = (int) ($row['product_id'] ?? 0);
                 $qty = max(0, (int) ($row['quantity'] ?? 0));
                 if ($pid > 0 && $qty > 0) {
-                    $map[$pid] = $qty;
+                    if ((int) $row['variant_key'] === 0) $map[$pid] = $qty;
                     $total += $qty;
                 }
             }
@@ -237,6 +254,25 @@ final class Cart
         }
         $map = self::quantitiesForCurrentKey();
         return $map[$productId] ?? 0;
+    }
+
+    /** @return array<int,int> Variant ID to quantity in the current cart. */
+    public static function variantQuantitiesForProduct(int $productId): array
+    {
+        if ($productId < 1) return [];
+        $pdo = Database::connection();
+        if ($pdo === null || ($cart = self::resolveCart(false)) === null) return [];
+        $stmt = $pdo->prepare('SELECT variant_id, quantity FROM cart_items WHERE cart_id = ? AND product_id = ? AND variant_id IS NOT NULL');
+        $stmt->execute([(int) $cart['id'], $productId]);
+        $result = [];
+        foreach ($stmt->fetchAll() as $row) $result[(int) $row['variant_id']] = (int) $row['quantity'];
+        return $result;
+    }
+
+    public static function quantityForProductVariant(int $productId, ?int $variantId = null): int
+    {
+        if ($variantId === null || $variantId < 1) return self::quantityForProduct($productId);
+        return self::variantQuantitiesForProduct($productId)[$variantId] ?? 0;
     }
 
     public static function countForCurrentKey(): int
@@ -264,17 +300,19 @@ final class Cart
     }
 
     /** @return array{ok:bool,quantity:int,limited:bool,stock:int,message:?string} */
-    public static function add(int $productId, int $quantity): array
+    public static function add(int $productId, int $quantity = 1, ?int $variantId = null): array
     {
+        $variantId = $variantId !== null && $variantId > 0 ? $variantId : null;
+        $variantKey = $variantId ?? 0;
         if ($productId < 1 || $quantity < 1 || $quantity > 99) {
-            return self::result(false, 0, false, 0, 'اطلاعات محصول یا تعداد معتبر نیست.');
+            return self::result(false, 0, false, 0, 'اطلاعات محصول یا تعداد معتبر نیست.') + ['variant_id' => $variantKey];
         }
         $pdo = Database::connection();
         if ($pdo === null) {
-            return self::result(false, 0, false, 0, 'سبد خرید موقتاً در دسترس نیست. لطفاً کمی بعد دوباره تلاش کنید.');
+            return self::result(false, 0, false, 0, 'سبد خرید موقتاً در دسترس نیست. لطفاً کمی بعد دوباره تلاش کنید.') + ['variant_id' => $variantKey];
         }
         if (session_id() === '') {
-            return self::result(false, 0, false, 0, 'نشست خرید برقرار نیست. صفحه را تازه‌سازی و دوباره تلاش کنید.');
+            return self::result(false, 0, false, 0, 'نشست خرید برقرار نیست. صفحه را تازه‌سازی و دوباره تلاش کنید.') + ['variant_id' => $variantKey];
         }
 
         $pdo->beginTransaction();
@@ -282,26 +320,32 @@ final class Cart
             $cart = self::resolveCart(true);
             if ($cart === null) {
                 $pdo->rollBack();
-                return self::result(false, 0, false, 0, 'سبد خرید موقتاً در دسترس نیست. لطفاً کمی بعد دوباره تلاش کنید.');
+                return self::result(false, 0, false, 0, 'سبد خرید موقتاً در دسترس نیست. لطفاً کمی بعد دوباره تلاش کنید.') + ['variant_id' => $variantKey];
             }
             self::lockCart($pdo, (int) $cart['id']);
             $product = self::lockActiveProduct($pdo, $productId);
             if ($product === null) {
                 $pdo->rollBack();
-                return self::result(false, 0, false, 0, 'محصول در دسترس نیست.');
+                return self::result(false, 0, false, 0, 'محصول در دسترس نیست.') + ['variant_id' => $variantKey];
             }
+            $selected = self::lockVariantSelection($pdo, $productId, $variantId);
+            if (isset($selected['error'])) {
+                $pdo->rollBack();
+                return self::result(false, 0, false, 0, $selected['error']) + ['variant_id' => $variantKey];
+            }
+            if ($variantId !== null) $product = $selected;
             $stock = (int) $product['stock'];
             if ($stock <= 0) {
                 $pdo->rollBack();
-                return self::result(false, 0, false, 0, 'این محصول فعلاً ناموجود است.');
+                return self::result(false, 0, false, 0, 'این محصول فعلاً ناموجود است.') + ['variant_id' => $variantKey];
             }
 
-            $existing = self::findItemForUpdate($pdo, (int) $cart['id'], $productId);
+            $existing = self::findItemForUpdate($pdo, (int) $cart['id'], $productId, $variantKey);
             if ($existing === null) {
                 $rows = self::rowCount($pdo, (int) $cart['id']);
                 if ($rows >= 50) {
                     $pdo->rollBack();
-                    return self::result(false, 0, false, $stock, 'سبد خرید پر است؛ برای افزودن کالای تازه ابتدا یک قلم را حذف کنید.');
+                    return self::result(false, 0, false, $stock, 'سبد خرید پر است؛ برای افزودن کالای تازه ابتدا یک قلم را حذف کنید.') + ['variant_id' => $variantKey];
                 }
             }
             $currentQuantity = (int) ($existing['quantity'] ?? 0);
@@ -309,8 +353,8 @@ final class Cart
             $limited = $currentQuantity + $quantity > $stock;
             $unitPrice = final_price($product);
             $stmt = $pdo->prepare(
-                'INSERT INTO `cart_items` (`cart_id`, `product_id`, `quantity`, `unit_price_toman`)
-                 VALUES (:cart_id, :product_id, :quantity, :unit_price)
+                'INSERT INTO `cart_items` (`cart_id`, `product_id`, `variant_id`, `variant_key`, `quantity`, `unit_price_toman`)
+                 VALUES (:cart_id, :product_id, :variant_id, :variant_key, :quantity, :unit_price)
                  ON DUPLICATE KEY UPDATE
                    `quantity` = LEAST(`quantity` + VALUES(`quantity`), :stock),
                    `unit_price_toman` = VALUES(`unit_price_toman`)'
@@ -318,6 +362,8 @@ final class Cart
             $stmt->execute([
                 ':cart_id' => (int) $cart['id'],
                 ':product_id' => $productId,
+                ':variant_id' => $variantId,
+                ':variant_key' => $variantKey,
                 ':quantity' => min($quantity, $stock),
                 ':unit_price' => $unitPrice,
                 ':stock' => $stock,
@@ -328,7 +374,7 @@ final class Cart
             $message = $limited
                 ? 'حداکثر ' . fa_num($stock) . ' عدد از این محصول موجود است؛ تعداد به ' . fa_num($nextQuantity) . ' اصلاح شد.'
                 : 'محصول به سبد خرید اضافه شد.';
-            return self::result(true, $nextQuantity, $limited, $stock, $message);
+            return self::result(true, $nextQuantity, $limited, $stock, $message) + ['variant_id' => $variantKey];
         } catch (Throwable $exception) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
@@ -342,17 +388,19 @@ final class Cart
      *
      * @return array{ok:bool,quantity:int,limited:bool,stock:int,message:?string}
      */
-    public static function setProductQuantity(int $productId, int $quantity): array
+    public static function setProductQuantity(int $productId, int $quantity, ?int $variantId = null): array
     {
+        $variantId = $variantId !== null && $variantId > 0 ? $variantId : null;
+        $variantKey = $variantId ?? 0;
         if ($productId < 1 || $quantity < 0 || $quantity > 99) {
-            return self::result(false, 0, false, 0, 'اطلاعات محصول یا تعداد معتبر نیست.');
+            return self::result(false, 0, false, 0, 'اطلاعات محصول یا تعداد معتبر نیست.') + ['variant_id' => $variantKey];
         }
         $pdo = Database::connection();
         if ($pdo === null) {
-            return self::result(false, 0, false, 0, 'سبد خرید موقتاً در دسترس نیست. لطفاً کمی بعد دوباره تلاش کنید.');
+            return self::result(false, 0, false, 0, 'سبد خرید موقتاً در دسترس نیست. لطفاً کمی بعد دوباره تلاش کنید.') + ['variant_id' => $variantKey];
         }
         if (session_id() === '') {
-            return self::result(false, 0, false, 0, 'نشست خرید برقرار نیست. صفحه را تازه‌سازی و دوباره تلاش کنید.');
+            return self::result(false, 0, false, 0, 'نشست خرید برقرار نیست. صفحه را تازه‌سازی و دوباره تلاش کنید.') + ['variant_id' => $variantKey];
         }
 
         if ($quantity === 0) {
@@ -361,17 +409,17 @@ final class Cart
                 $cart = self::resolveCart(false);
                 if ($cart === null) {
                     $pdo->commit();
-                    return self::result(true, 0, false, 0, 'محصول از سبد خرید حذف شد.');
+                    return self::result(true, 0, false, 0, 'محصول از سبد خرید حذف شد.') + ['variant_id' => $variantKey];
                 }
                 self::lockCart($pdo, (int) $cart['id']);
-                $stmt = $pdo->prepare('DELETE FROM `cart_items` WHERE `cart_id` = :cart_id AND `product_id` = :product_id');
-                $stmt->execute([':cart_id' => (int) $cart['id'], ':product_id' => $productId]);
+                $stmt = $pdo->prepare('DELETE FROM `cart_items` WHERE `cart_id` = :cart_id AND `product_id` = :product_id AND `variant_key` = :variant_key');
+                $stmt->execute([':cart_id' => (int) $cart['id'], ':product_id' => $productId, ':variant_key' => $variantKey]);
                 if ($stmt->rowCount() > 0) {
                     self::touchCart($pdo, (int) $cart['id']);
                 }
                 $pdo->commit();
                 self::invalidateCountCache();
-                return self::result(true, 0, false, 0, 'محصول از سبد خرید حذف شد.');
+                return self::result(true, 0, false, 0, 'محصول از سبد خرید حذف شد.') + ['variant_id' => $variantKey];
             } catch (Throwable $exception) {
                 if ($pdo->inTransaction()) {
                     $pdo->rollBack();
@@ -385,24 +433,30 @@ final class Cart
             $cart = self::resolveCart(true);
             if ($cart === null) {
                 $pdo->rollBack();
-                return self::result(false, 0, false, 0, 'سبد خرید موقتاً در دسترس نیست. لطفاً کمی بعد دوباره تلاش کنید.');
+                return self::result(false, 0, false, 0, 'سبد خرید موقتاً در دسترس نیست. لطفاً کمی بعد دوباره تلاش کنید.') + ['variant_id' => $variantKey];
             }
             self::lockCart($pdo, (int) $cart['id']);
-            $existing = self::findItemForUpdate($pdo, (int) $cart['id'], $productId);
+            $existing = self::findItemForUpdate($pdo, (int) $cart['id'], $productId, $variantKey);
             $currentQuantity = (int) ($existing['quantity'] ?? 0);
             $product = self::lockActiveProduct($pdo, $productId);
             if ($product === null) {
                 $pdo->rollBack();
-                return self::result(false, $currentQuantity, false, 0, 'محصول در دسترس نیست.');
+                return self::result(false, $currentQuantity, false, 0, 'محصول در دسترس نیست.') + ['variant_id' => $variantKey];
             }
+            $selected = self::lockVariantSelection($pdo, $productId, $variantId);
+            if (isset($selected['error'])) {
+                $pdo->rollBack();
+                return self::result(false, 0, false, 0, $selected['error']) + ['variant_id' => $variantKey];
+            }
+            if ($variantId !== null) $product = $selected;
             $stock = (int) $product['stock'];
             if ($stock <= 0) {
                 $pdo->rollBack();
-                return self::result(false, $currentQuantity, false, 0, 'این محصول فعلاً ناموجود است.');
+                return self::result(false, $currentQuantity, false, 0, 'این محصول فعلاً ناموجود است.') + ['variant_id' => $variantKey];
             }
             if ($existing === null && self::rowCount($pdo, (int) $cart['id']) >= 50) {
                 $pdo->rollBack();
-                return self::result(false, 0, false, $stock, 'سبد خرید پر است؛ برای افزودن کالای تازه ابتدا یک قلم را حذف کنید.');
+                return self::result(false, 0, false, $stock, 'سبد خرید پر است؛ برای افزودن کالای تازه ابتدا یک قلم را حذف کنید.') + ['variant_id' => $variantKey];
             }
 
             $nextQuantity = min($quantity, $stock);
@@ -421,13 +475,15 @@ final class Cart
                 ]);
             } else {
                 $insert = $pdo->prepare(
-                    'INSERT INTO `cart_items` (`cart_id`, `product_id`, `quantity`, `unit_price_toman`)
-                     VALUES (:cart_id, :product_id, :quantity, :unit_price)
+                    'INSERT INTO `cart_items` (`cart_id`, `product_id`, `variant_id`, `variant_key`, `quantity`, `unit_price_toman`)
+                     VALUES (:cart_id, :product_id, :variant_id, :variant_key, :quantity, :unit_price)
                      ON DUPLICATE KEY UPDATE `quantity` = VALUES(`quantity`), `unit_price_toman` = VALUES(`unit_price_toman`)'
                 );
                 $insert->execute([
                     ':cart_id' => (int) $cart['id'],
                     ':product_id' => $productId,
+                    ':variant_id' => $variantId,
+                    ':variant_key' => $variantKey,
                     ':quantity' => $nextQuantity,
                     ':unit_price' => $unitPrice,
                 ]);
@@ -442,7 +498,7 @@ final class Cart
             } else {
                 $message = 'تعداد کالا به‌روزرسانی شد.';
             }
-            return self::result(true, $nextQuantity, $limited, $stock, $message);
+            return self::result(true, $nextQuantity, $limited, $stock, $message) + ['variant_id' => $variantKey];
         } catch (Throwable $exception) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
@@ -474,9 +530,12 @@ final class Cart
             }
             self::lockCart($pdo, (int) $cart['id']);
             $stmt = $pdo->prepare(
-                'SELECT ci.`id`, ci.`quantity`, p.`stock`, p.`is_active`, c.`is_active` AS `category_is_active`, p.`price_toman`, p.`sale_price_toman`
+                'SELECT ci.`id`, ci.`quantity`, ci.`variant_id`, p.`stock`, p.`is_active`, c.`is_active` AS `category_is_active`, p.`price_toman`, p.`sale_price_toman`,
+                        pv.`id` AS `variant_found`, pv.`stock` AS `variant_stock`, pv.`price_toman` AS `variant_price`, pv.`sale_price_toman` AS `variant_sale`, pv.`is_active` AS `variant_active`,
+                        EXISTS(SELECT 1 FROM product_variants av WHERE av.product_id=ci.product_id AND av.is_active=1) AS has_active_variants
                  FROM `cart_items` ci JOIN `products` p ON p.`id` = ci.`product_id`
                  JOIN `categories` c ON c.`id` = p.`category_id`
+                 LEFT JOIN `product_variants` pv ON pv.`id` = ci.`variant_id` AND pv.`product_id` = ci.`product_id`
                  WHERE ci.`id` = :item_id AND ci.`cart_id` = :cart_id LIMIT 1 FOR UPDATE'
             );
             $stmt->execute([':item_id' => $itemId, ':cart_id' => (int) $cart['id']]);
@@ -485,7 +544,14 @@ final class Cart
                 $pdo->rollBack();
                 return self::result(false, 0, false, 0, 'این قلم در سبد فعلی پیدا نشد.');
             }
-            if ((int) $row['is_active'] !== 1 || (int) $row['category_is_active'] !== 1) {
+            if ($row['variant_id'] !== null && $row['variant_found'] !== null) {
+                $row['stock'] = $row['variant_stock'];
+                $row['price_toman'] = $row['variant_price'];
+                $row['sale_price_toman'] = $row['variant_sale'];
+            }
+            if ((int) $row['is_active'] !== 1 || (int) $row['category_is_active'] !== 1
+                || ($row['variant_id'] !== null && ($row['variant_found'] === null || (int) $row['variant_active'] !== 1))
+                || ($row['variant_id'] === null && (int) $row['has_active_variants'] === 1)) {
                 $pdo->rollBack();
                 return self::result(false, (int) $row['quantity'], false, (int) $row['stock'], 'این قلم فعلاً پنهان/غیرفعال است؛ تعداد آن تغییر نکرد. برای حذف، دکمه حذف را بزنید.');
             }
@@ -641,6 +707,12 @@ final class Cart
                 try {
                     $assign = $pdo->prepare('UPDATE `carts` SET `user_id`=:user_id WHERE `id`=:cart_id AND `user_id` IS NULL');
                     $assign->execute([':user_id'=>$userId, ':cart_id'=>$guestCartId]);
+                    // Older session-rotation tests construct a minimal pre-variant cart schema.
+                    $column = $pdo->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='cart_items' AND COLUMN_NAME='variant_id'");
+                    if ((int) $column->fetchColumn() > 0) {
+                        $cap = $pdo->prepare('UPDATE cart_items ci JOIN product_variants pv ON pv.id=ci.variant_id AND pv.product_id=ci.product_id SET ci.quantity=LEAST(ci.quantity, GREATEST(pv.stock, 1)) WHERE ci.cart_id=? AND pv.is_active=1');
+                        $cap->execute([$guestCartId]);
+                    }
                     $pdo->commit();
                     self::invalidateCountCache();
                     self::clearGuestSessionAlias($guestSessionId);
@@ -747,14 +819,25 @@ final class Cart
         return is_array($product) ? $product : null;
     }
 
+    /** The product row is already locked by the caller. */
+    private static function lockVariantSelection(PDO $pdo, int $productId, ?int $variantId): array
+    {
+        $stmt = $pdo->prepare('SELECT id, price_toman, sale_price_toman, stock FROM product_variants WHERE product_id = ? AND is_active = 1 ORDER BY id FOR UPDATE');
+        $stmt->execute([$productId]);
+        $variants = $stmt->fetchAll();
+        if ($variantId === null) return $variants ? ['error' => 'لطفاً ابتدا رنگ یا گزینه محصول را انتخاب کنید.'] : [];
+        foreach ($variants as $variant) if ((int) $variant['id'] === $variantId) return $variant;
+        return ['error' => 'گزینه انتخاب‌شده برای این محصول معتبر نیست.'];
+    }
+
     /** @return array<string, mixed>|null */
-    private static function findItemForUpdate(PDO $pdo, int $cartId, int $productId): ?array
+    private static function findItemForUpdate(PDO $pdo, int $cartId, int $productId, int $variantKey = 0): ?array
     {
         $stmt = $pdo->prepare(
             'SELECT `id`, `quantity` FROM `cart_items`
-             WHERE `cart_id` = :cart_id AND `product_id` = :product_id LIMIT 1 FOR UPDATE'
+             WHERE `cart_id` = :cart_id AND `product_id` = :product_id AND `variant_key` = :variant_key LIMIT 1 FOR UPDATE'
         );
-        $stmt->execute([':cart_id' => $cartId, ':product_id' => $productId]);
+        $stmt->execute([':cart_id' => $cartId, ':product_id' => $productId, ':variant_key' => $variantKey]);
         $row = $stmt->fetch();
         return is_array($row) ? $row : null;
     }
@@ -786,11 +869,13 @@ final class Cart
     private static function mergeCartItems(PDO $pdo, int $targetCartId, int $guestCartId): void
     {
         $stmt = $pdo->prepare(
-            'SELECT ci.`product_id`, ci.`quantity`, ci.`unit_price_toman`,
+            'SELECT ci.`product_id`, ci.`variant_id`, ci.`variant_key`, ci.`quantity`, ci.`unit_price_toman`,
+                    pv.`id` AS `variant_found`, pv.`stock` AS `variant_stock`, pv.`price_toman` AS `variant_price`, pv.`sale_price_toman` AS `variant_sale`, pv.`is_active` AS `variant_active`,
                     p.`price_toman`, p.`sale_price_toman`, p.`stock`, p.`is_active`, c.`is_active` AS `category_is_active`
              FROM `cart_items` ci
              JOIN `products` p ON p.`id` = ci.`product_id`
              JOIN `categories` c ON c.`id` = p.`category_id`
+             LEFT JOIN `product_variants` pv ON pv.`id` = ci.`variant_id` AND pv.`product_id` = ci.`product_id`
              WHERE ci.`cart_id` = :guest_cart_id ORDER BY ci.`id` ASC FOR UPDATE'
         );
         $stmt->execute([':guest_cart_id' => $guestCartId]);
@@ -799,7 +884,7 @@ final class Cart
 
         foreach ($guestItems as $guestItem) {
             $productId = (int) $guestItem['product_id'];
-            $existing = self::findItemForUpdate($pdo, $targetCartId, $productId);
+            $existing = self::findItemForUpdate($pdo, $targetCartId, $productId, (int) $guestItem['variant_key']);
             $guestQuantity = (int) $guestItem['quantity'];
             $currentQuantity = (int) ($existing['quantity'] ?? 0);
             $quantity = $currentQuantity + $guestQuantity;
@@ -808,6 +893,14 @@ final class Cart
                 throw new RuntimeException('Merged cart quantity exceeds the database-supported range.');
             }
             $isVisible = (int) $guestItem['is_active'] === 1 && (int) $guestItem['category_is_active'] === 1;
+            if ($guestItem['variant_id'] !== null) {
+                $isVisible = $isVisible && $guestItem['variant_found'] !== null && (int) $guestItem['variant_active'] === 1;
+                if ($isVisible) {
+                    $guestItem['price_toman'] = $guestItem['variant_price'];
+                    $guestItem['sale_price_toman'] = $guestItem['variant_sale'];
+                    $quantity = min($quantity, max(1, (int) $guestItem['variant_stock']));
+                }
+            }
             $price = $isVisible ? final_price($guestItem) : (int) $guestItem['unit_price_toman'];
             if ($existing !== null) {
                 $update = $pdo->prepare(
@@ -822,12 +915,14 @@ final class Cart
                 ]);
             } else {
                 $insert = $pdo->prepare(
-                    'INSERT INTO `cart_items` (`cart_id`, `product_id`, `quantity`, `unit_price_toman`)
-                     VALUES (:cart_id, :product_id, :quantity, :unit_price)'
+                    'INSERT INTO `cart_items` (`cart_id`, `product_id`, `variant_id`, `variant_key`, `quantity`, `unit_price_toman`)
+                     VALUES (:cart_id, :product_id, :variant_id, :variant_key, :quantity, :unit_price)'
                 );
                 $insert->execute([
                     ':cart_id' => $targetCartId,
                     ':product_id' => $productId,
+                    ':variant_id' => $guestItem['variant_id'],
+                    ':variant_key' => (int) $guestItem['variant_key'],
                     ':quantity' => $quantity,
                     ':unit_price' => max(0, $price),
                 ]);
