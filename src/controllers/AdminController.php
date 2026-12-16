@@ -125,7 +125,7 @@ final class AdminController extends Controller
         try {
             $filter = is_string($_GET['filter'] ?? null) ? $_GET['filter'] : 'all';
             if (!in_array($filter, ['all','review','awaiting_payment','processing','shipped','completed','cancelled'], true)) $filter = 'all';
-            $q = is_string($_GET['q'] ?? null) ? substr($_GET['q'], 0, 480) : '';
+            $q = is_string($_GET['q'] ?? null) ? trim(Checkout::normalizeDigits(substr($_GET['q'], 0, 480))) : '';
             $page = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]) ?: 1;
             $this->renderPage('orders-list', ['title'=>'مدیریت سفارش‌ها', 'orderPage'=>Order::pageForAdmin($filter, $q, (int)$page), 'filter'=>$filter, 'query'=>$q]);
         } catch (Throwable $e) { $this->unavailable($e, 'Orders lookup failed'); }

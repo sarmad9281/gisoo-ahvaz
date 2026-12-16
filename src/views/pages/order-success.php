@@ -10,7 +10,15 @@ $cardTransfer = is_array($cardTransfer ?? null) ? $cardTransfer : ['ready' => fa
         <h1>سفارش تو ثبت شد</h1>
         <p>کد سفارش</p>
         <strong class="order-success__number" dir="ltr"><?= e($order['order_no'] ?? '') ?></strong>
-
+        <?php
+        $successStatusText = match ((string) ($order['payment_status'] ?? '')) {
+            'pending' => 'رسید ارسال شده و در انتظار تأیید فروشگاه است',
+            'paid' => 'پرداخت تأیید شده است',
+            'rejected' => 'رسید قبلی رد شده؛ لطفاً رسید جدید ارسال کنید',
+            default => 'در انتظار واریز و ارسال رسید پرداخت',
+        };
+        ?>
+        <p class="order-success__status">وضعیت: <?= e($successStatusText) ?></p>
     </div>
 
     <div class="checkout-columns order-success__columns">
@@ -32,7 +40,7 @@ $cardTransfer = is_array($cardTransfer ?? null) ? $cardTransfer : ['ready' => fa
             <div class="checkout-total-row checkout-total-row--grand"><span>مبلغ کل</span><strong><?= e(toman((int) ($order['total_toman'] ?? 0))) ?></strong></div>
         </section>
 
-        <?php require __DIR__ . '/../partials/order-payment.php'; ?>
+        <?php $paymentBoxContext = 'success'; require __DIR__ . '/../partials/order-payment.php'; ?>
     </div>
-    <div class="checkout-actions"><a class="btn btn--primary" href="<?= e(url('/account/orders/' . (int)$order['id'])) ?>">مشاهده جزئیات سفارش و پیگیری</a><a class="btn btn--primary" href="<?= e(url('/products')) ?>">ادامه‌ی خرید</a><a class="btn btn--outline" href="<?= e(url('/')) ?>">صفحه‌ی اصلی</a></div>
+    <div class="checkout-actions"><a class="btn btn--primary" href="<?= e(url('/account/orders/' . (int)$order['id'])) ?>">مشاهده جزئیات سفارش و پیگیری</a><a class="btn btn--outline" href="<?= e(url('/products')) ?>">ادامه‌ی خرید</a><a class="btn btn--outline" href="<?= e(url('/')) ?>">صفحه‌ی اصلی</a></div>
 </section>

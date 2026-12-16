@@ -1,19 +1,43 @@
 <?php
-$filters = ['all'=>'همه','review'=>'منتظر بررسی رسید','awaiting_payment'=>'در انتظار ارسال رسید','processing'=>'در حال آماده‌سازی','shipped'=>'ارسال‌شده','completed'=>'تکمیل‌شده','cancelled'=>'لغو / مرجوع‌شده'];
-$statuses = ['pending'=>'در انتظار بررسی','awaiting_payment'=>'در انتظار پرداخت','processing'=>'در حال آماده‌سازی','shipped'=>'ارسال‌شده','completed'=>'تکمیل‌شده','cancelled'=>'لغوشده','refunded'=>'مرجوع‌شده'];
-$payments = ['unpaid'=>'در انتظار ارسال رسید','pending'=>'رسید ارسال‌شده · در انتظار بررسی','paid'=>'پرداخت‌شده','rejected'=>'رسید ردشده','refunded'=>'بازپرداخت‌شده'];
+$filters = ['all' => 'همه', 'review' => 'منتظر بررسی رسید', 'awaiting_payment' => 'در انتظار ارسال رسید', 'processing' => 'در حال آماده‌سازی', 'shipped' => 'ارسال‌شده', 'completed' => 'تکمیل‌شده', 'cancelled' => 'لغو / مرجوع‌شده'];
+$statuses = ['pending' => 'در انتظار بررسی', 'awaiting_payment' => 'در انتظار پرداخت', 'processing' => 'در حال آماده‌سازی', 'shipped' => 'ارسال‌شده', 'completed' => 'تکمیل‌شده', 'cancelled' => 'لغوشده', 'refunded' => 'مرجوع‌شده'];
+$payments = ['unpaid' => 'در انتظار ارسال رسید', 'pending' => 'رسید ارسال‌شده · در انتظار بررسی', 'paid' => 'پرداخت‌شده', 'rejected' => 'رسید ردشده', 'refunded' => 'بازپرداخت‌شده'];
 ?>
-<header class="admin-head"><h1>مدیریت سفارش‌ها</h1><a href="<?= e(url('/admin')) ?>">پنل اصلی</a></header>
+<header class="admin-head">
+    <div><div class="admin-brand"><a href="<?= e(url('/admin')) ?>">گیسو بیوتی · مدیریت فروشگاه</a></div><h1>مدیریت سفارش‌ها</h1></div>
+    <a class="admin-button admin-button--quiet" href="<?= e(url('/admin')) ?>">پنل اصلی</a>
+</header>
 <section class="admin-card">
-<nav class="admin-nav"><?php foreach ($filters as $key=>$label): ?><a href="<?= e(url('/admin/orders?filter=' . rawurlencode($key) . '&q=' . rawurlencode($query))) ?>"><?= e($label) ?></a><?php endforeach; ?></nav>
-<form method="get" action="<?= e(url('/admin/orders')) ?>" class="admin-actions"><input type="hidden" name="filter" value="<?= e($filter) ?>"><input class="admin-input" name="q" value="<?= e($query) ?>" placeholder="کد سفارش، موبایل یا نام"><button class="admin-button">جستجو</button></form>
+    <nav class="admin-nav" aria-label="فیلتر وضعیت سفارش‌ها">
+        <?php foreach ($filters as $key => $label): ?>
+            <a class="admin-button<?= $filter === $key ? '' : ' admin-button--quiet' ?>" href="<?= e(url('/admin/orders?filter=' . rawurlencode($key) . '&q=' . rawurlencode($query))) ?>"><?= e($label) ?></a>
+        <?php endforeach; ?>
+    </nav>
+    <form method="get" action="<?= e(url('/admin/orders')) ?>" class="admin-actions" style="align-items:stretch">
+        <input type="hidden" name="filter" value="<?= e($filter) ?>">
+        <input class="admin-input" style="flex:1 1 220px" name="q" value="<?= e($query) ?>" placeholder="جستجو با کد سفارش، موبایل یا نام گیرنده">
+        <button class="admin-button" type="submit">جستجو</button>
+    </form>
 </section>
-<?php foreach ($orderPage['items'] as $order): ?>
-<article class="admin-card" style="overflow-wrap:anywhere">
-<h2><?= e($order['order_no']) ?></h2><p><?= e($order['recipient_name']) ?> · <span dir="ltr"><?= e($order['recipient_mobile']) ?></span></p>
-<p><?= e(toman((int)$order['total_toman'])) ?> · <?= e($statuses[$order['status']] ?? $order['status']) ?> · <?= e($payments[$order['payment_status']] ?? $order['payment_status']) ?></p>
-<p><?= e($order['created_at']) ?><?= !empty($order['payment_receipt_image']) ? ' · دارای رسید' : '' ?></p>
-<a class="admin-button" href="<?= e(url('/admin/orders/' . (int)$order['id'])) ?>">مشاهده جزئیات</a>
-</article>
-<?php endforeach; ?>
-<nav class="admin-nav"><?php for ($p=1;$p<=$orderPage['pages'];$p++): ?><a href="<?= e(url('/admin/orders?filter=' . rawurlencode($filter) . '&q=' . rawurlencode($query) . '&page=' . $p)) ?>"><?= e(fa_num($p)) ?></a><?php endfor; ?></nav>
+<?php if ($orderPage['items'] === []): ?>
+    <section class="admin-card">
+        <p>سفارشی با این فیلتر یا جستجو پیدا نشد.</p>
+    </section>
+<?php else: ?>
+    <?php foreach ($orderPage['items'] as $order): ?>
+        <article class="admin-card" style="overflow-wrap:anywhere">
+            <h2 dir="ltr" style="text-align:right"><?= e($order['order_no']) ?></h2>
+            <p><?= e($order['recipient_name']) ?> · <span dir="ltr"><?= e($order['recipient_mobile']) ?></span></p>
+            <p><strong><?= e(toman((int) $order['total_toman'])) ?></strong> · <?= e($statuses[$order['status']] ?? $order['status']) ?> · <?= e($payments[$order['payment_status']] ?? $order['payment_status']) ?></p>
+            <p class="admin-hint"><?= e($order['created_at']) ?><?= !empty($order['payment_receipt_image']) ? ' · دارای رسید' : '' ?></p>
+            <a class="admin-button" href="<?= e(url('/admin/orders/' . (int) $order['id'])) ?>">مشاهده جزئیات</a>
+        </article>
+    <?php endforeach; ?>
+<?php endif; ?>
+<?php if ($orderPage['pages'] > 1): ?>
+    <nav class="admin-nav" aria-label="صفحه‌بندی سفارش‌ها" style="margin-top:16px">
+        <?php for ($p = 1; $p <= $orderPage['pages']; $p++): ?>
+            <a class="admin-button<?= (int) $orderPage['page'] === $p ? '' : ' admin-button--quiet' ?>" href="<?= e(url('/admin/orders?filter=' . rawurlencode($filter) . '&q=' . rawurlencode($query) . '&page=' . $p)) ?>"><?= e(fa_num($p)) ?></a>
+        <?php endfor; ?>
+    </nav>
+<?php endif; ?>
