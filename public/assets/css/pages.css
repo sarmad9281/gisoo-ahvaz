@@ -200,3 +200,15 @@
     .contact-card { transition: none; }
     .faq-item summary::after { transition: none; }
 }
+
+/* Editorial surfaces for standalone content pages. */
+.page-shell .breadcrumb { flex-wrap:wrap; min-width:0; }
+.page-shell .breadcrumb > * { overflow-wrap:anywhere; min-width:0; }
+.page-eyebrow { background:#F2ECF8; color:#4E2278; border-color:#E2D6F0; }
+.contact-card, .policy-card, .faq-item { background:#fff; border:1px solid #E8E0F0; border-radius:18px; box-shadow:0 2px 10px rgba(31,24,38,.04); }
+.contact-card:hover { border-color:#C9B5E3; box-shadow:0 8px 20px rgba(31,24,38,.08); }
+.contact-card__art { background:#F2ECF8; border:1px solid #E6DCF2; border-radius:18px; box-shadow:none; }
+.contact-card__art img { filter:none; }
+.page-intro, .contact-card__subtitle, .policy-section p, .faq-item__body { color:#685D73; }
+.contact-card:focus-visible, .policy-link:focus-visible { outline-color:rgba(126,79,184,.18); }
+.faq-item summary:focus-visible { outline-color:rgba(126,79,184,.18); }
