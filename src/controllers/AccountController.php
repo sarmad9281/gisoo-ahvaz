@@ -263,6 +263,7 @@ final class AccountController extends Controller
         if ($user === null) return;
         $id = $this->positiveId($rawId);
         if ($id === null) { $this->notFound(); return; }
+        if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > ReceiptStorage::MAX_UPLOAD_BYTES + 262_144 && $_POST === [] && $_FILES === []) { flash_set('error', 'حجم تصویر رسید باید حداکثر ۱.۵ مگابایت باشد.'); redirect('/account/orders/' . $id); }
         if (!csrf_verify()) { flash_set('error', 'درخواست نامعتبر است.'); redirect('/account/orders/' . $id); }
         $filename = null;
         try {
@@ -274,8 +275,9 @@ final class AccountController extends Controller
             if (!is_string($tracking) || preg_match('//u', $tracking) !== 1 || preg_match('/[\x00-\x1F\x7F]/u', $tracking) || Checkout::length($tracking) > 64) throw new DomainException('شماره پیگیری معتبر نیست.');
             $tracking = trim(Checkout::normalizeDigits($tracking));
             $file = $_FILES['receipt'] ?? null;
-            if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_string($file['tmp_name'] ?? null) || !is_uploaded_file($file['tmp_name'])) throw new DomainException('لطفاً یک تصویر رسید معتبر و حداکثر ۵ مگابایت انتخاب کنید.');
-            $filename = ReceiptStorage::encodeUploadedTemp($file['tmp_name']);
+            if (is_array($file) && (in_array($file['error'] ?? null, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) || ($file['size'] ?? 0) > ReceiptStorage::MAX_UPLOAD_BYTES)) throw new DomainException('حجم تصویر رسید باید حداکثر ۱.۵ مگابایت باشد.');
+            if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_string($file['tmp_name'] ?? null) || !is_uploaded_file($file['tmp_name'])) throw new DomainException('لطفاً یک تصویر رسید معتبر (حداکثر ۱.۵ مگابایت) انتخاب کنید.');
+            try { $filename = ReceiptStorage::encodeUploadedTemp($file['tmp_name']); } catch (RuntimeException $e) { throw new DomainException($e->getMessage(), 0, $e); }
             OrderManagement::uploadReceipt($id, (int)$user['id'], $filename, $tracking === '' ? null : $tracking);
             $filename = null;
             flash_set('success', 'رسید با موفقیت ارسال شد و پس از بررسی فروشگاه، وضعیت سفارش به‌روز می‌شود.');

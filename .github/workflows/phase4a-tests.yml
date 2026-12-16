@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mysql:
-        image: mysql:5.7
+        image: public.ecr.aws/docker/library/mysql:5.7
         env:
           MYSQL_ROOT_PASSWORD: ci-only-phase4a-password
           MYSQL_DATABASE: gisoo_phase4a_http_ci
@@ -106,6 +106,7 @@ jobs:
           run_test tests/integration/phase4d-coupons.php
           run_test tests/integration/phase4d-homepage.php
           run_test tests/integration/phase4e-jalali-banners.php
+          run_test tests/integration/phase4f-checkout-receipt.php
 
       - name: Create ephemeral admin configuration
         run: php tests/support/create-ci-config.php

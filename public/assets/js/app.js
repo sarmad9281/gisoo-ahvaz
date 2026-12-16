@@ -351,3 +351,11 @@
         else if (!storyViewer?.hidden && event.key === 'ArrowLeft') previousStory();
     });
 })();
+
+// Legacy order receipt uploads share the same hard limit as checkout.
+document.querySelectorAll('[data-receipt-max-bytes]').forEach(input => input.addEventListener('change', () => {
+  const error = input.closest('form')?.querySelector('[data-receipt-error]');
+  const tooLarge = input.files[0] && input.files[0].size > Number(input.dataset.receiptMaxBytes);
+  if (tooLarge) input.value = '';
+  if (error) { error.hidden = !tooLarge; error.textContent = tooLarge ? 'حجم این تصویر بیشتر از ۱.۵ مگابایت است. لطفاً تصویر کم‌حجم‌تری (یا اسکرین‌شات) انتخاب کنید.' : ''; }
+}));

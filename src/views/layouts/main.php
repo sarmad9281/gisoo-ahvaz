@@ -66,12 +66,12 @@ if ($requestedOgUrl === false) {
         <link rel="stylesheet" href="<?= e(asset('css/support-fab.css')) ?>">
     <?php endif; ?>
 </head>
-<body<?= $supportFabVisible ? ' class="has-support-fab"' : '' ?>>
+<body class="storefront<?= $supportFabVisible ? ' has-support-fab' : '' ?>">
     <?php require __DIR__ . '/../partials/header.php'; ?>
 
     <main class="main">
         <div class="container">
-            <?php if ($flash !== null): ?>
+            <?php if ($flash !== null && !(str_ends_with((string)$file, '/pages/checkout.php') && ($checkoutStep ?? 1) === 2)): ?>
                 <div class="flash flash--<?= e($flash['type']) ?>" role="status">
                     <svg class="flash__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
                     <span><?= e($flash['message']) ?></span>
@@ -90,5 +90,6 @@ if ($requestedOgUrl === false) {
     <?php require __DIR__ . '/../partials/login-required-modal.php'; ?>
 
     <script src="<?= e(asset('js/app.js')) ?>" defer></script>
+    <?php if (str_ends_with((string)$file, '/pages/checkout.php') || str_ends_with((string)$file, '/pages/order-success.php')): ?><script src="<?= e(asset('js/checkout.js')) ?>" defer></script><?php endif; ?>
 </body>
 </html>

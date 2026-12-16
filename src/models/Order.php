@@ -14,8 +14,13 @@ final class Order
     /** @param array<string,string|null> $address
      *  @return array{id:int,order_no:string,items:array<int,array<string,mixed>>}
      */
-    public static function createFromCart(int $userId, array $address, array $expectedQuote): array
+    public static function createFromCart(int $userId, array $address, array $expectedQuote, ?string $receiptFilename = null, ?string $trackingCode = null): array
     {
+        if ($receiptFilename !== null) {
+            if (!class_exists('ReceiptStorage', false)) require_once __DIR__ . '/ReceiptStorage.php';
+            if (!ReceiptStorage::isValidFilename($receiptFilename)) throw new InvalidArgumentException('نام فایل رسید معتبر نیست.');
+        }
+        $normalizedTracking = Checkout::normalizeTrackingCode($trackingCode);
         $pdo = Database::connection();
         if ($pdo === null || $userId < 1) {
             throw new RuntimeException('Order storage is unavailable.');
@@ -122,12 +127,13 @@ final class Order
                 'INSERT INTO `orders` (`order_no`,`user_id`,`status`,`payment_method`,`payment_status`,`stock_state`,
                  `subtotal_toman`,`discount_toman`,`shipping_toman`,`total_toman`,`shipping_method`,
                  `recipient_name`,`recipient_mobile`,`province`,`city`,`address_line`,`postal_code`,`note`)
-                 VALUES (:order_no,:user_id,\'awaiting_payment\',\'card_transfer\',\'unpaid\',\'deducted\',
+                 VALUES (:order_no,:user_id,\'awaiting_payment\',\'card_transfer\',:payment_status,\'deducted\',
                  :subtotal,:discount,:shipping,:total,:shipping_method,:recipient_name,:recipient_mobile,
                  :province,:city,:address_line,:postal_code,:note)'
             );
             $orderParams = [
                 ':user_id' => $userId,
+                ':payment_status' => $receiptFilename !== null ? 'pending' : 'unpaid',
                 ':subtotal' => $subtotal,
                 ':discount' => $discount,
                 ':shipping' => $shipping['cost'],
@@ -165,14 +171,18 @@ final class Order
             }
 
             $insertPayment = $pdo->prepare(
-                'INSERT INTO `payments` (`order_id`,`gateway`,`amount_toman`,`status`,`receipt_image`,`meta_json`)
-                 VALUES (:order_id,\'card_transfer\',:amount,\'initiated\',NULL,:meta_json)'
+                'INSERT INTO `payments` (`order_id`,`gateway`,`amount_toman`,`status`,`receipt_image`,`ref_id`,`meta_json`)
+                 VALUES (:order_id,\'card_transfer\',:amount,:status,:receipt_image,:ref_id,:meta_json)'
             );
             $paymentMeta = ['source' => 'checkout', 'card_number' => $card['card_number'], 'card_owner' => $card['card_owner']];
+            if ($receiptFilename !== null) $paymentMeta['receipt_uploaded_at'] = Jalali::tehranNow()->format('c');
             if ($couponId !== null) { $paymentMeta['coupon_id'] = $couponId; $paymentMeta['coupon_code'] = $couponCode; }
             $insertPayment->execute([
                 ':order_id' => $orderId,
                 ':amount' => $total,
+                ':status' => $receiptFilename !== null ? 'pending' : 'initiated',
+                ':receipt_image' => $receiptFilename,
+                ':ref_id' => $normalizedTracking,
                 ':meta_json' => json_encode($paymentMeta, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             ]);
 
