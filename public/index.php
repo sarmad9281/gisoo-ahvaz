@@ -16,6 +16,11 @@ $router->get('/admin/login', [AdminController::class, 'login']);
 $router->post('/admin/login', [AdminController::class, 'authenticate']);
 $router->post('/admin/logout', [AdminController::class, 'logout']);
 $router->get('/admin', [AdminController::class, 'dashboard']);
+$router->get('/admin/orders', [AdminController::class, 'orders']);
+$router->get('/admin/orders/{id}', [AdminController::class, 'orderDetail']);
+$router->get('/admin/orders/{id}/receipt', [AdminController::class, 'orderReceipt']);
+$router->post('/admin/orders/{id}/payment', [AdminController::class, 'reviewOrderPayment']);
+$router->post('/admin/orders/{id}/status', [AdminController::class, 'updateOrderStatus']);
 $router->get('/admin/settings', [AdminController::class, 'settings']);
 $router->post('/admin/settings', [AdminController::class, 'saveSettings']);
 $router->get('/admin/products', [AdminController::class, 'products']);
@@ -78,6 +83,8 @@ $router->post('/account/addresses/{id}/delete', [AccountController::class, 'dele
 $router->post('/account/addresses/{id}/default', [AccountController::class, 'setDefaultAddress']);
 $router->get('/account/orders', [AccountController::class, 'orders']);
 $router->get('/account/orders/{id}', [AccountController::class, 'orderDetail']);
+$router->get('/account/orders/{id}/receipt', [AccountController::class, 'receipt']);
+$router->post('/account/orders/{id}/receipt', [AccountController::class, 'uploadReceipt']);
 
 // صفحات ثابت (فاز ۵)
 $router->get('/about', [PageController::class, 'about']);

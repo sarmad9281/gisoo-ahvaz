@@ -119,6 +119,74 @@ final class AdminController extends Controller
         $this->renderPage('dashboard', ['title' => 'پنل مدیریت | گیسو بیوتی', 'notice' => $notice]);
     }
 
+    public function orders(): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        try {
+            $filter = is_string($_GET['filter'] ?? null) ? $_GET['filter'] : 'all';
+            if (!in_array($filter, ['all','review','awaiting_payment','processing','shipped','completed','cancelled'], true)) $filter = 'all';
+            $q = is_string($_GET['q'] ?? null) ? substr($_GET['q'], 0, 480) : '';
+            $page = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]) ?: 1;
+            $this->renderPage('orders-list', ['title'=>'مدیریت سفارش‌ها', 'orderPage'=>Order::pageForAdmin($filter, $q, (int)$page), 'filter'=>$filter, 'query'=>$q]);
+        } catch (Throwable $e) { $this->unavailable($e, 'Orders lookup failed'); }
+    }
+
+    public function orderDetail(string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        try {
+            $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+            $order = $id ? Order::findByIdForAdmin((int)$id) : null;
+            if (!$order) { http_response_code(404); echo 'سفارش پیدا نشد.'; return; }
+            $notice = $_SESSION['_admin_notice'] ?? null; unset($_SESSION['_admin_notice']);
+            $this->renderPage('order-detail', ['title'=>'جزئیات سفارش', 'order'=>$order, 'notice'=>$notice]);
+        } catch (Throwable $e) { $this->unavailable($e, 'Order lookup failed'); }
+    }
+
+    public function orderReceipt(string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        try {
+            $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+            $order = $id ? Order::findByIdForAdmin((int)$id) : null;
+            $name = $order['payment_receipt_image'] ?? null;
+            $path = is_string($name) ? ReceiptStorage::resolvePath($name) : null;
+            if (!$path) { http_response_code(404); echo 'رسید پیدا نشد.'; return; }
+            ReceiptStorage::send($path);
+        } catch (Throwable $e) { $this->unavailable($e, 'Receipt lookup failed'); }
+    }
+
+    public function reviewOrderPayment(string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        if (!$id) { http_response_code(404); return; }
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        try {
+            $action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
+            $reason = is_string($_POST['reject_reason'] ?? null) ? $_POST['reject_reason'] : '';
+            OrderManagement::review((int)$id, $action, $reason);
+            $_SESSION['_admin_notice'] = 'وضعیت پرداخت ثبت شد.';
+        } catch (DomainException $e) { $_SESSION['_admin_notice'] = $e->getMessage(); }
+        catch (Throwable $e) { $this->unavailable($e, 'Payment review failed'); return; }
+        redirect('/admin/orders/' . $id);
+    }
+
+    public function updateOrderStatus(string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        if (!$id) { http_response_code(404); return; }
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        try {
+            $status = is_string($_POST['status'] ?? null) ? $_POST['status'] : '';
+            OrderManagement::changeStatus((int)$id, $status);
+            $_SESSION['_admin_notice'] = 'وضعیت سفارش تغییر کرد.';
+        } catch (DomainException $e) { $_SESSION['_admin_notice'] = $e->getMessage(); }
+        catch (Throwable $e) { $this->unavailable($e, 'Order status update failed'); return; }
+        redirect('/admin/orders/' . $id);
+    }
+
     public function settings(): void
     {
         $this->privateHeaders();
@@ -783,7 +851,7 @@ final class AdminController extends Controller
     private function renderPage(string $page, array $data, int $status = 200): void
     {
         if ($page === 'dashboard') {
-            try { $data['salesEnabled'] = Checkout::salesEnabled(); } catch (Throwable) { $data['salesEnabled'] = false; }
+            try { $data['salesEnabled'] = Checkout::salesEnabled(); $data['reviewCount'] = Order::reviewCount(); } catch (Throwable) { $data['salesEnabled'] = false; $data['reviewCount'] = 0; }
         }
         http_response_code($status);
         extract($data, EXTR_SKIP);

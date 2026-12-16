@@ -250,11 +250,57 @@ final class AccountController extends Controller
             }
             $this->renderPrivate('pages/account-order-detail', [
                 'title' => 'جزئیات سفارش ' . (string) $order['order_no'] . ' | گیسو بیوتی',
-                'accountUser' => $user, 'order' => $order,
+                'accountUser' => $user, 'order' => $order, 'cardTransfer' => Order::cardDisplayInfo($order),
             ]);
         } catch (Throwable $exception) {
             $this->unavailable($exception, 'Customer order detail lookup failed.');
         }
+    }
+
+    public function uploadReceipt(string $rawId): void
+    {
+        $user = $this->requireCustomer('/account/orders/' . rawurlencode($rawId));
+        if ($user === null) return;
+        $id = $this->positiveId($rawId);
+        if ($id === null) { $this->notFound(); return; }
+        if (!csrf_verify()) { flash_set('error', 'درخواست نامعتبر است.'); redirect('/account/orders/' . $id); }
+        $filename = null;
+        try {
+            $order = Order::findByIdForUser($id, (int)$user['id']);
+            if (!$order) { $this->notFound(); return; }
+            if ($order['payment_status'] === 'pending') throw new DomainException('رسید شما قبلاً ارسال شده و در انتظار بررسی فروشگاه است.');
+            if ($order['status'] !== 'awaiting_payment' || !in_array($order['payment_status'], ['unpaid','rejected'], true)) throw new DomainException('امکان ارسال رسید برای این سفارش وجود ندارد.');
+            $tracking = $_POST['tracking_code'] ?? '';
+            if (!is_string($tracking) || preg_match('//u', $tracking) !== 1 || preg_match('/[\x00-\x1F\x7F]/u', $tracking) || Checkout::length($tracking) > 64) throw new DomainException('شماره پیگیری معتبر نیست.');
+            $tracking = trim(Checkout::normalizeDigits($tracking));
+            $file = $_FILES['receipt'] ?? null;
+            if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_string($file['tmp_name'] ?? null) || !is_uploaded_file($file['tmp_name'])) throw new DomainException('لطفاً یک تصویر رسید معتبر و حداکثر ۵ مگابایت انتخاب کنید.');
+            $filename = ReceiptStorage::encodeUploadedTemp($file['tmp_name']);
+            OrderManagement::uploadReceipt($id, (int)$user['id'], $filename, $tracking === '' ? null : $tracking);
+            $filename = null;
+            flash_set('success', 'رسید با موفقیت ارسال شد و پس از بررسی فروشگاه، وضعیت سفارش به‌روز می‌شود.');
+            redirect('/account/orders/' . $id);
+        } catch (DomainException $e) {
+            if ($filename !== null) ReceiptStorage::deleteFile($filename);
+            flash_set('error', $e->getMessage()); redirect('/account/orders/' . $id);
+        } catch (Throwable $e) {
+            if ($filename !== null) ReceiptStorage::deleteFile($filename);
+            error_log('Receipt upload failed: ' . get_class($e));
+            flash_set('error', 'ثبت رسید انجام نشد؛ تصویر معتبر انتخاب کنید و دوباره تلاش کنید.'); redirect('/account/orders/' . $id);
+        }
+    }
+
+    public function receipt(string $rawId): void
+    {
+        $user = $this->customer(); $id = $this->positiveId($rawId);
+        if (!$user || !$id) { $this->notFound(); return; }
+        try {
+            $order = Order::findByIdForUser($id, (int)$user['id']);
+            $name = $order['payment_receipt_image'] ?? null;
+            $path = is_string($name) ? ReceiptStorage::resolvePath($name) : null;
+            if (!$path) { $this->notFound(); return; }
+            ReceiptStorage::send($path);
+        } catch (Throwable $e) { $this->unavailable($e, 'Receipt lookup failed.'); }
     }
 
     public function track(): void

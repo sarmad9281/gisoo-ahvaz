@@ -10,7 +10,7 @@ $cardTransfer = is_array($cardTransfer ?? null) ? $cardTransfer : ['ready' => fa
         <h1>سفارش تو ثبت شد</h1>
         <p>کد سفارش</p>
         <strong class="order-success__number" dir="ltr"><?= e($order['order_no'] ?? '') ?></strong>
-        <p class="order-success__status">وضعیت: در انتظار پرداخت و تأیید رسید</p>
+
     </div>
 
     <div class="checkout-columns order-success__columns">
@@ -32,16 +32,7 @@ $cardTransfer = is_array($cardTransfer ?? null) ? $cardTransfer : ['ready' => fa
             <div class="checkout-total-row checkout-total-row--grand"><span>مبلغ کل</span><strong><?= e(toman((int) ($order['total_toman'] ?? 0))) ?></strong></div>
         </section>
 
-        <?php if (!empty($cardTransfer['ready'])): ?>
-            <section class="glass-card checkout-payment order-success__payment">
-                <span class="cart-page__eyebrow">پرداخت کارت‌به‌کارت</span>
-                <h2>مبلغ قابل واریز</h2>
-                <strong class="order-success__amount"><?= e(toman((int) ($order['total_toman'] ?? 0))) ?></strong>
-                <p>شماره کارت: <strong dir="ltr"><?= e($cardTransfer['card_number']) ?></strong></p>
-                <p>صاحب کارت: <strong><?= e($cardTransfer['card_owner']) ?></strong></p>
-                <small>مبلغ را واریز کن و رسید را نزد خود نگه دار. ثبت و بررسی رسید در مرحله‌ی بعد انجام می‌شود.</small>
-            </section>
-        <?php endif; ?>
+        <?php require __DIR__ . '/../partials/order-payment.php'; ?>
     </div>
-    <div class="checkout-actions"><a class="btn btn--primary" href="<?= e(url('/products')) ?>">ادامه‌ی خرید</a><a class="btn btn--outline" href="<?= e(url('/')) ?>">صفحه‌ی اصلی</a></div>
+    <div class="checkout-actions"><a class="btn btn--primary" href="<?= e(url('/account/orders/' . (int)$order['id'])) ?>">مشاهده جزئیات سفارش و پیگیری</a><a class="btn btn--primary" href="<?= e(url('/products')) ?>">ادامه‌ی خرید</a><a class="btn btn--outline" href="<?= e(url('/')) ?>">صفحه‌ی اصلی</a></div>
 </section>
