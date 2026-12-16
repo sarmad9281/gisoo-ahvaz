@@ -55,8 +55,7 @@ if [ -f "$SRC_ROOT/public/uploads/.gitkeep" ] && [ ! -f "$PUBLIC_HTML/uploads/.g
 fi
 
 # Adjust entrypoint for DirectAdmin layout
-php - "$PUBLIC_HTML/index.php" <<'PHP'
-<?php
+php -r "$(cat <<'PHP'
 $f = $argv[1];
 $s = file_get_contents($f);
 $s2 = str_replace(
@@ -70,5 +69,6 @@ if ($s2 === $s && strpos($s, '/app/src/bootstrap.php') === false) {
 }
 file_put_contents($f, $s2);
 PHP
+)" "$PUBLIC_HTML/index.php"
 
 echo "==> Deploy complete."
