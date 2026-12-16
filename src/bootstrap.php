@@ -31,6 +31,7 @@ require $basePath . '/src/models/Product.php';
 require $basePath . '/src/models/ProductImageStorage.php';
 require $basePath . '/src/models/ReceiptStorage.php';
 require $basePath . '/src/models/ProductImageWriteTransaction.php';
+require $basePath . '/src/models/AdminManagement.php';
 require $basePath . '/src/models/Banner.php';
 require $basePath . '/src/models/HomepageContent.php';
 require $basePath . '/src/models/Wishlist.php';

@@ -63,6 +63,27 @@ const { chromium } = require('playwright');
     const productCsrfFailure = await page.evaluate(async () => (await fetch('/admin/products/save', { method: 'POST', credentials: 'same-origin' })).status);
     assert.equal(productCsrfFailure, 419, 'Product mutations must reject missing CSRF tokens.');
 
+    // Exercise the real product insert and update forms for Phase 4D fields.
+    await page.locator('input[name="name"]').fill('Phase 4D CI product');
+    await page.locator('input[name="sku"]').fill('PHASE4D-CI-UNIQUE');
+    await page.locator('select[name="category_id"]').selectOption('1');
+    await page.locator('input[name="price_toman"]').fill('10000');
+    await page.locator('input[name="stock"]').fill('2');
+    await page.locator('textarea[name="short_description"]').fill('توضیح کوتاه اولیه');
+    await page.locator('input[name="is_featured"]').check();
+    await Promise.all([page.waitForURL(`${base}/admin/products`), page.locator('button[name="image_action"][value="keep"]').click()]);
+    const newRow = page.locator('tr').filter({ hasText: 'PHASE4D-CI-UNIQUE' });
+    await newRow.locator('a').click();
+    assert.equal(await page.locator('textarea[name="short_description"]').inputValue(), 'توضیح کوتاه اولیه');
+    assert.ok(await page.locator('input[name="is_featured"]').isChecked());
+    await page.locator('textarea[name="short_description"]').fill('توضیح کوتاه ویرایش‌شده');
+    await page.locator('input[name="is_featured"]').uncheck();
+    const phase4dUrl = page.url();
+    await Promise.all([page.waitForURL(`${base}/admin/products`), page.locator('button[name="image_action"][value="keep"]').click()]);
+    await page.goto(phase4dUrl, { waitUntil: 'networkidle' });
+    assert.equal(await page.locator('textarea[name="short_description"]').inputValue(), 'توضیح کوتاه ویرایش‌شده');
+    assert.equal(await page.locator('input[name="is_featured"]').isChecked(), false);
+
     const productEditUrl = `${base}/admin/products/1`;
     const uploadFixture = key => {
       const filePath = process.env[key];
@@ -83,6 +104,17 @@ const { chromium } = require('playwright');
     assert.equal(imageResponse.status(), 200);
     assert.match(imageResponse.headers()['content-type'], /image\/jpeg/);
     assert.notEqual(managedImageUrl, originalImageUrl, 'Successful replacement must change only the primary image.');
+
+    // Add and delete an extra image through its separate CSRF-protected forms.
+    const galleryCount = await page.locator('form[action$="/delete"]').count();
+    await page.locator('input[name="gallery_image"]').setInputFiles(uploadFixture('PHASE4B_TEST_PNG'));
+    await Promise.all([page.waitForURL(productEditUrl), page.locator('form[action$="/gallery/add"] button').click()]);
+    assert.equal(await page.locator('form[action$="/delete"]').count(), galleryCount + 1);
+    const galleryDialog = page.waitForEvent('dialog').then(dialog => dialog.accept());
+    await Promise.all([page.waitForURL(productEditUrl), page.locator('form[action$="/delete"]').last().locator('button').click()]);
+    await galleryDialog;
+    assert.equal(await page.locator('form[action$="/delete"]').count(), galleryCount);
+
 
     await page.locator('input[name="main_image"]').setInputFiles(uploadFixture('PHASE4B_TEST_BAD_IMAGE'));
     await Promise.all([page.waitForURL(productEditUrl), page.locator('button[name="image_action"][value="keep"]').click()]);
