@@ -201,7 +201,7 @@ const { chromium } = require('playwright');
     await page.locator('form[action="/admin/products/save"] input[name="stock"]').fill('1');
     await Promise.all([page.waitForURL(`${base}/admin/products`), page.locator('form[action="/admin/products/save"] button[name="image_action"][value="keep"]').click()]);
     await staleEditor.locator('form[action="/admin/products/save"] input[name="stock"]').fill('2');
-    await Promise.all([staleEditor.waitForURL(`${base}/admin/products`), staleEditor.locator('form[action="/admin/products/save"] button[name="image_action"][value="keep"]').click()]);
+    await Promise.all([staleEditor.waitForURL(productEditUrl), staleEditor.locator('form[action="/admin/products/save"] button[name="image_action"][value="keep"]').click()]);
     assert.match(await staleEditor.locator('body').innerText(), /تعارض ویرایش/);
     await staleEditor.close();
     await page.goto(productEditUrl, { waitUntil: 'networkidle' });
