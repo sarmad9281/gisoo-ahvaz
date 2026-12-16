@@ -167,6 +167,7 @@ body.storefront .wishlist-toggle { border-color:#E4DAEE; color:#5E2E8C; box-shad
 body.storefront .wishlist-toggle.is-saved { background:#F2ECF8; color:#4E2278; }
 
 /* Compact heart controls only on homepage and catalog cards. */
-:is(.homepage,.home-search-results,.category-page,.products-page) :is(.product-card,.home-product-card) .wishlist-toggle { position:relative; width:38px; height:38px; background:rgba(255,255,255,.92); border:1px solid #E8E0F0; }
+:is(.homepage,.home-search-results,.category-page,.products-page) :is(.product-card,.home-product-card) .wishlist-toggle { width:38px; height:38px; background:rgba(255,255,255,.92); border:1px solid #E8E0F0; }
+:is(.homepage,.home-search-results,.category-page,.products-page) :is(.product-card,.home-product-card) .wishlist-toggle-form .wishlist-toggle { position:relative; }
 :is(.homepage,.home-search-results,.category-page,.products-page) :is(.product-card,.home-product-card) .wishlist-toggle::after { content:''; position:absolute; inset:-4px; }
-@media (max-width:479px) { :is(.homepage,.home-search-results,.category-page,.products-page) :is(.product-card,.home-product-card) .wishlist-toggle { width:34px; height:34px; } }
+@media (max-width:479px) { :is(.homepage,.home-search-results,.category-page,.products-page) :is(.product-card,.home-product-card) .wishlist-toggle { width:34px; height:34px; } :is(.homepage,.home-search-results,.category-page,.products-page) :is(.product-card,.home-product-card) .wishlist-toggle svg { width:18px; height:18px; } }
