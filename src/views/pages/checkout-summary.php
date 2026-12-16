@@ -1,1 +1,43 @@
-<aside class="checkout-summary glass-card" aria-label="خلاصه سفارش"><details class="checkout-summary-details"><summary>خلاصه سفارش · <?= e(fa_num(count($items))) ?> قلم · <strong data-live-total><?= e(toman($subtotal)) ?></strong></summary><div class="checkout-summary__items"><?php foreach ($items as $item): ?><article class="checkout-line"><div class="checkout-line__detail"><strong><?= e($item['name']??'محصول') ?></strong><span><?= e(fa_num((int)$item['quantity'])) ?> عدد</span></div><b><?= e(toman((int)$item['line_total'])) ?></b></article><?php endforeach; ?></div><div class="checkout-total-row"><span>جمع اقلام</span><strong><?= e(toman($subtotal)) ?></strong></div><div class="checkout-total-row"><span>هزینه ارسال</span><strong data-live-shipping>پس از تأیید نشانی</strong></div><div class="checkout-total-row"><span>تخفیف</span><strong data-live-discount><?= e(toman(0)) ?></strong></div><p>مبلغ نهایی پیش از پرداخت مجدداً توسط سرور تأیید می‌شود.</p></details></aside>
+<?php
+$summaryDiscount = (int) ($quote['discount_toman'] ?? 0);
+$summaryShipping = isset($quote['shipping_toman']) ? (int) $quote['shipping_toman'] : null;
+$summaryTotal = max(0, $subtotal - $summaryDiscount + ($summaryShipping ?? 0));
+?>
+<aside class="checkout-summary glass-card" aria-label="خلاصه سفارش">
+    <details class="checkout-summary-details">
+        <summary>
+            <span>خلاصه سفارش <small>(<?= e(fa_num(count($items))) ?> قلم)</small></span>
+            <strong data-live-total><?= e(toman($summaryTotal)) ?></strong>
+        </summary>
+        <div class="checkout-summary__body">
+            <div class="checkout-summary__items">
+                <?php foreach ($items as $item): ?>
+                    <article class="checkout-line checkout-line--compact">
+                        <div class="checkout-line__detail">
+                            <strong><?= e($item['name'] ?? 'محصول') ?></strong>
+                            <span><?= e(fa_num((int) ($item['quantity'] ?? 0))) ?> عدد</span>
+                        </div>
+                        <b><?= e(toman((int) ($item['line_total'] ?? 0))) ?></b>
+                    </article>
+                <?php endforeach; ?>
+            </div>
+            <div class="checkout-total-row">
+                <span>جمع اقلام</span>
+                <strong><?= e(toman($subtotal)) ?></strong>
+            </div>
+            <div class="checkout-total-row">
+                <span>هزینه ارسال</span>
+                <strong data-live-shipping><?= $summaryShipping !== null ? e(toman($summaryShipping)) : 'پس از تأیید نشانی' ?></strong>
+            </div>
+            <div class="checkout-total-row checkout-total-row--discount" data-live-discount-row<?= $summaryDiscount > 0 ? '' : ' hidden' ?>>
+                <span>تخفیف</span>
+                <strong data-live-discount>− <?= e(toman($summaryDiscount)) ?></strong>
+            </div>
+            <div class="checkout-total-row checkout-total-row--grand">
+                <span>مبلغ قابل پرداخت</span>
+                <strong data-live-total-inner><?= e(toman($summaryTotal)) ?></strong>
+            </div>
+            <p class="checkout-summary__note">مبلغ نهایی پیش از پرداخت مجدداً توسط سرور تأیید می‌شود.</p>
+        </div>
+    </details>
+</aside>
