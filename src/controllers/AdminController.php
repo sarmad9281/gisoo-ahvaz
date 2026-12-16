@@ -389,6 +389,14 @@ final class AdminController extends Controller
             if ($newImagePath !== null) ProductImageStorage::deleteManaged($newImagePath);
             $_SESSION['_admin_notice'] = $exception->getMessage();
             redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
+        } catch (PDOException $exception) {
+            if ($pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
+            if ($newImagePath !== null) ProductImageStorage::deleteManaged($newImagePath);
+            error_log('Admin product database save failed (' . $exception->getCode() . ').');
+            $_SESSION['_admin_notice'] = (string) $exception->getCode() === '23000'
+                ? 'SKU تکراری است یا دستهٔ انتخاب‌شده معتبر نیست؛ تغییرات ذخیره نشد و تصویر قبلی حفظ شد.'
+                : 'ذخیره انجام نشد؛ تغییرات قبلی و تصویر اصلی حفظ شدند.';
+            redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
         } catch (RuntimeException $exception) {
             if ($pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
             if ($newImagePath !== null) ProductImageStorage::deleteManaged($newImagePath);
