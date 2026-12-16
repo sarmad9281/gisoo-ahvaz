@@ -44,7 +44,7 @@ $cartCount = Cart::countForCurrentKey();
                 </button>
             </form>
 
-            <a class="header-action header-action--cart header-action--desktop-cart" href="<?= e(url('/cart')) ?>" aria-label="سبد خرید" title="سبد خرید">
+            <a class="header-action header-action--cart header-action--desktop-cart <?= $headerPath === '/cart' ? 'is-active' : '' ?>" <?= $headerPath === '/cart' ? 'aria-current="page"' : '' ?> href="<?= e(url('/cart')) ?>" aria-label="سبد خرید" title="سبد خرید">
                 <span class="header-cart__icon-wrap" data-cart-badge-wrap data-badge-class="header-cart__badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.2 10.2a2 2 0 0 0 2 1.6h8.2a2 2 0 0 0 1.9-1.4L21 8H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg><?php if ($cartCount > 0): ?><span class="header-cart__badge" data-cart-badge><?= e(fa_num($cartCount)) ?></span><?php endif; ?></span>
                 <span class="header-action__label">سبد خرید</span>
             </a>

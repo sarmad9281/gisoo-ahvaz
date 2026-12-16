@@ -119,5 +119,7 @@
 }
 body.storefront .account-heading .eyebrow { background:#F2ECF8; color:#4E2278; }
 body.storefront .account-card { background:#fff; border-color:#E8E0F0; box-shadow:0 4px 14px rgba(31,24,38,.05); }
-body.storefront .account-button { background:#7E4FB8; color:#fff; box-shadow:0 4px 12px rgba(99,53,153,.18); }
-body.storefront .account-button:hover { background:#633599; }
+body.storefront .account-button:not(.account-button--light) { background:#7E4FB8; color:#fff; box-shadow:0 4px 12px rgba(99,53,153,.18); }
+body.storefront .account-button:not(.account-button--light):hover { background:#633599; }
+body.storefront .account-button--light { background:#fff; color:#4E2278; border-color:#E8E0F0; box-shadow:none; }
+body.storefront .account-button--light:hover { background:#F2ECF8; }
