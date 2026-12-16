@@ -128,6 +128,7 @@ const { chromium } = require('playwright');
     await Promise.all([duplicateProduct.waitForURL(`${base}/admin/products/new`), duplicateProduct.locator('form[action="/admin/products/save"] button[type="submit"]').click()]);
     assert.match(await duplicateProduct.locator('body').innerText(), /SKU تکراری است یا دستهٔ انتخاب‌شده معتبر نیست/);
     await duplicateProduct.goto(`${base}/admin/products/new`, { waitUntil: 'networkidle' });
+    assert.equal(await duplicateProduct.locator('input[name="main_image"][accept="image/jpeg,image/png,image/webp"]').count(), 1, 'The admin must expose the explicitly bounded image uploader.');
     const invalidStockResponse = await duplicateProduct.evaluate(async () => {
       const token = document.querySelector('input[name="_admin_token"]').value;
       const body = new URLSearchParams({ _admin_token: token, id: '0', name: 'invalid stock fixture', category_id: '1', sku: 'CI-INVALID-STOCK', price_toman: '100', stock: '-1' });
@@ -137,7 +138,6 @@ const { chromium } = require('playwright');
     assert.equal(invalidStockResponse.status, 200);
     await duplicateProduct.goto(`${base}/admin/products?q=CI-INVALID-STOCK`, { waitUntil: 'networkidle' });
     assert.equal(await duplicateProduct.locator('tbody tr').count(), 0, 'Negative stock input must not create a product.');
-    assert.equal(await duplicateProduct.locator('input[name="main_image"][accept="image/jpeg,image/png,image/webp"]').count(), 1, 'The admin must expose the explicitly bounded image uploader.');
     await duplicateProduct.close();
 
     await page.goto(`${base}/admin/products/2`, { waitUntil: 'networkidle' });
