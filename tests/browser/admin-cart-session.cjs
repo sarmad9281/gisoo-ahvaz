@@ -108,6 +108,7 @@ const { chromium } = require('playwright');
     await page.goto(productUrl, { waitUntil: 'networkidle' });
     assert.equal(await page.locator('.product-gallery__thumbs .product-gallery__thumb').count(), 2, 'Replacing the cover must preserve the secondary gallery image.');
     assert.equal((await page.request.get(new URL(managedImageUrl, base).href)).status(), 404, 'A committed replacement should retire the old managed file.');
+    await page.goto(productEditUrl, { waitUntil: 'networkidle' });
     const deleteDialog = page.waitForEvent('dialog').then(dialog => dialog.accept());
     await Promise.all([page.waitForURL(`${base}/admin/products`), page.locator('button[name="image_action"][value="delete"]').click()]);
     await deleteDialog;
