@@ -18,7 +18,7 @@
     <?php endif; ?>
     <?php if (isset($errors['card_action'])): ?><p class="admin-error" role="alert"><?= e($errors['card_action']) ?></p><?php endif; ?>
     <?php if (isset($errors['card_pair'])): ?><p class="admin-error" role="alert"><?= e($errors['card_pair']) ?></p><?php endif; ?>
-    <p class="admin-hint">تغییر کارت برای سفارش‌های جدید اثری ندارد؛ سفارش‌های قدیمی باز بدون اطلاعات کارت ذخیره‌شده مانع تغییر کارت هستند. شماره کامل کارت در این صفحه نمایش داده نمی‌شود.</p>
+    <p class="admin-hint">تغییر کارت روی سفارش‌های قبلی اثری ندارد و فقط برای سفارش‌های جدید اعمال می‌شود؛ سفارش‌های قدیمیِ باز بدون اطلاعات کارت ذخیره‌شده مانع تغییر کارت هستند. شماره کامل کارت در این صفحه نمایش داده نمی‌شود.</p>
 </section>
 <section class="admin-card">
     <form class="admin-form" method="post" action="<?= e(url('/admin/settings')) ?>">

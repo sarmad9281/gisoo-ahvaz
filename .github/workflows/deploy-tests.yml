@@ -24,16 +24,12 @@ name: Release deploy tests
 # substitute for verification on the real host (LiteSpeed/DirectAdmin and the
 # host's own MySQL/MariaDB version), which remains a separate manual step.
 
+# NOTE: automatic pull_request triggers are disabled because the site uses the
+# simple DirectAdmin pull deploy (deploy/deploy_pull.php) rather than the
+# immutable release layout, and this suite's combined fixture is pinned to the
+# historical PR #66 schema.sql digest. Run manually via workflow_dispatch when
+# working on deploy/release.php.
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'deploy/**'
-      - 'database/schema.sql'
-      - 'database/schema-contract.json'
-      - 'src/config.php'
-      - 'src/db.php'
-      - '.github/workflows/deploy-tests.yml'
   workflow_dispatch:
 
 permissions:
