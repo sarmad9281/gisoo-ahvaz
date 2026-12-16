@@ -8,11 +8,11 @@ $cartSubtotal = max(0, (int) ($cartSubtotal ?? 0));
 ?>
 <section class="cart-page">
     <div class="container">
+        <nav class="breadcrumb" aria-label="مسیر صفحه"><a href="<?= e(url('/')) ?>">خانه</a><span aria-hidden="true">‹</span><span aria-current="page">سبد خرید</span></nav>
         <header class="cart-page__head">
-            <div>
-                <span class="cart-page__eyebrow">خرید شما</span>
-                <h1>سبد خرید</h1>
-                <p><?= fa_num($cartCount) ?> کالا در سبد شما</p>
+            <div class="cart-page__heading">
+                <span class="cart-page__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h2l2.2 10.2a2 2 0 0 0 2 1.6h8.2a2 2 0 0 0 1.9-1.4L21 8H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg></span>
+                <div><span class="cart-page__eyebrow visually-hidden">خرید شما</span><h1>سبد خرید</h1><p><?= fa_num($cartCount) ?> کالا در سبد شما</p></div>
             </div>
             <?php if ($cartItems !== []): ?>
                 <form method="post" action="<?= e(url('/cart/clear')) ?>" onsubmit="return confirm('همه اقلام سبد، حتی کالاهای موقتاً غیرفعال، حذف شوند؟')">
@@ -46,11 +46,11 @@ $cartSubtotal = max(0, (int) ($cartSubtotal ?? 0));
                         ?>
                         <article class="cart-item glass-card <?= !$isAvailable ? 'cart-item--unavailable' : '' ?>">
                             <?php if ($isCatalogVisible): ?>
-                                <a class="cart-item__image" href="<?= e(url('/product/' . (string) $item['slug'])) ?>" aria-label="<?= e($item['name'] ?? 'محصول') ?>">
+                                <a class="cart-item__image<?= str_ends_with(strtolower($image), '.svg') ? ' cart-item__image--svg' : '' ?>" href="<?= e(url('/product/' . (string) $item['slug'])) ?>" aria-label="<?= e($item['name'] ?? 'محصول') ?>">
                                     <img src="<?= e(asset($image)) ?>" alt="" loading="lazy">
                                 </a>
                             <?php else: ?>
-                                <span class="cart-item__image" aria-hidden="true"><img src="<?= e(asset('icons/3d/sparkle.svg')) ?>" alt=""></span>
+                                <span class="cart-item__image cart-item__image--svg" aria-hidden="true"><img src="<?= e(asset('icons/3d/sparkle.svg')) ?>" alt=""></span>
                             <?php endif; ?>
                             <div class="cart-item__content">
                                 <div class="cart-item__top">
@@ -115,7 +115,7 @@ $cartSubtotal = max(0, (int) ($cartSubtotal ?? 0));
                 </div>
 
                 <aside class="cart-summary glass-card">
-                    <h2>خلاصه سفارش</h2>
+                    <div class="cart-summary__heading"><span class="cart-summary__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2V3zM8 7h8M8 11h8M8 15h5"/></svg></span><h2>خلاصه سفارش</h2></div>
                     <div class="cart-summary__line"><span>جمع اقلام</span><strong><?= toman($cartSubtotal) ?></strong></div>
                     <div class="cart-summary__line cart-summary__shipping"><span>هزینه ارسال</span><span>در مرحله بعد محاسبه می‌شود</span></div>
                     <div class="cart-summary__total"><span>مبلغ قابل پرداخت</span><strong><?= toman($cartSubtotal) ?></strong></div>

@@ -49,3 +49,16 @@ body.storefront .auth-button:not(.auth-button--secondary) { background:#7E4FB8; 
 body.storefront .auth-button:not(.auth-button--secondary):hover { background:#633599; }
 body.storefront .auth-button--secondary { color:#4E2278; border-color:#E8E0F0; background:#fff; box-shadow:none; }
 body.storefront .auth-button--secondary:hover { background:#F2ECF8; }
+
+/* Editorial auth, preserving the white secondary action and error alert. */
+.auth-card { background:#fff; border:1px solid #E8E0F0; border-radius:20px; box-shadow:0 6px 24px rgba(31,24,38,.06); }
+.auth-card__glow { display:none; }
+.auth-heading__icon { background:#F2ECF8; border-color:#E8E0F0; box-shadow:none; }
+.auth-heading h1 { color:#1F1826; }
+.auth-heading p, .auth-note, .auth-account__detail span { color:#685D73; }
+.auth-mode-toggle { background:#F2ECF8; border-color:#E8E0F0; }
+.auth-mode-toggle__input:checked + label { background:#fff; color:#4E2278; }
+.auth-field input { border-color:#DDD2EA; }
+.auth-field input:focus { border-color:#7E4FB8; box-shadow:0 0 0 3px rgba(126,79,184,.16); }
+.auth-forgot-link, .auth-secondary-link { color:#4E2278; }
+.auth-account__detail { background:#FAF8FC; border-color:#E8E0F0; }
