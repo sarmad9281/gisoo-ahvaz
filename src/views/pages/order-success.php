@@ -36,6 +36,7 @@ $cardTransfer = is_array($cardTransfer ?? null) ? $cardTransfer : ['ready' => fa
                 <div class="order-success__item"><span><?= e($item['product_name'] ?? '') ?> × <?= e(fa_num((int) ($item['quantity'] ?? 0))) ?></span><strong><?= e(toman((int) ($item['line_total_toman'] ?? 0))) ?></strong></div>
             <?php endforeach; ?>
             <div class="checkout-total-row"><span>جمع اقلام</span><strong><?= e(toman((int) ($order['subtotal_toman'] ?? 0))) ?></strong></div>
+            <?php if ((int)($order['discount_toman'] ?? 0) > 0): ?><div class="checkout-total-row"><span>تخفیف</span><strong>− <?= e(toman((int)$order['discount_toman'])) ?></strong></div><?php endif; ?>
             <div class="checkout-total-row"><span>هزینه‌ی ارسال</span><strong><?= e(toman((int) ($order['shipping_toman'] ?? 0))) ?></strong></div>
             <div class="checkout-total-row checkout-total-row--grand"><span>مبلغ کل</span><strong><?= e(toman((int) ($order['total_toman'] ?? 0))) ?></strong></div>
         </section>

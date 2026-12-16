@@ -33,6 +33,9 @@ final class Checkout
         if ($userId < 1 || !is_array($quote['items'] ?? null) || $quote['items'] === []) {
             throw new InvalidArgumentException('Invalid checkout customer or item quote.');
         }
+        $couponCode = $quote['coupon_code'] ?? '';
+        $discount = $quote['discount_toman'] ?? 0;
+        if (!is_string($couponCode) || !is_int($discount) || $discount < 0) throw new InvalidArgumentException('Invalid coupon quote.');
         $items = self::cartItemSnapshot($quote['items']);
         $token = bin2hex(random_bytes(32));
         $_SESSION['_checkout_shipping_preview'] = [
@@ -43,6 +46,8 @@ final class Checkout
                 'subtotal' => (int) ($quote['subtotal'] ?? 0),
                 'shipping_method' => (string) ($quote['shipping_method'] ?? ''),
                 'shipping_toman' => (int) ($quote['shipping_toman'] ?? -1),
+                'coupon_code' => $couponCode,
+                'discount_toman' => $discount,
                 'items' => $items,
             ],
         ];
@@ -74,6 +79,9 @@ final class Checkout
             || !is_array($quote['items'] ?? null)) {
             return null;
         }
+        $quote['coupon_code'] = $quote['coupon_code'] ?? '';
+        $quote['discount_toman'] = $quote['discount_toman'] ?? 0;
+        if (!is_string($quote['coupon_code']) || !is_int($quote['discount_toman']) || $quote['discount_toman'] < 0) return null;
         try {
             $quote['items'] = self::cartItemSnapshot($quote['items']);
         } catch (Throwable) {

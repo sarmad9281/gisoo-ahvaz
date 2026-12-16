@@ -40,6 +40,7 @@ $total = (int) ($checkoutTotal ?? ($subtotal + (int) $shipping['cost']));
                 <?php endforeach; ?>
             </div>
             <div class="checkout-total-row"><span>جمع اقلام</span><strong><?= e(toman($subtotal)) ?></strong></div>
+            <?php if ((int)($checkoutDiscount ?? 0) > 0): ?><div class="checkout-total-row"><span>تخفیف (کد: <span dir="ltr"><?= e($checkoutCouponCode ?? '') ?></span>)</span><strong>− <?= e(toman((int)$checkoutDiscount)) ?></strong></div><?php endif; ?>
             <div class="checkout-total-row"><span>هزینه‌ی ارسال (<?= e($shipping['label']) ?>)</span><strong><?= e(toman((int) $shipping['cost'])) ?></strong></div>
             <div class="checkout-total-row checkout-total-row--grand"><span>مبلغ نهایی</span><strong><?= e(toman($total)) ?></strong></div>
         </section>
