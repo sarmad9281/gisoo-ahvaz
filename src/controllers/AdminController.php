@@ -235,19 +235,89 @@ final class AdminController extends Controller
         }
     }
 
+    public function users(): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $q=is_string($_GET['q'] ?? null) ? substr($_GET['q'],0,400) : '';
+            if (preg_match('//u', $q) !== 1) $q='';
+            $page=filter_var($_GET['page'] ?? 1,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]) ?: 1;
+            $notice=is_string($_SESSION['_admin_notice'] ?? null) ? $_SESSION['_admin_notice'] : null; unset($_SESSION['_admin_notice']);
+            $this->renderPage('users-list',['title'=>'مشتریان | پنل مدیریت','result'=>AdminManagement::customers($pdo,$q,(int)$page),'notice'=>$notice]);
+        } catch (Throwable $e) { $this->unavailable($e,'Admin customers unavailable'); }
+    }
+
+    public function toggleUserActive(string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        $id=filter_var($rawId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!$id) { http_response_code(404); return; }
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $active=AdminManagement::toggleCustomer($pdo,(int)$id);
+            if ($active === null) { http_response_code(404); return; }
+            $_SESSION['_admin_notice']=$active ? 'حساب مشتری فعال شد.' : 'حساب مشتری غیرفعال شد و نشست‌های او پایان یافت.';
+            redirect('/admin/users');
+        } catch (Throwable $e) { $this->unavailable($e,'Admin customer update failed'); }
+    }
+
+    public function addProductGalleryImage(string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        $id=filter_var($rawId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!$id) { http_response_code(404); return; }
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $stmt=$pdo->prepare('SELECT id FROM products WHERE id=:id'); $stmt->execute([':id'=>$id]);
+            if (!$stmt->fetchColumn()) { http_response_code(404); return; }
+            $images=AdminManagement::gallery($pdo,(int)$id);
+            if (!$images) throw new DomainException('ابتدا از فرم بالا تصویر اصلی محصول را ثبت کنید.');
+            if (count($images)>=9) throw new DomainException('گالری حداکثر ۸ تصویر اضافی می‌پذیرد.');
+            $file=$_FILES['gallery_image'] ?? null;
+            if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK || !is_string($file['tmp_name'] ?? null) || !is_uploaded_file($file['tmp_name'])) throw new DomainException('تصویر معتبر با حجم حداکثر ۵ مگابایت انتخاب کنید.');
+            $path=ProductImageStorage::encodeUploadedTemp($file['tmp_name']);
+            AdminManagement::addGallery($pdo,(int)$id,$path);
+            $_SESSION['_admin_notice']='تصویر به گالری اضافه شد.';
+        } catch (DomainException $e) { $_SESSION['_admin_notice']=$e->getMessage(); }
+        catch (PDOException $e) { error_log('Gallery database error: ' . $e->getCode()); $_SESSION['_admin_notice']='ذخیره تصویر انجام نشد؛ لطفاً دوباره تلاش کنید.'; }
+        catch (Throwable $e) { error_log('Gallery upload failed: ' . get_class($e)); $_SESSION['_admin_notice']='ذخیره تصویر ممکن نشد. نتیجه را بررسی و دوباره تلاش کنید.'; }
+        redirect('/admin/products/' . $id);
+    }
+
+    public function deleteProductGalleryImage(string $rawId, string $rawImageId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        $id=filter_var($rawId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]); $imageId=filter_var($rawImageId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!$id || !$imageId) { http_response_code(404); return; }
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            if (!AdminManagement::deleteGallery($pdo,(int)$id,(int)$imageId)) { http_response_code(404); return; }
+            $_SESSION['_admin_notice']='تصویر از گالری حذف شد.';
+        } catch (DomainException $e) { $_SESSION['_admin_notice']=$e->getMessage(); }
+        catch (Throwable $e) { $this->unavailable($e,'Gallery deletion failed'); return; }
+        redirect('/admin/products/' . $id);
+    }
+
     /** Phase 4B catalogue entry points; all remain behind the existing admin session and CSRF boundary. */
     public function products(): void
     {
         $this->privateHeaders(); if (!$this->requireAdmin()) return;
         try {
             $pdo = Database::connection(); if ($pdo === null) throw new RuntimeException('DB unavailable');
-            $q = trim(substr((string)($_GET['q'] ?? ''), 0, 100));
+            $q = trim(substr(is_string($_GET['q'] ?? null) ? $_GET['q'] : '', 0, 100));
+            $lowStock = ($_GET['low_stock'] ?? null) === '1';
             $page = max(1, min(100000, (int)($_GET['page'] ?? 1))); $size = 20; $like = '%' . $q . '%';
-            $count = $pdo->prepare('SELECT COUNT(*) FROM products p JOIN categories c ON c.id=p.category_id WHERE p.name LIKE :name_q OR p.sku LIKE :sku_q OR p.brand LIKE :brand_q');
+            $where = '(p.name LIKE :name_q OR p.sku LIKE :sku_q OR p.brand LIKE :brand_q)' . ($lowStock ? ' AND p.is_active=1 AND p.stock<=5' : '');
+            $count = $pdo->prepare('SELECT COUNT(*) FROM products p JOIN categories c ON c.id=p.category_id WHERE ' . $where);
             $count->execute([':name_q'=>$like,':sku_q'=>$like,':brand_q'=>$like]); $total=(int)$count->fetchColumn();
-            $stmt=$pdo->prepare('SELECT p.id,p.name,p.sku,p.slug,p.stock,p.is_active,p.inventory_version,c.name category_name FROM products p JOIN categories c ON c.id=p.category_id WHERE p.name LIKE :name_q OR p.sku LIKE :sku_q OR p.brand LIKE :brand_q ORDER BY p.id DESC LIMIT :lim OFFSET :off');
+            $pages=max(1,(int)ceil($total/$size)); $page=min($page,$pages);
+            $stmt=$pdo->prepare('SELECT p.id,p.name,p.sku,p.slug,p.stock,p.is_active,p.is_featured,p.price_toman,p.inventory_version,c.name category_name FROM products p JOIN categories c ON c.id=p.category_id WHERE ' . $where . ' ORDER BY p.id DESC LIMIT :lim OFFSET :off');
             $stmt->bindValue(':name_q',$like);$stmt->bindValue(':sku_q',$like);$stmt->bindValue(':brand_q',$like); $stmt->bindValue(':lim',$size,PDO::PARAM_INT); $stmt->bindValue(':off',($page-1)*$size,PDO::PARAM_INT); $stmt->execute();
-            $this->renderPage('catalog-list',['title'=>'محصولات | پنل مدیریت','rows'=>$stmt->fetchAll(),'kind'=>'products','q'=>$q,'page'=>$page,'pages'=>max(1,(int)ceil($total/$size))]);
+            $this->renderPage('catalog-list',['title'=>'محصولات | پنل مدیریت','rows'=>$stmt->fetchAll(),'kind'=>'products','q'=>$q,'lowStock'=>$lowStock,'page'=>$page,'pages'=>$pages]);
         } catch(Throwable $e){$this->unavailable($e,'Admin product listing unavailable');}
     }
 
@@ -259,7 +329,7 @@ final class AdminController extends Controller
             $pdo = Database::connection();
             if ($pdo === null) throw new RuntimeException('DB unavailable');
             $row = [
-                'id' => 0, 'name' => '', 'category_id' => '', 'brand' => '', 'description' => '',
+                'id' => 0, 'name' => '', 'category_id' => '', 'brand' => '', 'description' => '', 'short_description' => '', 'is_featured' => 0,
                 'price_toman' => '', 'sale_price_toman' => '', 'stock' => 0, 'is_active' => 1,
                 'sku' => '', 'inventory_version' => 0, 'main_image' => null,
             ];
@@ -274,12 +344,14 @@ final class AdminController extends Controller
                 if (!is_array($found)) { http_response_code(404); return; }
                 $row = $found;
             }
+            $images = (int)$row['id'] > 0 ? AdminManagement::gallery($pdo, (int)$row['id']) : [];
+            $galleryImages = array_slice($images, 1);
             $categories = $pdo->query('SELECT id,name,parent_id,is_active FROM categories ORDER BY name')->fetchAll();
             $notice = is_string($_SESSION['_admin_notice'] ?? null) ? $_SESSION['_admin_notice'] : null;
             unset($_SESSION['_admin_notice']);
             $this->renderPage('product-form', [
                 'title' => $row['id'] ? 'ویرایش محصول | پنل مدیریت' : 'محصول جدید | پنل مدیریت',
-                'row' => $row, 'categories' => $categories, 'error' => null, 'notice' => $notice,
+                'row' => $row, 'categories' => $categories, 'galleryImages' => $galleryImages, 'error' => null, 'notice' => $notice,
             ]);
         } catch (Throwable $exception) {
             $this->unavailable($exception, 'Admin product form unavailable');
@@ -298,7 +370,7 @@ final class AdminController extends Controller
             return;
         }
         if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
-        foreach (['id','name','sku','category_id','price_toman','sale_price_toman','stock','inventory_version','brand','description','image_action','is_active'] as $field) {
+        foreach (['id','name','sku','category_id','price_toman','sale_price_toman','stock','inventory_version','brand','description','short_description','image_action','is_active','is_featured'] as $field) {
             if (isset($_POST[$field]) && !is_scalar($_POST[$field])) {
                 $_SESSION['_admin_notice'] = 'دادهٔ ارسالی نامعتبر است.';
                 redirect('/admin/products');
@@ -317,6 +389,8 @@ final class AdminController extends Controller
         $sku = trim((string) ($_POST['sku'] ?? ''));
         $brand = trim((string) ($_POST['brand'] ?? ''));
         $description = (string) ($_POST['description'] ?? '');
+        $shortDescription = trim((string) ($_POST['short_description'] ?? ''));
+        $featured = (string) ($_POST['is_featured'] ?? '') === '1' ? 1 : 0;
         $price = filter_var($_POST['price_toman'] ?? null, FILTER_VALIDATE_INT);
         $saleRaw = trim((string) ($_POST['sale_price_toman'] ?? ''));
         $stock = filter_var($_POST['stock'] ?? null, FILTER_VALIDATE_INT);
@@ -333,6 +407,7 @@ final class AdminController extends Controller
         if ($name === '' || preg_match('//u', $name) !== 1 || self::utf8Length($name) > 220
             || $sku === '' || preg_match('//u', $sku) !== 1 || self::utf8Length($sku) > 80
             || preg_match('//u', $brand) !== 1 || self::utf8Length($brand) > 160
+            || preg_match('//u', $shortDescription) !== 1 || self::utf8Length($shortDescription) > 500
             || strlen($description) > 20000 || preg_match('//u', $description) !== 1
             || $price === false || $price < 0 || $stock === false || $stock < 0
             || ($saleRaw !== '' && (!ctype_digit($saleRaw) || (int) $saleRaw < 0 || (int) $saleRaw > (int) $price))) {
@@ -385,12 +460,12 @@ final class AdminController extends Controller
                 $slugBase = strtolower(preg_replace('/[^a-z0-9]+/', '-', iconv('UTF-8', 'ASCII//TRANSLIT', $sku) ?: $sku) ?? '');
                 $slug = trim($slugBase, '-') ?: 'item-' . bin2hex(random_bytes(5));
                 $insert = $pdo->prepare(
-                    'INSERT INTO products(category_id,name,slug,sku,brand,description,price_toman,sale_price_toman,stock,is_active)
-                     VALUES(:category,:name,:slug,:sku,:brand,:description,:price,:sale,:stock,:active)'
+                    'INSERT INTO products(category_id,name,slug,sku,brand,description,short_description,is_featured,price_toman,sale_price_toman,stock,is_active)
+                     VALUES(:category,:name,:slug,:sku,:brand,:description,:short_description,:featured,:price,:sale,:stock,:active)'
                 );
                 $insert->execute([
                     ':category'=>$categoryId, ':name'=>$name, ':slug'=>substr($slug,0,220), ':sku'=>$sku,
-                    ':brand'=>$brand, ':description'=>$description, ':price'=>$price,
+                    ':brand'=>$brand, ':description'=>$description, ':short_description'=>$shortDescription === '' ? null : $shortDescription, ':featured'=>$featured, ':price'=>$price,
                     ':sale'=>$saleRaw === '' ? null : (int) $saleRaw, ':stock'=>$stock, ':active'=>$active,
                 ]);
                 $id = (int) $pdo->lastInsertId();
@@ -412,13 +487,13 @@ final class AdminController extends Controller
                 $mainImage = $main->fetch();
                 if (is_array($mainImage)) $oldImagePath = (string) $mainImage['path'];
                 $update = $pdo->prepare(
-                    'UPDATE products SET category_id=:category,name=:name,sku=:sku,brand=:brand,description=:description,
+                    'UPDATE products SET category_id=:category,name=:name,sku=:sku,brand=:brand,description=:description,short_description=:short_description,is_featured=:featured,
                        price_toman=:price,sale_price_toman=:sale,stock=:stock,is_active=:active,
                        inventory_version=inventory_version+1
                      WHERE id=:id AND inventory_version=:version'
                 );
                 $update->execute([
-                    ':category'=>$categoryId, ':name'=>$name, ':sku'=>$sku, ':brand'=>$brand, ':description'=>$description,
+                    ':category'=>$categoryId, ':name'=>$name, ':sku'=>$sku, ':brand'=>$brand, ':description'=>$description, ':short_description'=>$shortDescription === '' ? null : $shortDescription, ':featured'=>$featured,
                     ':price'=>$price, ':sale'=>$saleRaw === '' ? null : (int) $saleRaw, ':stock'=>$stock, ':active'=>$active,
                     ':id'=>$id, ':version'=>$submittedVersion,
                 ]);
@@ -851,7 +926,9 @@ final class AdminController extends Controller
     private function renderPage(string $page, array $data, int $status = 200): void
     {
         if ($page === 'dashboard') {
-            try { $data['salesEnabled'] = Checkout::salesEnabled(); $data['reviewCount'] = Order::reviewCount(); } catch (Throwable) { $data['salesEnabled'] = false; $data['reviewCount'] = 0; }
+            $data += array_fill_keys(['reviewCount','processingCount','lowStockCount','activeProductsCount','customersCount'], 0);
+            try { $data['salesEnabled'] = Checkout::salesEnabled(); } catch (Throwable) { $data['salesEnabled'] = false; }
+            try { $pdo = Database::connection(); if ($pdo) $data = array_merge($data, AdminManagement::stats($pdo)); } catch (Throwable) {}
         }
         http_response_code($status);
         extract($data, EXTR_SKIP);
