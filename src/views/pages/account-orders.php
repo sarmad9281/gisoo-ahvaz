@@ -14,7 +14,7 @@ $statusLabels = ['pending'=>'در انتظار بررسی','awaiting_payment'=>'
             <?php foreach ($orderPage['items'] as $order): ?>
                 <article class="account-card account-order-card">
                     <div class="account-order-card__top"><div><span class="account-muted">کد سفارش</span><strong><?= e($order['order_no']) ?></strong></div><span class="account-badge"><?= e($statusLabels[$order['status']] ?? 'در حال بررسی') ?></span></div>
-                    <p><?= e($paymentLabels[$order['payment_status']] ?? '') ?></p><div class="account-order-card__facts"><span><?= e($order['created_at']) ?></span><span><?= (string) $order['shipping_method'] === 'ahvaz_courier' ? 'پیک اهواز' : 'پست' ?></span><strong><?= e(toman((int) $order['total_toman'])) ?></strong></div>
+                    <p><?= e($paymentLabels[$order['payment_status']] ?? '') ?></p><div class="account-order-card__facts"><span><?= e(fa_datetime($order['created_at'])) ?></span><span><?= (string) $order['shipping_method'] === 'ahvaz_courier' ? 'پیک اهواز' : 'پست' ?></span><strong><?= e(toman((int) $order['total_toman'])) ?></strong></div>
                     <a class="account-button account-button--small account-button--light" href="<?= e(url('/account/orders/' . (int) $order['id'])) ?>">جزئیات و پیگیری</a>
                 </article>
             <?php endforeach; ?>

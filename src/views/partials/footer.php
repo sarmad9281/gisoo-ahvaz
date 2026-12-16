@@ -78,7 +78,7 @@ $hasMapUrl = preg_match('#^https?://#i', $mapCandidate) === 1 && $mapCandidate !
             <p>خریدی زیبا، با پشتیبانی صمیمی گیسو</p>
         </div>
         <div class="footer-bottom">
-            <span>© <?= fa_num(date('Y')) ?> گیسو بیوتی — تمامی حقوق محفوظ است.</span>
+            <span>© <?= e(fa_year()) ?> گیسو بیوتی — تمامی حقوق محفوظ است.</span>
             <span>ساخته‌شده با عشق در اهواز</span>
         </div>
     </div>

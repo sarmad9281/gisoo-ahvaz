@@ -29,7 +29,7 @@ $payments = ['unpaid' => 'در انتظار ارسال رسید', 'pending' => '
             <h2 dir="ltr" style="text-align:right"><?= e($order['order_no']) ?></h2>
             <p><?= e($order['recipient_name']) ?> · <span dir="ltr"><?= e($order['recipient_mobile']) ?></span></p>
             <p><strong><?= e(toman((int) $order['total_toman'])) ?></strong> · <?= e($statuses[$order['status']] ?? $order['status']) ?> · <?= e($payments[$order['payment_status']] ?? $order['payment_status']) ?></p>
-            <p class="admin-hint"><?= e($order['created_at']) ?><?= !empty($order['payment_receipt_image']) ? ' · دارای رسید' : '' ?></p>
+            <p class="admin-hint"><?= e(fa_datetime($order['created_at'])) ?><?= !empty($order['payment_receipt_image']) ? ' · دارای رسید' : '' ?></p>
             <a class="admin-button" href="<?= e(url('/admin/orders/' . (int) $order['id'])) ?>">مشاهده جزئیات</a>
         </article>
     <?php endforeach; ?>

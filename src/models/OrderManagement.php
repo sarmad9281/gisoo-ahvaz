@@ -57,7 +57,7 @@ final class OrderManagement
             $meta = json_decode((string) ($payment['meta_json'] ?? ''), true);
             if (!is_array($meta)) $meta = [];
             unset($meta['reject_reason']);
-            $meta['receipt_uploaded_at'] = gmdate('c');
+            $meta['receipt_uploaded_at'] = (new DateTimeImmutable('now', new DateTimeZone('+03:30')))->format('c');
             $encoded = json_encode($meta, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
             if ($payment) {
                 $stmt = $pdo->prepare("UPDATE `payments` SET `receipt_image`=:receipt,`status`='pending',`ref_id`=:ref,`meta_json`=:meta WHERE `id`=:id");
@@ -91,7 +91,7 @@ final class OrderManagement
             if (!$order || !$payment || $order['status'] !== 'awaiting_payment' || $order['payment_status'] !== 'pending') throw new DomainException('این سفارش در وضعیت منتظر بررسی پرداخت نیست.');
             $meta = json_decode((string) ($payment['meta_json'] ?? ''), true);
             if (!is_array($meta)) $meta = [];
-            $meta['reviewed_at'] = gmdate('c');
+            $meta['reviewed_at'] = (new DateTimeImmutable('now', new DateTimeZone('+03:30')))->format('c');
             if ($action === 'reject') $meta['reject_reason'] = $reason;
             else unset($meta['reject_reason']);
             $status = $action === 'approve' ? 'paid' : 'rejected';

@@ -52,6 +52,14 @@ const { chromium } = require('playwright');
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${base}/admin/coupons/new`, { waitUntil: 'networkidle' });
+    assert.equal(await page.locator('input[type="datetime-local"]').count(), 0, 'Gregorian native inputs must be absent.');
+    await page.locator('[data-jwp-trigger]').first().click();
+    assert.equal(await page.locator('.jwp-dialog').count(), 1, 'Jalali picker opens.');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Picker must fit mobile viewport.');
+    await page.locator('.jwp-dialog [data-confirm]').click();
+    assert.match(await page.locator('input[name="starts_at"]').inputValue(), /^14\d\d\/\d\d\/\d\d \d\d:\d\d$/);
+    await page.locator('.jwp-field').first().locator('[data-jwp-clear]').click();
+    assert.equal(await page.locator('input[name="starts_at"]').inputValue(), '');
     await page.locator('input[name="code"]').fill('browser-۱۲');
     await page.locator('input[name="value"]').fill('۱۰');
     await Promise.all([page.waitForURL(`${base}/admin/coupons`), page.locator('form[action="/admin/coupons/save"] button').click()]);

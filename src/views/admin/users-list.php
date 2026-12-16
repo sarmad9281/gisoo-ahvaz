@@ -5,7 +5,7 @@
 <?php foreach ($result['items'] as $user): ?><section class="admin-card" style="overflow-wrap:anywhere">
     <h2><?= e(trim((string)($user['name'] ?? '')) !== '' ? $user['name'] : 'بدون نام') ?></h2>
     <p>موبایل: <span dir="ltr"><?= e($user['mobile']) ?></span> · تعداد سفارش: <?= e(fa_num((int)$user['order_count'])) ?></p>
-    <p>عضویت: <?= e($user['created_at']) ?> · وضعیت: <?= (int)$user['is_active'] === 1 ? 'فعال' : 'غیرفعال' ?></p>
+    <p>عضویت: <?= e(fa_datetime($user['created_at'])) ?> · وضعیت: <?= (int)$user['is_active'] === 1 ? 'فعال' : 'غیرفعال' ?></p>
     <div class="admin-actions"><a class="admin-button admin-button--quiet" href="<?= e(url('/admin/orders?q=' . rawurlencode($user['mobile']))) ?>">مشاهده سفارش‌ها</a>
     <form method="post" action="<?= e(url('/admin/users/' . (int)$user['id'] . '/toggle')) ?>"><?= admin_csrf_field() ?><button class="admin-button"><?= (int)$user['is_active'] === 1 ? 'غیرفعال‌کردن' : 'فعال‌کردن' ?></button></form></div>
 </section><?php endforeach; ?>
