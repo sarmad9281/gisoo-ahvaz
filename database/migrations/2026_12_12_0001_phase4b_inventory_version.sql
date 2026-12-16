@@ -7,7 +7,7 @@ SET @gisoo_phase4b_has_version := (
 SET @gisoo_phase4b_ddl := IF(
     @gisoo_phase4b_has_version = 0,
     'ALTER TABLE `products` ADD COLUMN `inventory_version` BIGINT UNSIGNED NOT NULL DEFAULT 0 AFTER `stock`',
-    'SELECT 1'
+    'SET @gisoo_phase4b_noop := 1'
 );
 PREPARE gisoo_phase4b_stmt FROM @gisoo_phase4b_ddl;
 EXECUTE gisoo_phase4b_stmt;
