@@ -63,13 +63,66 @@ require $basePath . '/src/controllers/AuthController.php';
 require $basePath . '/src/controllers/AccountController.php';
 
 if (session_status() !== PHP_SESSION_ACTIVE) {
+    $sessionLifetime = 2_592_000; // 30 days sliding lifetime for customer sessions
+    if (PHP_SAPI !== 'cli' && strtolower((string) ini_get('session.save_handler')) === 'files') {
+        $sessionCandidate = defined('GISOO_SHARED_CONFIG')
+            ? dirname((string) constant('GISOO_SHARED_CONFIG')) . '/sessions'
+            : $basePath . '/storage/sessions';
+        if (!is_link($sessionCandidate) && (is_dir($sessionCandidate) || @mkdir($sessionCandidate, 0700, true) || is_dir($sessionCandidate))) {
+            $resolvedSessionDir = realpath($sessionCandidate);
+            $docRoot = !empty($_SERVER['DOCUMENT_ROOT']) ? realpath((string) $_SERVER['DOCUMENT_ROOT']) : false;
+            $insideDocRoot = is_string($docRoot) && is_string($resolvedSessionDir)
+                && ($resolvedSessionDir === $docRoot || str_starts_with($resolvedSessionDir, rtrim($docRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR));
+            if (is_string($resolvedSessionDir) && !$insideDocRoot && is_writable($resolvedSessionDir)) {
+                $htaccess = $resolvedSessionDir . '/.htaccess';
+                if (!is_file($htaccess)) {
+                    @file_put_contents(
+                        $htaccess,
+                        "<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n</IfModule>\n",
+                        LOCK_EX
+                    );
+                }
+                @session_save_path($resolvedSessionDir);
+            }
+        }
+    }
+
+    @ini_set('session.gc_maxlifetime', (string) $sessionLifetime);
+    @ini_set('session.cookie_lifetime', (string) $sessionLifetime);
+    @ini_set('session.gc_probability', '1');
+    @ini_set('session.gc_divisor', '200');
+
     $https = (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
         || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
     session_set_cookie_params([
+        'lifetime' => $sessionLifetime,
         'httponly' => true,
         'secure' => $https,
         'samesite' => 'Lax',
         'path' => '/',
     ]);
     session_start();
+
+    // Refresh the session file mtime (bypassing lazy_write) and slide the browser
+    // cookie expiry at most once per hour for signed-in customers on non-POST requests.
+    if (
+        PHP_SAPI !== 'cli'
+        && !empty($_SESSION['user_id'])
+        && strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST'
+    ) {
+        $now = time();
+        $lastTouch = is_int($_SESSION['_session_touched_at'] ?? null) ? $_SESSION['_session_touched_at'] : 0;
+        if ($now - $lastTouch >= 3600) {
+            $_SESSION['_session_touched_at'] = $now;
+            if (!headers_sent() && session_id() !== '') {
+                setcookie(session_name(), session_id(), [
+                    'expires' => $now + $sessionLifetime,
+                    'path' => '/',
+                    'secure' => $https,
+                    'httponly' => true,
+                    'samesite' => 'Lax',
+                ]);
+            }
+        }
+    }
 }

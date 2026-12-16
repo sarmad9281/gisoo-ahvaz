@@ -18,15 +18,17 @@ final class WishlistController extends Controller
     public function toggle(): void
     {
         $returnTo = $this->safeReturnPath();
+        $json = $this->wantsJson();
         if (!csrf_verify()) {
-            flash_set('error', 'درخواست نامعتبر است. لطفاً دوباره تلاش کنید.');
-            redirect($returnTo);
+            $this->respondToggle($json, 419, ['ok' => false, 'type' => 'error', 'message' => 'درخواست نامعتبر است. لطفاً دوباره تلاش کنید.'], $returnTo);
+            return;
         }
 
         $userId = $this->currentUserId();
         if ($userId === null) {
-            flash_set('error', 'برای استفاده از علاقه‌مندی‌ها ابتدا وارد حساب کاربری شوید.');
-            redirect('/auth?return_to=' . rawurlencode($returnTo));
+            $loginUrl = '/auth?return_to=' . rawurlencode($returnTo);
+            $this->respondToggle($json, 401, ['ok' => false, 'type' => 'error', 'message' => 'برای استفاده از علاقه‌مندی‌ها ابتدا وارد حساب کاربری شوید.', 'redirect' => url($loginUrl)], $loginUrl);
+            return;
         }
 
         $rawProductId = $_POST['product_id'] ?? null;
@@ -34,25 +36,54 @@ final class WishlistController extends Controller
             ? filter_var((string) $rawProductId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
             : false;
         if ($productId === false) {
-            flash_set('error', 'محصول انتخاب‌شده معتبر نیست.');
-            redirect($returnTo);
+            $this->respondToggle($json, 422, ['ok' => false, 'type' => 'error', 'message' => 'محصول انتخاب‌شده معتبر نیست.'], $returnTo);
+            return;
         }
 
         try {
             $saved = Wishlist::toggle($userId, (int) $productId);
         } catch (RuntimeException $exception) {
             error_log('Wishlist update failed: ' . $exception->getMessage());
-            http_response_code(503);
-            echo 'علاقه‌مندی‌ها موقتاً در دسترس نیستند. لطفاً کمی بعد دوباره تلاش کنید.';
+            $this->respondToggle($json, 503, ['ok' => false, 'type' => 'error', 'message' => 'علاقه‌مندی‌ها موقتاً در دسترس نیستند. لطفاً کمی بعد دوباره تلاش کنید.'], null);
             return;
         }
 
         if ($saved === null) {
-            flash_set('error', 'این محصول در حال حاضر در دسترس نیست.');
+            $this->respondToggle($json, 404, ['ok' => false, 'type' => 'error', 'message' => 'این محصول در حال حاضر در دسترس نیست.'], $returnTo);
         } else {
-            flash_set('success', $saved ? 'محصول به علاقه‌مندی‌ها اضافه شد.' : 'محصول از علاقه‌مندی‌ها حذف شد.');
+            $this->respondToggle($json, 200, [
+                'ok' => true,
+                'type' => 'success',
+                'saved' => $saved,
+                'product_id' => (int) $productId,
+                'message' => $saved ? 'محصول به علاقه‌مندی‌ها اضافه شد.' : 'محصول از علاقه‌مندی‌ها حذف شد.',
+            ], $returnTo);
         }
-        redirect($returnTo);
+    }
+
+    private function wantsJson(): bool
+    {
+        return str_contains(strtolower((string) ($_SERVER['HTTP_ACCEPT'] ?? '')), 'application/json')
+            || strtolower((string) ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest';
+    }
+
+    /** @param array<string,mixed> $payload */
+    private function respondToggle(bool $json, int $status, array $payload, ?string $redirectTo): void
+    {
+        if ($json) {
+            header('Cache-Control: private, no-store, max-age=0');
+            http_response_code($status);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+            return;
+        }
+        if ($redirectTo === null) {
+            http_response_code($status);
+            echo (string) ($payload['message'] ?? '');
+            return;
+        }
+        flash_set((string) ($payload['type'] ?? 'error'), (string) ($payload['message'] ?? ''));
+        redirect($redirectTo);
     }
 
     private function currentUserId(): ?int

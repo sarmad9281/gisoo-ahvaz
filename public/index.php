@@ -139,6 +139,16 @@ try {
     $isOwnerLogin = $path === '/malek/login';
     $isAdminPath = $path === '/admin' || str_starts_with($path, '/admin/');
     $ownerAuthenticated = !empty($_SESSION['owner_authenticated']);
+    if ($ownerAuthenticated && isset($_SESSION['owner_last_activity'])) {
+        $ownerLast = filter_var($_SESSION['owner_last_activity'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $ownerNow = time();
+        if ($ownerLast === false || $ownerNow - (int) $ownerLast >= 7200) {
+            unset($_SESSION['owner_authenticated'], $_SESSION['owner_username'], $_SESSION['owner_last_activity']);
+            $ownerAuthenticated = false;
+        } elseif ($ownerNow - (int) $ownerLast >= 60) {
+            $_SESSION['owner_last_activity'] = $ownerNow;
+        }
+    }
 
     if ($isAdminPath) {
         header('Cache-Control: private, no-store, max-age=0');

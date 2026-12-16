@@ -40,7 +40,7 @@ $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/');
         <?php endif; ?>
         <?php if ($stock > 0 && $stock <= 3): ?><p class="home-product-card__stock">فقط <?= fa_num($stock) ?> عدد موجود</p><?php endif; ?>
         <?php if ($stock > 0): ?>
-            <form method="post" action="<?= e(url('/cart/add')) ?>" class="home-product-card__action">
+            <form method="post" action="<?= e(url('/cart/add')) ?>" class="home-product-card__action" data-ajax-cart>
                 <?= csrf_field() ?>
                 <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
                 <input type="hidden" name="return_to" value="<?= e((string) ($_SERVER['REQUEST_URI'] ?? '/')) ?>">

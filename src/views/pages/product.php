@@ -81,7 +81,7 @@ $wishlistProductName = (string) $product['name'];
                 </div>
 
                 <?php if ($stock > 0): ?>
-                    <form class="add-to-cart add-to-cart--lg" method="post" action="<?= e(url('/cart/add')) ?>">
+                    <form class="add-to-cart add-to-cart--lg" method="post" action="<?= e(url('/cart/add')) ?>" data-ajax-cart>
                         <?= csrf_field() ?>
                         <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
                         <input type="hidden" name="return_to" value="<?= e((string) ($_SERVER['REQUEST_URI'] ?? '/product/' . $product['slug'])) ?>">

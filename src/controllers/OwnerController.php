@@ -45,6 +45,7 @@ final class OwnerController
         session_regenerate_id(true);
         $_SESSION['owner_authenticated'] = true;
         $_SESSION['owner_username'] = $owner['username'];
+        $_SESSION['owner_last_activity'] = time();
         redirect('/malek');
     }
 
@@ -55,7 +56,7 @@ final class OwnerController
             echo 'درخواست معتبر نیست؛ صفحه را تازه‌سازی کنید.';
             return;
         }
-        unset($_SESSION['owner_authenticated'], $_SESSION['owner_username']);
+        unset($_SESSION['owner_authenticated'], $_SESSION['owner_username'], $_SESSION['owner_last_activity']);
         session_regenerate_id(true);
         flash_set('success', 'با موفقیت خارج شدید.');
         redirect('/malek/login');

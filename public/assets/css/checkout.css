@@ -1,8 +1,8 @@
-.checkout-page { padding: 26px 0 44px; }
-.checkout-heading { margin: 0 0 22px; }
+.checkout-page { padding-block: 22px 48px; }
+.checkout-heading { margin: 0 0 18px; }
 .checkout-heading h1 { margin: 0; color: var(--color-text, #29232a); font-size: clamp(25px, 5vw, 34px); }
 .checkout-heading p { margin: 6px 0 0; color: #827982; font-size: 14px; }
-.checkout-columns { display: grid; gap: 16px; align-items: start; }
+.checkout-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 .checkout-soon, .checkout-empty { padding: clamp(20px, 5vw, 34px); }
 .checkout-soon { display: flex; min-height: 260px; flex-direction: column; align-items: flex-start; justify-content: center; }
 .checkout-soon h2, .checkout-empty h2 { margin: 0 0 8px; font-size: 22px; }
@@ -245,7 +245,7 @@
     align-items: flex-end;
     gap: 8px;
 }
-.checkout-coupon-row .checkout-field { flex: 1 1 170px; margin: 0; }
+.checkout-coupon-row .checkout-field { flex: 1 1 170px; min-width: 0; margin: 0; }
 .checkout-coupon-actions { display: flex; gap: 6px; }
 .checkout-coupon-msg { margin: 8px 0 0; font-size: 12px; font-weight: 600; }
 .checkout-coupon-msg.is-ok { color: #2f7d57; }
@@ -394,7 +394,7 @@
 .checkout-drop.is-dragover { border-color: #df4b85; background: #fff0f5; }
 .checkout-drop__title { font-size: 13px; font-weight: 800; color: #542d3e; }
 .checkout-drop__meta { font-size: 11.5px; color: #846f78; }
-.checkout-drop input { max-width: 100%; margin-top: 6px; font-size: 12px; color: #5d4c54; }
+.checkout-drop input { width: 100%; max-width: 100%; margin-top: 6px; font-size: 12px; color: #5d4c54; }
 
 .checkout-preview {
     display: flex;
@@ -420,7 +420,7 @@
 .checkout-tracking { margin-top: 12px; }
 .checkout-upload-hint { margin: 8px 0 0; text-align: center; font-size: 12px; color: #8c6a78; }
 
-.checkout-summary { position: static; align-self: start; min-width: 0; }
+.checkout-summary { position: static; align-self: stretch; width: 100%; min-width: 0; }
 .checkout-summary-details > summary {
     display: flex;
     align-items: center;
@@ -433,6 +433,22 @@
 }
 .checkout-summary-details > summary::-webkit-details-marker { display: none; }
 .checkout-summary-details > summary small { font-weight: 500; color: #86757d; }
+.checkout-summary-details__meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+    color: #b74b79;
+    white-space: nowrap;
+}
+.checkout-summary-details__chev {
+    width: 17px;
+    height: 17px;
+    flex: none;
+    color: #9e6b82;
+    transition: transform .2s ease;
+}
+.checkout-summary-details[open] .checkout-summary-details__chev { transform: rotate(180deg); }
 .checkout-summary__body { margin-top: 14px; padding-top: 12px; border-top: 1px solid #f1e6ea; }
 .checkout-line.checkout-line--compact {
     display: grid;
@@ -447,14 +463,31 @@
 .checkout-line.checkout-line--compact > b { grid-column: auto; white-space: nowrap; font-size: 12.5px; color: #46353d; }
 
 @media (max-width: 899px) {
-    .checkout-columns--form { display: flex; flex-direction: column; }
+    .checkout-columns { grid-template-columns: minmax(0, 1fr); }
+    .checkout-columns--form {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+    }
+    .checkout-columns--form > * {
+        width: 100%;
+        min-width: 0;
+        align-self: stretch;
+    }
     .checkout-columns--form > .checkout-summary { order: -1; }
-    .checkout-summary { position: static; }
+    .checkout-summary { position: static; width: 100%; align-self: stretch; }
 }
 @media (min-width: 900px) {
-    .checkout-summary { position: sticky; top: 100px; }
+    .checkout-summary { position: sticky; top: 100px; align-self: start; }
 }
 @media (max-width: 479px) {
+    .checkout-page { padding-block: 18px 44px; }
+    .checkout-heading { margin-bottom: 14px; }
+    .checkout-progress { margin: 14px auto 18px; }
+    .checkout-summary { padding: 14px 16px; }
+    .checkout-form { padding: 16px; }
+    .checkout-delivery { gap: 8px; }
+    .checkout-delivery__card { min-width: 0; padding: 12px 8px; }
     .checkout-payment-step { padding: 16px; }
     .checkout-bank { padding: 16px; }
     .checkout-progress__item { font-size: 11px; }
