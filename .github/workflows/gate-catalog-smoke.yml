@@ -67,8 +67,11 @@ jobs:
             if curl -fsS http://127.0.0.1:8129/ >/dev/null; then break; fi
             sleep 1
           done
-          if ! node tests/browser/gate-catalog-smoke.cjs; then
-            cat /tmp/gate-catalog-php.log
-            echo '::error::Gate catalog smoke failed; see PHP log.'
+          if ! node tests/browser/gate-catalog-smoke.cjs > /tmp/gate-catalog-browser.log 2>&1; then
+            cat /tmp/gate-catalog-browser.log /tmp/gate-catalog-php.log
+            summary="$(tail -c 1600 /tmp/gate-catalog-browser.log | tr '\r\n' '  ')"
+            summary="${summary//%/%25}"
+            echo "::error::Gate catalog smoke failed: $summary"
             exit 1
           fi
+          cat /tmp/gate-catalog-browser.log
