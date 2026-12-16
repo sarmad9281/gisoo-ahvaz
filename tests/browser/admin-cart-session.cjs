@@ -435,7 +435,7 @@ const { chromium } = require('playwright');
       await page.locator('input[name="sales_enabled"]').check();
       await page.locator('input[name="card_action"][value="replace"]').check();
       await page.locator('input[name="card_number"]').fill('1234567890123456'); await page.locator('input[name="card_owner"]').fill('Test Owner');
-      await Promise.all([page.waitForURL(`${base}/admin/settings`),page.locator('form[action="/admin/settings"] button[type="submit"]').click()]);
+      await Promise.all([page.waitForResponse(response => response.url() === `${base}/admin/settings` && response.request().method() === 'POST'),page.locator('form[action="/admin/settings"] button[type="submit"]').click()]);
       await page.goto(`${base}/checkout`, {waitUntil:'networkidle'});
       const shipping=page.locator('[data-shipping-form]'); await page.locator('[data-delivery="ahvaz"]').click();
       assert.equal(await shipping.locator('[name="city"]').inputValue(),'اهواز'); assert.equal(await shipping.locator('[name="postal_code"]').getAttribute('required'),'');

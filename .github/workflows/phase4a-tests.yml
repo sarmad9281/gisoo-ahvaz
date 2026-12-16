@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mysql:
-        image: mysql:5.7
+        image: public.ecr.aws/docker/library/mysql:5.7
         env:
           MYSQL_ROOT_PASSWORD: ci-only-phase4a-password
           MYSQL_DATABASE: gisoo_phase4a_http_ci
