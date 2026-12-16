@@ -122,7 +122,7 @@ $usage = <<<TXT
 Usage: php deploy/release.php <command> [options]
 
 Commands:
-  init --legacy-drained-confirmed --drain-note="..."   One-time setup: install the closed gate barrier, prove it through the real web server, migrate config/uploads (site stays closed)
+  init (--legacy-drained-confirmed | --legacy-drain-risk-accepted) --drain-note="..."   One-time setup: install the closed gate barrier, prove it through the real web server, migrate config/uploads (site stays closed)
   capabilities                       Check host filesystem/PHP capabilities required by the release flow
   prepare   --sha=SHA                Download, prove provenance, verify and install a release without changing what is served
   deploy    --sha=SHA                Full deploy: close, prepare, verify, health-check (app+DB+SHA), then activate
@@ -163,6 +163,15 @@ try {
             $initOpts = [];
             if (!empty($opts['legacy-drained-confirmed'])) {
                 $initOpts['legacy_drained_confirmed'] = true;
+                if (isset($opts['drain-note']) && is_string($opts['drain-note'])) {
+                    $initOpts['drain_note'] = $opts['drain-note'];
+                }
+            }
+            if (array_key_exists('legacy-drain-risk-accepted', $opts) && $opts['legacy-drain-risk-accepted'] !== true) {
+                throw new UsageException('--legacy-drain-risk-accepted must be passed as a flag without a value.');
+            }
+            if (($opts['legacy-drain-risk-accepted'] ?? false) === true) {
+                $initOpts['legacy_drain_risk_accepted'] = true;
                 if (isset($opts['drain-note']) && is_string($opts['drain-note'])) {
                     $initOpts['drain_note'] = $opts['drain-note'];
                 }
