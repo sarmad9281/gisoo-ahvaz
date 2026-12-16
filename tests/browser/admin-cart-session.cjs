@@ -102,10 +102,10 @@ const { chromium } = require('playwright');
 
     await page.locator('input[name="main_image"]').setInputFiles(uploadFixture('PHASE4B_TEST_WEBP'));
     await Promise.all([page.waitForURL(`${base}/admin/products`), page.locator('button[name="image_action"][value="keep"]').click()]);
+    assert.match(await page.locator('body').innerText(), /فایل قدیمی برای جلوگیری از حذف اشتراکی در storage حفظ شده است/);
     await page.goto(productEditUrl, { waitUntil: 'networkidle' });
     const replacedWebpUrl = await page.locator('img[alt="ادکلن زنانه لانکوم لا وی است بل"]').first().getAttribute('src');
     assert.notEqual(replacedWebpUrl, managedImageUrl, 'Valid WebP replacement must atomically replace the cover.');
-    assert.match(await page.locator('body').innerText(), /فایل قدیمی برای جلوگیری از حذف اشتراکی در storage حفظ شده است/);
     await page.goto(productUrl, { waitUntil: 'networkidle' });
     assert.equal(await page.locator('.product-gallery__thumbs .product-gallery__thumb').count(), 2, 'Replacing the cover must preserve the secondary gallery image.');
     assert.equal((await page.request.get(new URL(managedImageUrl, base).href)).status(), 200, 'A replaced managed image is retained as an orphan until safe GC exists.');
