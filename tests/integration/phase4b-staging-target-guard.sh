@@ -30,7 +30,7 @@ if grep -Eiq 'mysql .*<|release\.php (init|activate)|database/schema\.sql|legacy
   exit 1
 fi
 
-for forbidden in 'mysql --defaults-extra-file' 'release.php init' 'database/schema.sql' 'legacy-drained-confirmed'; do
+for forbidden in 'mysql --defaults-extra-file' 'release.php init' 'database/schema.sql' 'legacy-drained-confirmed' 'config.local.php' 'parse_ini_file' 'php -r'; do
   if grep -Fq "$forbidden" "$guard"; then
     echo "Guard source contains forbidden staging instructions: $forbidden" >&2
     exit 1
