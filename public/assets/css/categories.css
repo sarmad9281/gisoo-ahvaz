@@ -51,3 +51,4 @@
 @media (prefers-reduced-motion: reduce) {
     .categories-directory__card { transition: none; }
 }
+body.storefront .categories-directory__card { background:#fff; border-color:#E8E0F0; box-shadow:0 4px 14px rgba(31,24,38,.05); }

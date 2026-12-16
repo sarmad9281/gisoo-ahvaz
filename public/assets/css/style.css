@@ -14,28 +14,28 @@
 
 /* ---------- متغیرها ---------- */
 :root {
-    --bg: #fbf9fc;
-    --bg-tint: #f3edf9;
+    --bg: #FAF8FC;
+    --bg-tint: #F2ECF8;
     --card: #FFFFFF;
-    --primary: #9e77c7;
-    --primary-dark: #865cb3;
-    --primary-deep: #6d4894;
+    --primary: #7E4FB8;
+    --primary-dark: #633599;
+    --primary-deep: #4E2278;
     --accent: #D9A46A;
     --accent-soft: #F2C6A0;
-    --text: #2a1d33;
-    --text-soft: #746382;
-    --border: #e6dcf0;
+    --text: #1F1826;
+    --text-soft: #685D73;
+    --border: #E8E0F0;
     --success: #2FA36B;
     --danger: #E05252;
 
-    --grad-primary: linear-gradient(135deg, #c1a3df 0%, #9e77c7 55%, #865cb3 100%);
-    --grad-soft: linear-gradient(135deg, #F6F1FB 0%, #ECE2F6 100%);
+    --grad-primary: linear-gradient(135deg, #8B5FC4 0%, #7344AD 100%);
+    --grad-soft: linear-gradient(135deg, #F6F2FA 0%, #EEE7F6 100%);
     --grad-gold: linear-gradient(135deg, #F2C6A0 0%, #D9A46A 100%);
 
-    --shadow-sm: 0 2px 10px rgba(134, 92, 179, .09);
-    --shadow-md: 0 10px 30px rgba(134, 92, 179, .14), 0 2px 8px rgba(42, 29, 51, .05);
-    --shadow-lg: 0 24px 60px rgba(134, 92, 179, .19), 0 6px 18px rgba(42, 29, 51, .06);
-    --shadow-btn: 0 10px 24px rgba(134, 92, 179, .30), inset 0 1px 0 rgba(255, 255, 255, .42);
+    --shadow-sm: 0 1px 4px rgba(31, 24, 38, .05);
+    --shadow-md: 0 6px 20px rgba(31, 24, 38, .07);
+    --shadow-lg: 0 16px 40px rgba(31, 24, 38, .10);
+    --shadow-btn: 0 4px 12px rgba(99, 53, 153, .20);
 
     --radius-sm: 14px;
     --radius-md: 20px;
@@ -68,7 +68,7 @@ button, input, select { font-family: inherit; font-size: inherit; }
 h1, h2, h3, h4 { margin: 0; line-height: 1.4; font-weight: 800; }
 p { margin: 0; }
 ul { margin: 0; padding: 0; list-style: none; }
-::selection { background: #e3d4f3; }
+::selection { background: #E4D7F5; }
 
 .container {
     width: 100%;
@@ -1282,3 +1282,15 @@ html.has-js .storefront .toast-region .flash::after {
     }
     .cart-stepper-bar__link { padding-inline: 16px; }
 }
+
+/* Storefront editorial refinements; semantic status and gold accents remain unchanged. */
+body.storefront .btn--primary { background:#7E4FB8; color:#fff; box-shadow:0 4px 12px rgba(99,53,153,.18); }
+body.storefront .btn--primary:hover { background:#633599; }
+body.storefront .product-card, body.storefront .glass-card { background:#fff; border-color:#E8E0F0; box-shadow:0 4px 14px rgba(31,24,38,.05); }
+body.storefront .badge--discount { background:#5E2E8C; color:#fff; }
+body.storefront .price-now { color:#4E2278; }
+body.storefront .cart-stepper { border-color:#7E4FB8; background:#FAF8FC; }
+body.storefront .cart-stepper__btn { color:#4E2278; }
+body.storefront .cart-stepper__btn:hover:not(:disabled) { background:#F2ECF8; }
+body.storefront .cart-stepper__btn:active:not(:disabled) { background:#E6DCF2; }
+body.storefront .cart-stepper__btn--minus.is-remove { color:#B23A3A; }

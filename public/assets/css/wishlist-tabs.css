@@ -163,3 +163,5 @@
     .bottom-nav--glassy .bottom-nav__item, .wishlist-toggle { transition: none; animation: none; }
     .bottom-nav--glassy .bottom-nav__item.is-active::after { animation: none; }
 }
+body.storefront .wishlist-toggle { border-color:#E4DAEE; color:#5E2E8C; box-shadow:0 2px 8px rgba(31,24,38,.07); }
+body.storefront .wishlist-toggle.is-saved { background:#F2ECF8; color:#4E2278; }

@@ -45,3 +45,5 @@
 @media (prefers-reduced-motion: reduce) {
     .auth-mode-toggle > label, .auth-field input, .auth-button { transition: none; }
 }
+body.storefront .auth-button { background:#7E4FB8; color:#fff; box-shadow:0 4px 12px rgba(99,53,153,.18); }
+body.storefront .auth-button:hover { background:#633599; }

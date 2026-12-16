@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
   <defs>
     <linearGradient id="fGrad" x1="0" y1="0" x2="48" y2="48">
-      <stop offset="0" stop-color="#c1a3df"/>
-      <stop offset=".55" stop-color="#9e77c7"/>
-      <stop offset="1" stop-color="#865cb3"/>
+      <stop offset="0" stop-color="#9A6ED1"/>
+      <stop offset=".55" stop-color="#7E4FB8"/>
+      <stop offset="1" stop-color="#4E2278"/>
     </linearGradient>
   </defs>
   <rect x="2" y="2" width="44" height="44" rx="14" fill="url(#fGrad)"/>
