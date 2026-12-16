@@ -70,10 +70,21 @@ jobs:
       - name: Annotate failures
         if: failure()
         run: |
-          grep -nE '\bFAIL\b|apache modules:|APACHE TESTS:|TOTAL:' /tmp/deploy-tests.log | head -80 | while IFS= read -r line; do
-            echo "::error::${line}"
-          done || true
-          tail -60 /tmp/deploy-tests.log || true
+          python3 - <<'PYEOF'
+          import re
+          raw = open('/tmp/deploy-tests.log', 'rb').read().decode('utf-8', 'replace')
+          text = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', raw)
+          lines = text.splitlines()
+          # Full FAIL blocks first (details can be multi-line JSON):
+          for i, line in enumerate(lines):
+              if re.match(r'^\s+FAIL ', line):
+                  chunk = '\n'.join(lines[i:i+45])[:2000]
+                  chunk = chunk.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+                  print('::error::' + chunk)
+          for line in lines:
+              if re.search(r'apache modules:|APACHE TESTS:|MYSQL SCHEMA TESTS:|^TOTAL:', line):
+                  print('::error::' + line.strip()[:500])
+          PYEOF
 
       - name: Upload test log (failure only)
         if: failure()
@@ -136,10 +147,20 @@ jobs:
       - name: Annotate failures
         if: failure()
         run: |
-          grep -nE '\bFAIL\b|MYSQL SCHEMA TESTS:' /tmp/mysql-schema-test.log | head -80 | while IFS= read -r line; do
-            echo "::error::${line}"
-          done || true
-          tail -60 /tmp/mysql-schema-test.log || true
+          python3 - <<'PYEOF'
+          import re
+          raw = open('/tmp/mysql-schema-test.log', 'rb').read().decode('utf-8', 'replace')
+          text = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', raw)
+          lines = text.splitlines()
+          for i, line in enumerate(lines):
+              if re.match(r'^\s*(FAIL|not ok)\b', line) or 'FAIL' in line:
+                  chunk = '\n'.join(lines[i:i+25])[:1500]
+                  chunk = chunk.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+                  print('::error::' + chunk)
+          for line in lines:
+              if re.search(r'MYSQL SCHEMA TESTS:', line):
+                  print('::error::' + line.strip()[:500])
+          PYEOF
 
       - name: Upload test log (failure only)
         if: failure()
