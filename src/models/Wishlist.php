@@ -53,7 +53,7 @@ final class Wishlist
                     w.created_at AS wishlisted_at
              FROM `wishlists` w
              JOIN `products` p ON p.id = w.product_id AND p.is_active = 1
-             JOIN `categories` c ON c.id = p.category_id
+             JOIN `categories` c ON c.id = p.category_id AND c.is_active = 1
              WHERE w.user_id = :user_id
              ORDER BY w.created_at DESC, w.id DESC'
         );
@@ -73,7 +73,7 @@ final class Wishlist
             throw new RuntimeException('A database connection is required for wishlist changes.');
         }
 
-        $product = $pdo->prepare('SELECT `id` FROM `products` WHERE `id` = :product_id AND `is_active` = 1 LIMIT 1');
+        $product = $pdo->prepare('SELECT p.`id` FROM `products` p JOIN `categories` c ON c.`id`=p.`category_id` AND c.`is_active`=1 WHERE p.`id` = :product_id AND p.`is_active` = 1 LIMIT 1');
         $product->execute([':product_id' => $productId]);
         if ($product->fetchColumn() === false) {
             return null;

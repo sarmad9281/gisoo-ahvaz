@@ -167,6 +167,518 @@ final class AdminController extends Controller
         }
     }
 
+    /** Phase 4B catalogue entry points; all remain behind the existing admin session and CSRF boundary. */
+    public function products(): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        try {
+            $pdo = Database::connection(); if ($pdo === null) throw new RuntimeException('DB unavailable');
+            $q = trim(substr((string)($_GET['q'] ?? ''), 0, 100));
+            $page = max(1, min(100000, (int)($_GET['page'] ?? 1))); $size = 20; $like = '%' . $q . '%';
+            $count = $pdo->prepare('SELECT COUNT(*) FROM products p JOIN categories c ON c.id=p.category_id WHERE p.name LIKE :name_q OR p.sku LIKE :sku_q OR p.brand LIKE :brand_q');
+            $count->execute([':name_q'=>$like,':sku_q'=>$like,':brand_q'=>$like]); $total=(int)$count->fetchColumn();
+            $stmt=$pdo->prepare('SELECT p.id,p.name,p.sku,p.slug,p.stock,p.is_active,p.inventory_version,c.name category_name FROM products p JOIN categories c ON c.id=p.category_id WHERE p.name LIKE :name_q OR p.sku LIKE :sku_q OR p.brand LIKE :brand_q ORDER BY p.id DESC LIMIT :lim OFFSET :off');
+            $stmt->bindValue(':name_q',$like);$stmt->bindValue(':sku_q',$like);$stmt->bindValue(':brand_q',$like); $stmt->bindValue(':lim',$size,PDO::PARAM_INT); $stmt->bindValue(':off',($page-1)*$size,PDO::PARAM_INT); $stmt->execute();
+            $this->renderPage('catalog-list',['title'=>'محصولات | پنل مدیریت','rows'=>$stmt->fetchAll(),'kind'=>'products','q'=>$q,'page'=>$page,'pages'=>max(1,(int)ceil($total/$size))]);
+        } catch(Throwable $e){$this->unavailable($e,'Admin product listing unavailable');}
+    }
+
+    public function productForm(string $id = '0'): void
+    {
+        $this->privateHeaders();
+        if (!$this->requireAdmin()) return;
+        try {
+            $pdo = Database::connection();
+            if ($pdo === null) throw new RuntimeException('DB unavailable');
+            $row = [
+                'id' => 0, 'name' => '', 'category_id' => '', 'brand' => '', 'description' => '',
+                'price_toman' => '', 'sale_price_toman' => '', 'stock' => 0, 'is_active' => 1,
+                'sku' => '', 'inventory_version' => 0, 'main_image' => null,
+            ];
+            if ((int) $id > 0) {
+                $stmt = $pdo->prepare(
+                    'SELECT p.*,
+                       (SELECT pi.path FROM product_images pi WHERE pi.product_id=p.id ORDER BY pi.sort_order,pi.id LIMIT 1) AS main_image
+                     FROM products p WHERE p.id=:id LIMIT 1'
+                );
+                $stmt->execute([':id' => (int) $id]);
+                $found = $stmt->fetch();
+                if (!is_array($found)) { http_response_code(404); return; }
+                $row = $found;
+            }
+            $categories = $pdo->query('SELECT id,name,parent_id,is_active FROM categories ORDER BY name')->fetchAll();
+            $notice = is_string($_SESSION['_admin_notice'] ?? null) ? $_SESSION['_admin_notice'] : null;
+            unset($_SESSION['_admin_notice']);
+            $this->renderPage('product-form', [
+                'title' => $row['id'] ? 'ویرایش محصول | پنل مدیریت' : 'محصول جدید | پنل مدیریت',
+                'row' => $row, 'categories' => $categories, 'error' => null, 'notice' => $notice,
+            ]);
+        } catch (Throwable $exception) {
+            $this->unavailable($exception, 'Admin product form unavailable');
+        }
+    }
+
+    public function saveProduct(): void
+    {
+        $this->privateHeaders();
+        if (!$this->requireAdmin()) return;
+        $contentLength = filter_var($_SERVER['CONTENT_LENGTH'] ?? null, FILTER_VALIDATE_INT);
+        $postLimit = self::iniSizeBytes((string) ini_get('post_max_size'));
+        if ($contentLength !== false && $postLimit > 0 && $contentLength > $postLimit) {
+            http_response_code(413);
+            echo 'درخواست بزرگ‌تر از سقف پیکربندی سرور است؛ تصویر قبلی حفظ شد.';
+            return;
+        }
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        foreach (['id','name','sku','category_id','price_toman','sale_price_toman','stock','inventory_version','brand','description','image_action','is_active'] as $field) {
+            if (isset($_POST[$field]) && !is_scalar($_POST[$field])) {
+                $_SESSION['_admin_notice'] = 'دادهٔ ارسالی نامعتبر است.';
+                redirect('/admin/products');
+            }
+        }
+        $idRaw = (string) ($_POST['id'] ?? '0');
+        $categoryRaw = (string) ($_POST['category_id'] ?? '');
+        $versionRaw = (string) ($_POST['inventory_version'] ?? '');
+        $id = ctype_digit($idRaw) ? (int) $idRaw : -1;
+        $categoryId = ctype_digit($categoryRaw) ? (int) $categoryRaw : 0;
+        if ($id < 0 || $categoryId < 1 || ($id > 0 && !ctype_digit($versionRaw))) {
+            $_SESSION['_admin_notice'] = 'شناسه یا نسخهٔ محصول نامعتبر است.';
+            redirect('/admin/products');
+        }
+        $name = trim((string) ($_POST['name'] ?? ''));
+        $sku = trim((string) ($_POST['sku'] ?? ''));
+        $brand = trim((string) ($_POST['brand'] ?? ''));
+        $description = (string) ($_POST['description'] ?? '');
+        $price = filter_var($_POST['price_toman'] ?? null, FILTER_VALIDATE_INT);
+        $saleRaw = trim((string) ($_POST['sale_price_toman'] ?? ''));
+        $stock = filter_var($_POST['stock'] ?? null, FILTER_VALIDATE_INT);
+        $active = (string) ($_POST['is_active'] ?? '') === '1' ? 1 : 0;
+        $imageAction = (string) ($_POST['image_action'] ?? 'keep');
+        if ($imageAction !== 'keep' && $imageAction !== 'delete') {
+            $_SESSION['_admin_notice'] = 'عملیات تصویر نامعتبر است.';
+            redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
+        }
+        if ($id === 0 && $imageAction === 'delete') {
+            $_SESSION['_admin_notice'] = 'برای محصول جدید تصویری برای حذف وجود ندارد.';
+            redirect('/admin/products/new');
+        }
+        if ($name === '' || preg_match('//u', $name) !== 1 || self::utf8Length($name) > 220
+            || $sku === '' || preg_match('//u', $sku) !== 1 || self::utf8Length($sku) > 80
+            || preg_match('//u', $brand) !== 1 || self::utf8Length($brand) > 160
+            || strlen($description) > 20000 || preg_match('//u', $description) !== 1
+            || $price === false || $price < 0 || $stock === false || $stock < 0
+            || ($saleRaw !== '' && (!ctype_digit($saleRaw) || (int) $saleRaw < 0 || (int) $saleRaw > (int) $price))) {
+            $_SESSION['_admin_notice'] = 'فیلدها نامعتبر یا بیش از حد بزرگ‌اند؛ موجودی و قیمت باید عدد نامنفی باشند.';
+            redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
+        }
+
+        $newImagePath = null;
+        $oldImagePath = null;
+        $pdo = null;
+        $writeTransaction = new ProductImageWriteTransaction();
+        try {
+            $upload = $_FILES['main_image'] ?? null;
+            if ($upload !== null && !is_array($upload)) {
+                throw new RuntimeException('ساختار فایل بارگذاری‌شده نامعتبر است؛ تصویر قبلی حفظ شد.');
+            }
+            $uploadError = is_array($upload) ? (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE) : UPLOAD_ERR_NO_FILE;
+            $hasUpload = $uploadError !== UPLOAD_ERR_NO_FILE;
+            if ($hasUpload) {
+                $serverUploadLimit = self::iniSizeBytes((string) ini_get('upload_max_filesize'));
+                $serverPostLimit = self::iniSizeBytes((string) ini_get('post_max_size'));
+                if (($serverUploadLimit > 0 && $serverUploadLimit < ProductImageStorage::MAX_UPLOAD_BYTES)
+                    || ($serverPostLimit > 0 && $serverPostLimit < ProductImageStorage::MAX_UPLOAD_BYTES + 65_536)) {
+                    throw new RuntimeException('تنظیم upload_max_filesize/post_max_size سرور برای پذیرش کامل ۵ مگابایت کافی نیست؛ تصویر قبلی حفظ شد.');
+                }
+                if ($uploadError !== UPLOAD_ERR_OK) {
+                    $message = $uploadError === UPLOAD_ERR_INI_SIZE || $uploadError === UPLOAD_ERR_FORM_SIZE
+                        ? 'حجم تصویر از سقف مجاز سرور/فرم بیشتر است؛ تصویر قبلی حفظ شد.'
+                        : 'بارگذاری تصویر کامل نشد؛ تصویر قبلی حفظ شد.';
+                    throw new RuntimeException($message);
+                }
+                $tmpName = $upload['tmp_name'] ?? null;
+                $reportedSize = filter_var($upload['size'] ?? null, FILTER_VALIDATE_INT);
+                if ($reportedSize !== false && $reportedSize > ProductImageStorage::MAX_UPLOAD_BYTES) {
+                    throw new RuntimeException('حجم تصویر باید حداکثر ۵ مگابایت باشد؛ تصویر قبلی حفظ شد.');
+                }
+                if (!is_string($tmpName) || !is_uploaded_file($tmpName) || $reportedSize === false || $reportedSize < 1) {
+                    throw new RuntimeException('فایل باید تصویر واقعی JPEG، PNG یا WebP باشد؛ تصویر قبلی حفظ شد.');
+                }
+                if ($imageAction === 'delete') {
+                    throw new RuntimeException('هم‌زمانی حذف و جایگزینی تصویر مجاز نیست؛ تصویر قبلی حفظ شد.');
+                }
+                $newImagePath = ProductImageStorage::encodeUploadedTemp($tmpName);
+            }
+
+            $pdo = Database::connection();
+            if ($pdo === null) throw new RuntimeException('DB unavailable');
+            if (!$pdo->beginTransaction()) throw new RuntimeException('شروع تراکنش پایگاه داده تأیید نشد؛ تصویر قبلی حفظ شد.');
+            if ($id === 0) {
+                $slugBase = strtolower(preg_replace('/[^a-z0-9]+/', '-', iconv('UTF-8', 'ASCII//TRANSLIT', $sku) ?: $sku) ?? '');
+                $slug = trim($slugBase, '-') ?: 'item-' . bin2hex(random_bytes(5));
+                $insert = $pdo->prepare(
+                    'INSERT INTO products(category_id,name,slug,sku,brand,description,price_toman,sale_price_toman,stock,is_active)
+                     VALUES(:category,:name,:slug,:sku,:brand,:description,:price,:sale,:stock,:active)'
+                );
+                $insert->execute([
+                    ':category'=>$categoryId, ':name'=>$name, ':slug'=>substr($slug,0,220), ':sku'=>$sku,
+                    ':brand'=>$brand, ':description'=>$description, ':price'=>$price,
+                    ':sale'=>$saleRaw === '' ? null : (int) $saleRaw, ':stock'=>$stock, ':active'=>$active,
+                ]);
+                $id = (int) $pdo->lastInsertId();
+            } else {
+                $lock = $pdo->prepare('SELECT inventory_version FROM products WHERE id=:id FOR UPDATE');
+                $lock->execute([':id'=>$id]);
+                $currentVersion = $lock->fetchColumn();
+                if ($currentVersion === false) {
+                    $pdo->rollBack();
+                    throw new DomainException('محصول دیگر وجود ندارد؛ هیچ تغییری ذخیره نشد.');
+                }
+                $submittedVersion = (int) $versionRaw;
+                if ((int) $currentVersion !== $submittedVersion) {
+                    $pdo->rollBack();
+                    throw new DomainException('تعارض ویرایش: محصول توسط مدیر دیگری تغییر کرده است. صفحه را تازه کنید؛ تغییرات شما ذخیره نشد.');
+                }
+                $main = $pdo->prepare('SELECT id,path FROM product_images WHERE product_id=:id ORDER BY sort_order,id LIMIT 1 FOR UPDATE');
+                $main->execute([':id'=>$id]);
+                $mainImage = $main->fetch();
+                if (is_array($mainImage)) $oldImagePath = (string) $mainImage['path'];
+                $update = $pdo->prepare(
+                    'UPDATE products SET category_id=:category,name=:name,sku=:sku,brand=:brand,description=:description,
+                       price_toman=:price,sale_price_toman=:sale,stock=:stock,is_active=:active,
+                       inventory_version=inventory_version+1
+                     WHERE id=:id AND inventory_version=:version'
+                );
+                $update->execute([
+                    ':category'=>$categoryId, ':name'=>$name, ':sku'=>$sku, ':brand'=>$brand, ':description'=>$description,
+                    ':price'=>$price, ':sale'=>$saleRaw === '' ? null : (int) $saleRaw, ':stock'=>$stock, ':active'=>$active,
+                    ':id'=>$id, ':version'=>$submittedVersion,
+                ]);
+                if ($update->rowCount() !== 1) {
+                    $pdo->rollBack();
+                    throw new DomainException('تعارض ویرایش؛ هیچ تغییری ذخیره نشد. صفحه را تازه کنید.');
+                }
+                if ($imageAction === 'delete') {
+                    if (is_array($mainImage)) {
+                        $delete = $pdo->prepare('DELETE FROM product_images WHERE id=:id AND product_id=:product_id');
+                        $delete->execute([':id'=>(int)$mainImage['id'], ':product_id'=>$id]);
+                    }
+                } elseif ($newImagePath !== null) {
+                    if (is_array($mainImage)) {
+                        $replace = $pdo->prepare('UPDATE product_images SET path=:path,alt=:alt WHERE id=:id AND product_id=:product_id');
+                        $replace->execute([':path'=>$newImagePath, ':alt'=>$name, ':id'=>(int)$mainImage['id'], ':product_id'=>$id]);
+                    } else {
+                        $replace = $pdo->prepare('INSERT INTO product_images(product_id,path,alt,sort_order) VALUES(:product_id,:path,:alt,0)');
+                        $replace->execute([':product_id'=>$id, ':path'=>$newImagePath, ':alt'=>$name]);
+                    }
+                }
+            }
+            if ($id > 0 && $newImagePath !== null && (int) ($_POST['id'] ?? 0) === 0) {
+                $insertImage = $pdo->prepare('INSERT INTO product_images(product_id,path,alt,sort_order) VALUES(:product_id,:path,:alt,0)');
+                $insertImage->execute([':product_id'=>$id, ':path'=>$newImagePath, ':alt'=>$name]);
+            }
+            $writeTransaction->commit($pdo);
+            // Old managed files deliberately remain orphaned until a future GC
+            // can synchronize with every reference writer. A COUNT/unlink pair
+            // here could delete a file concurrently referenced by another row.
+            $retainedOldImageNotice = $oldImagePath !== null && ($newImagePath !== null || $imageAction === 'delete')
+                ? ' فایل قدیمی برای جلوگیری از حذف اشتراکی در storage حفظ شده است؛ پاک‌سازی خودکار انجام نمی‌شود.'
+                : '';
+            $_SESSION['_admin_notice'] = ($newImagePath !== null
+                ? 'محصول ذخیره و تصویر اصلی با بازکدگذاری امن جایگزین شد.'
+                : ($imageAction === 'delete' ? 'محصول ذخیره شد و پیوند تصویر اصلی حذف شد؛ تصاویر دیگر دست‌نخورده‌اند.' : 'محصول ذخیره شد.'))
+                . $retainedOldImageNotice;
+            redirect('/admin/products');
+        } catch (DomainException $exception) {
+            $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
+            $_SESSION['_admin_notice'] = $this->productWriteFailureMessage($outcome, $exception->getMessage());
+            redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
+        } catch (PDOException $exception) {
+            $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
+            error_log('Admin product database save failed (' . $exception->getCode() . ').');
+            $ordinaryMessage = (string) $exception->getCode() === '23000'
+                ? 'SKU تکراری است یا دستهٔ انتخاب‌شده معتبر نیست؛ تغییرات ذخیره نشد و تصویر قبلی حفظ شد.'
+                : 'ذخیره انجام نشد؛ تغییرات قبلی و تصویر اصلی حفظ شدند.';
+            $_SESSION['_admin_notice'] = $this->productWriteFailureMessage($outcome, $ordinaryMessage);
+            redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
+        } catch (RuntimeException $exception) {
+            $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
+            $_SESSION['_admin_notice'] = $this->productWriteFailureMessage($outcome, $exception->getMessage());
+            redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
+        } catch (Throwable $exception) {
+            $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
+            error_log('Admin product save failed (' . get_class($exception) . ').');
+            $ordinaryMessage = (string) $exception->getCode() === '23000'
+                ? 'SKU تکراری است یا دستهٔ انتخاب‌شده معتبر نیست؛ تغییرات ذخیره نشد و تصویر قبلی حفظ شد.'
+                : 'ذخیره انجام نشد؛ تغییرات قبلی و تصویر اصلی حفظ شدند.';
+            $_SESSION['_admin_notice'] = $this->productWriteFailureMessage($outcome, $ordinaryMessage);
+            redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
+        }
+    }
+
+    public function categories(): void
+    {
+        $this->privateHeaders();
+        if (!$this->requireAdmin()) return;
+        try {
+            $pdo = Database::connection();
+            if ($pdo === null) throw new RuntimeException('DB unavailable');
+            $rows = $pdo->query(
+                'SELECT c.*, parent.name AS parent_name,
+                    (SELECT COUNT(*) FROM products p WHERE p.category_id=c.id) AS product_count
+                 FROM categories c LEFT JOIN categories parent ON parent.id=c.parent_id
+                 ORDER BY c.sort_order,c.id'
+            )->fetchAll();
+            $this->renderPage('catalog-list', [
+                'title'=>'دسته‌ها | پنل مدیریت','rows'=>$rows,'kind'=>'categories','q'=>'','page'=>1,'pages'=>1,
+            ]);
+        } catch (Throwable $exception) {
+            $this->unavailable($exception, 'Admin categories unavailable');
+        }
+    }
+
+    public function categoryForm(string $id = '0'): void
+    {
+        $this->privateHeaders();
+        if (!$this->requireAdmin()) return;
+        $row = ['id'=>0,'name'=>'','description'=>'','is_active'=>1,'parent_id'=>null,'slug'=>''];
+        try {
+            $pdo = Database::connection();
+            if ($pdo === null) throw new RuntimeException('DB unavailable');
+            if ((int) $id > 0) {
+                $stmt = $pdo->prepare('SELECT * FROM categories WHERE id=:id LIMIT 1');
+                $stmt->execute([':id'=>(int)$id]);
+                $found = $stmt->fetch();
+                if (!is_array($found)) {
+                    http_response_code(404);
+                    $this->renderPage('category-form', [
+                        'title'=>'دسته پیدا نشد','row'=>$row,'parents'=>[],'error'=>'این دسته وجود ندارد یا حذف شده است.',
+                    ], 404);
+                    return;
+                }
+                $row = $found;
+            }
+            $parents = $pdo->query('SELECT id,name,is_active FROM categories ORDER BY name')->fetchAll();
+            $notice = is_string($_SESSION['_admin_notice'] ?? null) ? $_SESSION['_admin_notice'] : null;
+            unset($_SESSION['_admin_notice']);
+            $this->renderPage('category-form', [
+                'title'=>'دسته | پنل مدیریت','row'=>$row,'parents'=>$parents,'notice'=>$notice,'error'=>null,
+            ]);
+        } catch (Throwable $exception) {
+            $this->unavailable($exception, 'Admin category form unavailable');
+        }
+    }
+
+    public function saveCategory(): void
+    {
+        $this->privateHeaders();
+        if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        foreach (['id','name','description','parent_id','is_active'] as $field) {
+            if (isset($_POST[$field]) && !is_scalar($_POST[$field])) {
+                $this->renderCategoryPostError('مقادیر فرم باید متن ساده باشند.', 422);
+                return;
+            }
+        }
+        $idRaw = (string) ($_POST['id'] ?? '0');
+        $parentRaw = (string) ($_POST['parent_id'] ?? '');
+        if (!ctype_digit($idRaw) || ($parentRaw !== '' && !ctype_digit($parentRaw))) {
+            $this->renderCategoryPostError('شناسه یا دستهٔ والد نامعتبر است.', 422);
+            return;
+        }
+        $id = (int) $idRaw;
+        $parentId = $parentRaw === '' ? null : (int) $parentRaw;
+        $name = trim((string) ($_POST['name'] ?? ''));
+        $description = (string) ($_POST['description'] ?? '');
+        $active = (string) ($_POST['is_active'] ?? '') === '1' ? 1 : 0;
+        if ($id < 0 || $name === '' || preg_match('//u', $name) !== 1 || self::utf8Length($name) > 160
+            || strlen($description) > 10000 || preg_match('//u', $description) !== 1) {
+            $this->renderCategoryPostError('نام/توضیحات خالی، نامعتبر یا بیش از حد بزرگ است. نام حداکثر ۱۶۰ نویسه و توضیحات حداکثر ۱۰٬۰۰۰ بایت باشد.', 422);
+            return;
+        }
+
+        $pdo = null;
+        $lockAcquired = false;
+        $releaseLock = static function () use (&$pdo, &$lockAcquired): void {
+            if (!$lockAcquired || !$pdo instanceof PDO) return;
+            $lockAcquired = false;
+            try {
+                if (!CategoryHierarchyLock::release($pdo)) {
+                    error_log('Category hierarchy advisory lock was not released by this connection.');
+                }
+            } catch (Throwable $exception) {
+                error_log('Category hierarchy advisory lock release failed (' . get_class($exception) . ').');
+            }
+        };
+        $rollback = static function () use (&$pdo): void {
+            if ($pdo instanceof PDO && $pdo->inTransaction()) {
+                try { $pdo->rollBack(); }
+                catch (Throwable $exception) { error_log('Category hierarchy rollback failed (' . get_class($exception) . ').'); }
+            }
+        };
+        $reject = function (string $message, int $status) use ($rollback, $releaseLock): void {
+            $rollback();
+            $releaseLock();
+            $this->renderCategoryPostError($message, $status);
+        };
+
+        try {
+            $pdo = Database::connection();
+            if ($pdo === null) throw new RuntimeException('DB unavailable');
+            // Acquire one shared mutex before reading any hierarchy state. Every
+            // supported parent/active mutation goes through this route and lock.
+            if (!CategoryHierarchyLock::acquire($pdo, 5)) {
+                $reject('قفل ساختار دسته پس از ۵ ثانیه آزاد نشد؛ تغییری ذخیره نشده است. چند لحظه بعد دوباره تلاش کنید.', 503);
+                return;
+            }
+            $lockAcquired = true;
+            if (!$pdo->beginTransaction()) throw new RuntimeException('شروع تراکنش ساختار دسته تأیید نشد.');
+
+            if ($id > 0) {
+                $exists = $pdo->prepare('SELECT id FROM categories WHERE id=:id');
+                $exists->execute([':id'=>$id]);
+                if ($exists->fetchColumn() === false) {
+                    $reject('دستهٔ مورد ویرایش دیگر وجود ندارد؛ رکورد تازه‌ای ساخته نشد.', 404);
+                    return;
+                }
+            }
+            if ($parentId !== null) {
+                $parent = $pdo->prepare('SELECT id,is_active FROM categories WHERE id=:id');
+                $parent->execute([':id'=>$parentId]);
+                $parentRow = $parent->fetch();
+                if (!is_array($parentRow) || (int)$parentRow['is_active'] !== 1) {
+                    $reject('دستهٔ والد باید موجود و فعال باشد.', 422);
+                    return;
+                }
+                if ($parentId === $id || ($id > 0 && $this->isCategoryDescendant($pdo, $parentId, $id))) {
+                    $reject('این والد باعث چرخهٔ والد/فرزند می‌شود؛ تغییر ذخیره نشد.', 422);
+                    return;
+                }
+            }
+            if ($id > 0 && $active === 0 && $this->hasActiveCategoryDescendant($pdo, $id)) {
+                $reject('ابتدا همهٔ زیردسته‌های فعال را غیرفعال کنید؛ دسته و محصولاتش تغییر نکردند.', 409);
+                return;
+            }
+            if ($id > 0) {
+                $stmt = $pdo->prepare('UPDATE categories SET parent_id=:parent,name=:name,description=:description,is_active=:active WHERE id=:id');
+                $stmt->execute([':parent'=>$parentId,':name'=>$name,':description'=>$description,':active'=>$active,':id'=>$id]);
+            } else {
+                $slugBase = strtolower(preg_replace('/[^a-z0-9]+/','-',iconv('UTF-8','ASCII//TRANSLIT',$name) ?: '') ?? '');
+                $slug = trim($slugBase, '-') ?: 'category-' . bin2hex(random_bytes(5));
+                $stmt = $pdo->prepare('INSERT INTO categories(parent_id,name,slug,description,is_active) VALUES(:parent,:name,:slug,:description,:active)');
+                $stmt->execute([':parent'=>$parentId,':name'=>$name,':slug'=>substr($slug,0,170),':description'=>$description,':active'=>$active]);
+            }
+            if (!$pdo->commit()) throw new RuntimeException('ذخیرهٔ تغییر دسته تأیید نشد.');
+            $_SESSION['_admin_notice'] = 'دسته ذخیره شد؛ slug ثابت است. دستهٔ والد تنها پس از غیرفعال‌شدن همهٔ زیردسته‌های فعال قابل غیرفعال‌سازی است.';
+            $releaseLock();
+            redirect('/admin/categories');
+        } catch (PDOException $exception) {
+            $rollback();
+            $releaseLock();
+            $driverCode = (int) ($exception->errorInfo[1] ?? 0);
+            $deadlock = (string) $exception->getCode() === '40001' || $driverCode === 1213;
+            $message = (string) $exception->getCode() === '23000'
+                ? 'دادهٔ دسته با رکورد موجود تداخل دارد؛ هیچ تغییری ذخیره نشد.'
+                : ($deadlock
+                    ? 'تغییر هم‌زمان دسته‌ها با بن‌بست پایگاه داده روبه‌رو شد؛ تراکنش بازگشت داده شد. چند لحظه بعد دوباره تلاش کنید.'
+                    : 'ذخیره دسته انجام نشد؛ اطلاعات واردشده حفظ شدند.');
+            $this->renderCategoryPostError($message, $deadlock ? 503 : 409);
+        } catch (Throwable $exception) {
+            $rollback();
+            $releaseLock();
+            error_log('Admin category save failed (' . get_class($exception) . ').');
+            $this->renderCategoryPostError('ذخیره دسته انجام نشد؛ اطلاعات واردشده حفظ شدند.', 503);
+        } finally {
+            $rollback();
+            $releaseLock();
+        }
+    }
+
+    private function renderCategoryPostError(string $message, int $status): void
+    {
+        try {
+            $pdo = Database::connection();
+            if ($pdo === null) throw new RuntimeException('DB unavailable');
+            $idRaw = is_scalar($_POST['id'] ?? null) ? (string)$_POST['id'] : '0';
+            $id = ctype_digit($idRaw) ? (int)$idRaw : 0;
+            $row = ['id'=>$id,'name'=>'','description'=>'','parent_id'=>null,'is_active'=>0,'slug'=>''];
+            if ($id > 0) {
+                $stmt = $pdo->prepare('SELECT * FROM categories WHERE id=:id LIMIT 1');
+                $stmt->execute([':id'=>$id]);
+                $found = $stmt->fetch();
+                if (is_array($found)) $row = $found;
+            }
+            foreach (['name','description','parent_id'] as $field) {
+                if (array_key_exists($field, $_POST) && is_scalar($_POST[$field])) $row[$field] = $_POST[$field];
+            }
+            $row['is_active'] = (string) ($_POST['is_active'] ?? '') === '1' ? 1 : 0;
+            $parents = $pdo->query('SELECT id,name,is_active FROM categories ORDER BY name')->fetchAll();
+            $this->renderPage('category-form', [
+                'title'=>'دسته | پنل مدیریت','row'=>$row,'parents'=>$parents,'notice'=>null,'error'=>$message,
+            ], $status);
+        } catch (Throwable $exception) {
+            $this->unavailable($exception, 'Admin category validation response failed');
+        }
+    }
+
+    private function isCategoryDescendant(PDO $pdo, int $candidateParentId, int $categoryId): bool
+    {
+        $seen = [];
+        $current = $candidateParentId;
+        $stmt = $pdo->prepare('SELECT parent_id FROM categories WHERE id=:id');
+        while ($current > 0 && !isset($seen[$current])) {
+            if ($current === $categoryId) return true;
+            $seen[$current] = true;
+            $stmt->execute([':id'=>$current]);
+            $parentId = $stmt->fetchColumn();
+            if ($parentId === false || $parentId === null) return false;
+            $current = (int)$parentId;
+        }
+        return $current > 0;
+    }
+
+    private function hasActiveCategoryDescendant(PDO $pdo, int $categoryId): bool
+    {
+        $queue = [$categoryId];
+        $seen = [$categoryId=>true];
+        $stmt = $pdo->prepare('SELECT id,is_active FROM categories WHERE parent_id=:parent_id');
+        while ($queue !== []) {
+            $parentId = array_shift($queue);
+            $stmt->execute([':parent_id'=>$parentId]);
+            foreach ($stmt->fetchAll() as $child) {
+                $childId = (int)$child['id'];
+                if ((int)$child['is_active'] === 1) return true;
+                if (!isset($seen[$childId])) { $seen[$childId] = true; $queue[] = $childId; }
+            }
+        }
+        return false;
+    }
+
+    private function productWriteFailureMessage(string $outcome, string $ordinaryMessage): string
+    {
+        return ProductImageWriteTransaction::failureNotice($outcome, $ordinaryMessage);
+    }
+
+    private static function utf8Length(string $value): int
+    {
+        $matches = preg_match_all('/./us', $value);
+        return $matches === false ? PHP_INT_MAX : $matches;
+    }
+
+    private static function iniSizeBytes(string $value): int
+    {
+        $value = trim($value);
+        if ($value === '' || $value === '-1') return 0;
+        if (preg_match('/^([0-9]+)\s*([KMG])?$/iD', $value, $match) !== 1) return 0;
+        $number = (int) $match[1];
+        return match (strtoupper($match[2] ?? '')) {
+            'G' => $number * 1024 * 1024 * 1024,
+            'M' => $number * 1024 * 1024,
+            'K' => $number * 1024,
+            default => $number,
+        };
+    }
+
     private function requireAdmin(): bool
     {
         $config = $this->adminConfig();

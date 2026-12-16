@@ -40,6 +40,7 @@ $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/');
                 <span class="deal-countdown__time" data-countdown-output>--:--:--</span>
             </div>
         <?php endif; ?>
+        <?php if ($stock > 0 && $stock <= 3): ?><p class="home-product-card__stock">فقط <?= fa_num($stock) ?> عدد موجود</p><?php endif; ?>
         <?php if ($stock > 0): ?>
             <form method="post" action="<?= e(url('/cart/add')) ?>" class="home-product-card__action">
                 <?= csrf_field() ?>

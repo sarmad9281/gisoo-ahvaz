@@ -1,9 +1,7 @@
-# User uploads must never be interpreted as executable code.
-Options -Indexes
-<IfModule mod_php.c>
-    php_flag engine off
-</IfModule>
-<IfModule mod_rewrite.c>
-    RewriteEngine On
-    RewriteRule \.(php[0-9]?|phtml|phar|cgi|pl|py|sh)$ - [F,NC,L]
-</IfModule>
+# Fail closed: this tree serves only application-generated product JPEG paths.
+# mod_rewrite is intentionally NOT optional; if parsed but unavailable or rejected,
+# Apache errors instead of serving uploads. The host must allow FileInfo overrides;
+# AllowOverride None ignores this file and requires equivalent vhost-level rules.
+RewriteEngine On
+RewriteRule ^products/[a-f0-9]{64}\.jpg$ - [H=default-handler,L]
+RewriteRule ^ - [F,NC,L]

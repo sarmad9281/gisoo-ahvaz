@@ -18,6 +18,14 @@ $router->post('/admin/logout', [AdminController::class, 'logout']);
 $router->get('/admin', [AdminController::class, 'dashboard']);
 $router->get('/admin/settings', [AdminController::class, 'settings']);
 $router->post('/admin/settings', [AdminController::class, 'saveSettings']);
+$router->get('/admin/products', [AdminController::class, 'products']);
+$router->get('/admin/products/new', [AdminController::class, 'productForm']);
+$router->get('/admin/products/{id}', [AdminController::class, 'productForm']);
+$router->post('/admin/products/save', [AdminController::class, 'saveProduct']);
+$router->get('/admin/categories', [AdminController::class, 'categories']);
+$router->get('/admin/categories/new', [AdminController::class, 'categoryForm']);
+$router->get('/admin/categories/{id}', [AdminController::class, 'categoryForm']);
+$router->post('/admin/categories/save', [AdminController::class, 'saveCategory']);
 
 // Owner panel — deliberately separate from customer authentication.
 $router->get('/malek/login', [OwnerController::class, 'login']);

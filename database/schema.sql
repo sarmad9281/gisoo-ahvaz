@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS `products` (
   `price_toman` BIGINT UNSIGNED NOT NULL,
   `sale_price_toman` BIGINT UNSIGNED NULL,
   `stock` INT UNSIGNED NOT NULL DEFAULT 0,
+  `inventory_version` BIGINT UNSIGNED NOT NULL DEFAULT 0,
   `brand` VARCHAR(160) NULL,
   `is_active` TINYINT(1) NOT NULL DEFAULT 1,
   `is_featured` TINYINT(1) NOT NULL DEFAULT 0,

@@ -198,7 +198,7 @@ function createLegacySite(options = {}) {
   // A real config.local.php that can run the health check: sqlite fixture DB
   // + debug=false (production-like: DB failures are not hidden behind samples).
   const dbFile = path.join(root, 'legacy-fixture.sqlite');
-  const db = runMkdb(dbFile);
+  const db = runMkdb(dbFile, options.schemaFile || SCHEMA);
   if (!db.ok) throw new Error('mkdb failed: ' + db.stderr);
   fs.writeFileSync(path.join(root, 'app', 'config', 'config.local.php'), legacyConfigSource(dbFile));
   return root;
@@ -217,8 +217,8 @@ function legacyConfigSource(dbFile) {
   ].join('\n');
 }
 
-function runMkdb(dbFile) {
-  const res = spawnSync(process.execPath, [PHP_EXEC, 'cli', MKDB, dbFile, SCHEMA], { encoding: 'utf8' });
+function runMkdb(dbFile, schemaFile = SCHEMA) {
+  const res = spawnSync(process.execPath, [PHP_EXEC, 'cli', MKDB, dbFile, schemaFile], { encoding: 'utf8' });
   return { ok: res.status === 0, stdout: res.stdout || '', stderr: res.stderr || '' };
 }
 
@@ -240,14 +240,21 @@ function schema4bMutate(tag) {
     releaseMarker(tag)(dest);
     const schemaFile = path.join(dest, 'database', 'schema.sql');
     const lines = fs.readFileSync(schemaFile, 'utf8').split('\n');
-    const idx = lines.findIndex((l) => l.includes('`stock` INT UNSIGNED NOT NULL DEFAULT 0,'));
-    if (idx < 0) throw new Error('stock column line not found in schema.sql');
-    lines.splice(idx + 1, 0, '  `inventory_version` BIGINT UNSIGNED NOT NULL DEFAULT 0,');
+    const inventoryIndex = lines.findIndex((line) => line.includes('`inventory_version`'));
+    if (inventoryIndex < 0) {
+      const stockIndex = lines.findIndex((line) => line.includes('`stock` INT UNSIGNED NOT NULL DEFAULT 0,'));
+      if (stockIndex < 0) throw new Error('stock column line not found in schema.sql');
+      lines.splice(stockIndex + 1, 0, '  `inventory_version` BIGINT UNSIGNED NOT NULL DEFAULT 0,');
+    } else if (!/`inventory_version` BIGINT UNSIGNED NOT NULL DEFAULT 0,/.test(lines[inventoryIndex])) {
+      throw new Error('existing inventory_version declaration does not match the Phase 4B schema');
+    }
     fs.writeFileSync(schemaFile, lines.join('\n'));
     const contractFile = path.join(dest, 'database', 'schema-contract.json');
     const contract = JSON.parse(fs.readFileSync(contractFile, 'utf8'));
     contract.release = 'phase4b-inventory-version';
-    contract.requires.push({ table: 'products', column: 'inventory_version', type: 'BIGINT UNSIGNED', nullable: false, default: '0' });
+    if (!contract.requires.some((rule) => rule && rule.table === 'products' && rule.column === 'inventory_version')) {
+      contract.requires.push({ table: 'products', column: 'inventory_version', type: 'BIGINT UNSIGNED', nullable: false, default: '0' });
+    }
     fs.writeFileSync(contractFile, JSON.stringify(contract, null, 4) + '\n');
   };
 }
@@ -633,6 +640,24 @@ function gitShow(refPath) {
   const r = spawnSync('git', ['-C', REPO, 'show', refPath], { maxBuffer: 256 * 1024 * 1024 });
   if (r.status !== 0) return null;
   return r.stdout;
+}
+
+// PR #65's merge commit is the real pre-Phase-4B baseline (old schema, but
+// release-aware health). Use it explicitly so PR #66's current schema.sql does
+// not accidentally turn an "old release" fixture into a 4B release.
+const PRE_4B_BASELINE_COMMIT = '10806b781810e6fe4e2c809f7932e2e680a712d8';
+let pre4bBaselineDir = null;
+function getPre4bBaselineSource() {
+  if (pre4bBaselineDir !== null) return pre4bBaselineDir;
+  const dir = mkTmp('pre-4b-baseline-');
+  const archive = spawnSync('git', ['-C', REPO, 'archive', '--format=tar', PRE_4B_BASELINE_COMMIT], {
+    maxBuffer: 512 * 1024 * 1024,
+  });
+  if (archive.status !== 0) throw new Error('Cannot read pre-4B baseline commit ' + PRE_4B_BASELINE_COMMIT + ': ' + (archive.stderr || '').toString().slice(0, 500));
+  const extracted = spawnSync('tar', ['-x', '-C', dir], { input: archive.stdout });
+  if (extracted.status !== 0) throw new Error('Cannot extract pre-4B baseline commit: ' + (extracted.stderr || '').toString().slice(0, 500));
+  pre4bBaselineDir = dir;
+  return dir;
 }
 
 function gitObjectType(rev) {
@@ -1614,13 +1639,17 @@ async function testHealthWithoutProcOpen(registry) {
 
 async function testSchemaContractMatrix(registry) {
   console.log('\n[test] release schema contract: version-aware fail-closed schema check before activation (disposable SQLite matrix)');
-  const site = initSite();
+  const pre4bSchema = path.join(getPre4bBaselineSource(), 'database', 'schema.sql');
+  const site = initSite({ schemaFile: pre4bSchema });
   const { root, docroot } = site;
   const dbFile = path.join(root, 'legacy-fixture.sqlite');
 
   // --- A) Old release (schema.sql has no inventory_version) on a pre-4B DB ---
   const shaOld = makeSha('SCHEMA-OLD');
-  const artOld = registerArtifact(registry, shaOld, { mutate: releaseMarker('SCHEMA-OLD') });
+  const artOld = registerArtifact(registry, shaOld, {
+    sourceDir: getPre4bBaselineSource(),
+    mutate: releaseMarker('SCHEMA-OLD'),
+  });
   const prepOld = cli(['prepare', '--sha=' + shaOld, '--artifact=' + artOld.file, '--root=' + root, '--json']);
   check('schema: old release prepares and manifest records the contract digest',
     prepOld.code === 0 && prepOld.json.result === 'prepared' && prepOld.json.schema_contract
@@ -2064,13 +2093,17 @@ async function testCombinedPrArtifact(registry) {
     sourceDir: combinedDir,
     mutate: releaseMarker('COMBINED'),
   });
-  const site = initSite();
+  const pre4bSource = getPre4bBaselineSource();
+  const site = initSite({ schemaFile: path.join(pre4bSource, 'database', 'schema.sql') });
   const { root, docroot } = site;
   const dbFile = path.join(root, 'legacy-fixture.sqlite');
 
-  // Serving baseline from this branch (schema.sql WITHOUT inventory_version).
+  // Serving baseline from PR #65 (schema.sql WITHOUT inventory_version).
   const shaOld = makeSha('COMBINED-OLD');
-  const artOld = registerArtifact(registry, shaOld, { mutate: releaseMarker('COMBINED-OLD') });
+  const artOld = registerArtifact(registry, shaOld, {
+    sourceDir: pre4bSource,
+    mutate: releaseMarker('COMBINED-OLD'),
+  });
   const depOld = cli(['deploy', '--sha=' + shaOld, '--artifact=' + artOld.file, '--root=' + root, '--json']);
   check('combined: baseline release deploys on the pre-4B disposable DB',
     depOld.code === 0 && depOld.json.result === 'deployed' && httpRequest(docroot, '/').status === 200,

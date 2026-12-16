@@ -6,6 +6,7 @@ on:
     paths:
       - 'config/**'
       - 'database/schema.sql'
+      - 'database/migrations/**'
       - 'public/**'
       - 'src/**'
       - 'tests/**'
@@ -37,6 +38,7 @@ jobs:
       PHASE4A_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=gisoo_phase4a_test_ci;charset=utf8mb4
       PHASE4A_MYSQL_USER: root
       PHASE4A_MYSQL_PASSWORD: ci-only-phase4a-password
+      PHASE4B_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=gisoo_phase4b_test_ci;charset=utf8mb4
       PHASE4A_TEST_ALLOW_DESTRUCTIVE: YES
       PHASE4A_BASE_URL: http://127.0.0.1:8000
 
@@ -47,7 +49,8 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          extensions: pdo_mysql, pcntl
+          extensions: pdo_mysql, pcntl, gd, fileinfo
+          ini-values: upload_max_filesize=8M, post_max_size=10M, memory_limit=256M
           coverage: none
 
       - name: Set up Node
@@ -55,12 +58,19 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Install Apache for isolated uploads .htaccess checks
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes apache2
+
       - name: Initialize disposable MySQL schemas
         run: |
           set -euo pipefail
           mysql -h 127.0.0.1 -uroot -e 'CREATE DATABASE gisoo_phase4a_test_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          mysql -h 127.0.0.1 -uroot -e 'CREATE DATABASE gisoo_phase4b_test_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           mysql -h 127.0.0.1 -uroot gisoo_phase4a_http_ci < database/schema.sql
           mysql -h 127.0.0.1 -uroot gisoo_phase4a_http_ci < database/seed.sql
+          mysql -h 127.0.0.1 -uroot gisoo_phase4b_test_ci < database/schema.sql
 
       - name: Run real MySQL transaction and cart-session tests
         run: |
@@ -88,9 +98,49 @@ jobs:
           }
           run_test tests/integration/phase4a-lock.php
           run_test tests/integration/phase4a-cart-session.php
+          run_test tests/integration/phase4b-migration.php
 
       - name: Create ephemeral admin configuration
         run: php tests/support/create-ci-config.php
+
+      - name: Verify Phase 4B migrations, image processing, and concurrent inventory writes
+        run: |
+          set -euo pipefail
+          run_test() {
+            local test_name="$2"
+            local log_file
+            log_file="$(mktemp)"
+            if "$@" >"$log_file" 2>&1; then
+              cat "$log_file"
+              rm -f "$log_file"
+              return 0
+            else
+              local exit_code=$?
+              cat "$log_file"
+              local summary
+              summary="$(tail -c 2500 "$log_file" | tr '\r\n' '  ')"
+              summary="${summary//%/%25}"
+              summary="${summary//:/%3A}"
+              summary="${summary//,/%2C}"
+              echo "::error title=${test_name} failed::${summary}"
+              rm -f "$log_file"
+              return "$exit_code"
+            fi
+          }
+          run_test php tests/integration/phase4b-migration.php
+          run_test php tests/integration/phase4b-inventory-concurrency.php
+          run_test php tests/integration/phase4b-category-hierarchy-concurrency.php
+          run_test php tests/integration/phase4b-cart-merge.php
+          run_test php tests/integration/phase4b-image-upload.php
+          run_test php tests/integration/phase4b-image-commit-uncertainty.php
+          run_test php tests/integration/phase4b-shared-uploads.php
+          run_test bash tests/integration/phase4b-deploy-preservation.sh
+          run_test php tests/integration/phase4b-legacy-deploy-protection.php
+          run_test bash tests/integration/phase4b-staging-target-guard.sh
+          run_test sudo bash tests/integration/phase4b-uploads-htaccess.sh
+
+      - name: Generate isolated browser upload fixtures
+        run: php tests/support/create-phase4b-image-fixtures.php
 
       - name: Install browser test runtime
         run: |
@@ -110,4 +160,21 @@ jobs:
           exit 1
 
       - name: Verify guest cart preservation in Chromium
-        run: node tests/browser/admin-cart-session.cjs
+        run: |
+          set +e
+          node tests/browser/admin-cart-session.cjs > /tmp/phase4b-browser.log 2>&1
+          result=$?
+          cat /tmp/phase4b-browser.log
+          if [ "$result" -ne 0 ]; then
+            summary="$(tail -c 2500 /tmp/phase4b-browser.log | tr '\r\n' '  ')"
+            summary="${summary//%/%25}"
+            summary="${summary//:/%3A}"
+            summary="${summary//,/%2C}"
+            echo "::error title=Chromium admin catalog test failed::${summary}"
+          fi
+          exit "$result"
+
+      - name: Clean isolated Phase 4B browser fixtures
+        if: always()
+        run: |
+          if [ -f config/config.local.php ]; then php tests/support/cleanup-phase4b-browser.php; fi
