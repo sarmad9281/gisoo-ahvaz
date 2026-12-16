@@ -44,7 +44,7 @@ final class CheckoutController extends Controller
             ];
             $this->renderCheckout($summary, $cardTransfer, $old, [], 200);
         } catch (Throwable $exception) {
-            error_log('Checkout page failed: ' . get_class($exception));
+            $this->logFailure('Checkout page failed', $exception);
             $this->renderUnavailable();
         }
     }
@@ -119,7 +119,7 @@ final class CheckoutController extends Controller
                 'cardTransfer' => Checkout::cardTransferReady(),
             ]);
         } catch (Throwable $exception) {
-            error_log('Checkout shipping preview failed: ' . get_class($exception));
+            $this->logFailure('Checkout shipping preview failed', $exception);
             $this->renderUnavailable();
         }
     }
@@ -179,7 +179,7 @@ final class CheckoutController extends Controller
             flash_set('error', $exception->getMessage());
             redirect('/checkout');
         } catch (Throwable $exception) {
-            error_log('Order placement failed: ' . get_class($exception));
+            $this->logFailure('Order placement failed', $exception);
             $this->renderUnavailable();
         }
     }
@@ -211,7 +211,7 @@ final class CheckoutController extends Controller
                 'metaRobots' => 'noindex, nofollow',
             ]);
         } catch (Throwable $exception) {
-            error_log('Order confirmation lookup failed: ' . get_class($exception));
+            $this->logFailure('Order confirmation lookup failed', $exception);
             $this->renderUnavailable();
         }
     }
@@ -313,6 +313,15 @@ final class CheckoutController extends Controller
         }
         $id = filter_var((string) $value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         return $id === false ? null : (int) $id;
+    }
+
+    private function logFailure(string $context, Throwable $exception): void
+    {
+        $sql = '';
+        if ($exception instanceof PDOException && is_array($exception->errorInfo)) {
+            $sql = ' [' . (string) ($exception->errorInfo[0] ?? '') . '/' . (string) ($exception->errorInfo[1] ?? '') . ']';
+        }
+        error_log($context . ': ' . get_class($exception) . $sql . ' at ' . basename($exception->getFile()) . ':' . $exception->getLine());
     }
 
     private function renderUnavailable(): void
