@@ -439,6 +439,7 @@ const { chromium } = require('playwright');
       await page.goto(`${base}/checkout`, {waitUntil:'networkidle'});
       const shipping=page.locator('[data-shipping-form]'); await page.locator('[data-delivery="ahvaz"]').click();
       assert.equal(await shipping.locator('[name="city"]').inputValue(),'اهواز'); assert.equal(await shipping.locator('[name="postal_code"]').getAttribute('required'),'');
+      if (!(await shipping.locator('[data-recipient-details]').evaluate(el => el.open))) await shipping.locator('[data-recipient-details] summary').click();
       await shipping.locator('[name="recipient_name"]').fill('نام گیرنده تست');await shipping.locator('[name="recipient_mobile"]').fill('09123456789');
       await shipping.locator('[name="postal_code"]').fill('1234567890');await shipping.locator('[name="address_line"]').fill('نشانی کامل تست خیابان یک پلاک دو');
       await shipping.locator('button[type="submit"]').click(); await page.locator('[data-step-two]:visible').waitFor();
