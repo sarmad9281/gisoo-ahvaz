@@ -187,7 +187,8 @@ final class Checkout
         foreach ($items as $item) {
             $quantity = (int) ($item['quantity'] ?? 0);
             $stock = (int) ($item['stock'] ?? 0);
-            $active = (int) ($item['product_is_active'] ?? 0) === 1;
+            $active = (int) ($item['product_is_active'] ?? 0) === 1
+                && (int) ($item['category_is_active'] ?? 0) === 1;
             if (!$active || $stock < 1 || $quantity < 1 || $quantity > $stock || empty($item['catalog_product_id'])) {
                 $warnings[] = (string) ($item['name'] ?? 'یک محصول') . ' در حال حاضر قابل سفارش نیست.';
                 continue;

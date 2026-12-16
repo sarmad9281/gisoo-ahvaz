@@ -40,10 +40,12 @@ final class Order
 
             $rowsStmt = $pdo->prepare(
                 'SELECT ci.`id` AS `item_id`, ci.`product_id`, ci.`quantity`,
-                        p.`name`, p.`price_toman`, p.`sale_price_toman`, p.`stock`, p.`is_active`
+                        p.`name`, p.`price_toman`, p.`sale_price_toman`, p.`stock`, p.`is_active`,
+                        c.`is_active` AS `category_is_active`
                  FROM `cart_items` ci
                  INNER JOIN `products` p ON p.`id` = ci.`product_id`
-                 WHERE ci.`cart_id` = :cart_id ORDER BY ci.`id` FOR UPDATE'
+                 INNER JOIN `categories` c ON c.`id` = p.`category_id`
+                 WHERE ci.`cart_id` = :cart_id ORDER BY ci.`product_id` ASC FOR UPDATE'
             );
             $rowsStmt->execute([':cart_id' => $cartId]);
             $rows = $rowsStmt->fetchAll();
@@ -52,7 +54,7 @@ final class Order
             foreach ($rows as $row) {
                 $quantity = (int) $row['quantity'];
                 $stock = (int) $row['stock'];
-                if ((int) $row['is_active'] !== 1 || $stock < 1 || $quantity < 1 || $quantity > $stock) {
+                if ((int) $row['is_active'] !== 1 || (int) $row['category_is_active'] !== 1 || $stock < 1 || $quantity < 1 || $quantity > $stock) {
                     continue;
                 }
                 $price = final_price($row);
