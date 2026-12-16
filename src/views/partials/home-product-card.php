@@ -40,12 +40,29 @@ $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/');
         <?php endif; ?>
         <?php if ($stock > 0 && $stock <= 3): ?><p class="home-product-card__stock">فقط <?= fa_num($stock) ?> عدد موجود</p><?php endif; ?>
         <?php if ($stock > 0): ?>
-            <form method="post" action="<?= e(url('/cart/add')) ?>" class="home-product-card__action" data-ajax-cart>
-                <?= csrf_field() ?>
-                <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
-                <input type="hidden" name="return_to" value="<?= e((string) ($_SERVER['REQUEST_URI'] ?? '/')) ?>">
-                <button class="home-add-button" type="submit">افزودن به سبد</button>
-            </form>
+            <?php
+            $cardProductId = (int) $product['id'];
+            $cardMaxQty = min(99, $stock);
+            $cardInCart = Cart::quantityForProduct($cardProductId);
+            $cardReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/');
+            ?>
+            <div class="cart-action cart-action--home" data-cart-control data-product-id="<?= $cardProductId ?>" data-stock="<?= $cardMaxQty ?>" data-current-qty="<?= $cardInCart ?>">
+                <form method="post" action="<?= e(url('/cart/add')) ?>" class="home-product-card__action" data-ajax-cart data-cart-add-form<?= $cardInCart > 0 ? ' hidden' : '' ?>>
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="product_id" value="<?= $cardProductId ?>">
+                    <input type="hidden" name="return_to" value="<?= e($cardReturnTo) ?>">
+                    <button class="home-add-button" type="submit">افزودن به سبد</button>
+                </form>
+                <?php
+                $stepperProductId = $cardProductId;
+                $stepperQty = $cardInCart;
+                $stepperMax = $cardMaxQty;
+                $stepperReturnTo = $cardReturnTo;
+                $stepperVariant = 'home';
+                $stepperManagedByWrapper = false;
+                require __DIR__ . '/cart-stepper.php';
+                ?>
+            </div>
         <?php else: ?>
             <button class="home-add-button" type="button" disabled>ناموجود</button>
         <?php endif; ?>

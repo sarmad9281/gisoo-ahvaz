@@ -87,6 +87,7 @@ $router->post('/checkout/shipping', [CheckoutController::class, 'shippingPreview
 $router->post('/checkout', [CheckoutController::class, 'placeOrder']);
 $router->get('/order/success/{order_no}', [CheckoutController::class, 'success']);
 $router->post('/cart/add', [CartController::class, 'add']);
+$router->post('/cart/set', [CartController::class, 'setQuantity']);
 $router->post('/cart/update', [CartController::class, 'update']);
 $router->post('/cart/remove', [CartController::class, 'remove']);
 $router->post('/cart/clear', [CartController::class, 'clear']);

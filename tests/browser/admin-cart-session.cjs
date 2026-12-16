@@ -28,6 +28,35 @@ const { chromium } = require('playwright');
     ]);
     assert.equal(page.url(), productUrl, 'AJAX add-to-cart must keep the shopper on the current page without redirecting.');
     await page.locator('[data-toast-region] [data-flash-toast]').first().waitFor({ state: 'visible' });
+    const mainControl = page.locator('.cart-action--lg[data-cart-control]');
+    await mainControl.locator('[data-cart-stepper]').waitFor({ state: 'visible' });
+    assert.equal(await mainControl.locator('[data-cart-add-form]').isVisible(), false, 'Add-to-cart button must hide once product is in cart.');
+    assert.equal((await mainControl.locator('[data-cart-qty]').innerText()).trim(), '۱');
+    assert.equal(await mainControl.locator('[data-cart-dec]').evaluate(el => el.classList.contains('is-remove')), true);
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes('/cart/set') && r.request().method() === 'POST' && r.status() === 200),
+      mainControl.locator('[data-cart-inc]').click(),
+    ]);
+    await mainControl.locator('[data-cart-qty]', { hasText: '۲' }).waitFor();
+    await page.reload({ waitUntil: 'networkidle' });
+    await mainControl.locator('[data-cart-stepper]').waitFor({ state: 'visible' });
+    assert.equal((await mainControl.locator('[data-cart-qty]').innerText()).trim(), '۲', 'Stepper quantity must persist across reloads.');
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes('/cart/set') && r.request().method() === 'POST' && r.status() === 200),
+      mainControl.locator('[data-cart-dec]').click(),
+    ]);
+    await mainControl.locator('[data-cart-qty]', { hasText: '۱' }).waitFor();
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes('/cart/set') && r.request().method() === 'POST' && r.status() === 200),
+      mainControl.locator('[data-cart-dec]').click(),
+    ]);
+    await mainControl.locator('[data-cart-add-form]').waitFor({ state: 'visible' });
+    assert.equal(await mainControl.locator('[data-cart-stepper]').isVisible(), false, 'Removing the last item must restore Add-to-Cart.');
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes('/cart/add') && r.request().method() === 'POST' && r.status() === 200),
+      mainControl.locator('[data-cart-add-form] button[type="submit"]').click(),
+    ]);
+    await mainControl.locator('[data-cart-stepper]').waitFor({ state: 'visible' });
     await page.goto(`${base}/product/dior-sauvage`, { waitUntil: 'networkidle' });
     await Promise.all([
       page.waitForResponse(r => r.url().includes('/cart/add') && r.request().method() === 'POST' && r.status() === 200),
