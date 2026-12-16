@@ -58,6 +58,11 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Install Apache for isolated uploads .htaccess checks
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes apache2
+
       - name: Initialize disposable MySQL schemas
         run: |
           set -euo pipefail
@@ -128,6 +133,7 @@ jobs:
           run_test php tests/integration/phase4b-image-upload.php
           run_test php tests/integration/phase4b-image-commit-uncertainty.php
           run_test bash tests/integration/phase4b-deploy-preservation.sh
+          run_test sudo bash tests/integration/phase4b-uploads-htaccess.sh
 
       - name: Generate isolated browser upload fixtures
         run: php tests/support/create-phase4b-image-fixtures.php
