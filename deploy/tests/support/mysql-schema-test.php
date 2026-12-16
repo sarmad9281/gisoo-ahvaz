@@ -341,11 +341,24 @@ Util::ensureDir($tmpRoot, 0755);
 try {
     $pdo = connect($host, $port, $name, $user, $pass);
 
-    // Start from the repository schema (disposable CI database only).
-    runSqlFile($pdo, $repo . '/database/schema.sql');
+    // The old-release scenarios must use the genuine pre-4B tree, not the
+    // current branch, whose schema already contains inventory_version.
+    $baselineSha = '10806b781810e6fe4e2c809f7932e2e680a712d8';
+    $baseline = $tmpRoot . '/pre-4b';
+    $archive = $tmpRoot . '/pre-4b.tar';
+    Util::ensureDir($baseline, 0755);
+    exec('git -C ' . escapeshellarg($repo) . ' archive --format=tar -o ' . escapeshellarg($archive) . ' ' . escapeshellarg($baselineSha) . ' 2>&1', $archiveOut, $archiveCode);
+    if ($archiveCode !== 0) {
+        throw new RuntimeException('Cannot archive pre-4B baseline: ' . implode("\n", $archiveOut));
+    }
+    exec('tar -xf ' . escapeshellarg($archive) . ' -C ' . escapeshellarg($baseline) . ' 2>&1', $extractOut, $extractCode);
+    if ($extractCode !== 0) {
+        throw new RuntimeException('Cannot extract pre-4B baseline: ' . implode("\n", $extractOut));
+    }
+    runSqlFile($pdo, $baseline . '/database/schema.sql');
 
     // ---- A) baseline release vs real MySQL schema ----
-    $base = SchemaContract::evaluateRelease($repo, $pdo);
+    $base = SchemaContract::evaluateRelease($baseline, $pdo);
     check(
         'baseline release schema requirements satisfied on real MySQL',
         $base['ok'] === true && $base['contract_status'] === 'present'
@@ -355,7 +368,7 @@ try {
 
     // ---- B) 4B-style release without / with the column ----
     $rel4b = $tmpRoot . '/rel4b';
-    buildReleaseDir($repo, $rel4b, str_repeat('1', 40), 'mutate4b');
+    buildReleaseDir($baseline, $rel4b, str_repeat('1', 40), 'mutate4b');
     $missing = SchemaContract::evaluateRelease($rel4b, $pdo);
     check(
         '4B-style release fails before inventory_version exists (real MySQL metadata)',
@@ -436,7 +449,7 @@ try {
     $shaGood = str_repeat('2', 40);
     Util::ensureDir($siteRoot . '/releases', 0755);
     Util::ensureDir($siteRoot . '/shared/uploads', 0755);
-    buildReleaseDir($repo, $siteRoot . '/releases/' . $shaGood, $shaGood, 'mutate4b');
+    buildReleaseDir($baseline, $siteRoot . '/releases/' . $shaGood, $shaGood, 'mutate4b');
     $sharedConfig = $siteRoot . '/shared/config.local.php';
     file_put_contents($sharedConfig, "<?php\nreturn " . var_export([
         'app' => ['name' => 'ci', 'base_url' => '', 'debug' => false, 'timezone' => 'Asia/Tehran'],
@@ -473,9 +486,9 @@ try {
     $out = [];
 
     // ---- F) real health probe on native PHP with MySQL ----
-    // Baseline release (this branch): schema.sql has no inventory_version.
+    // Actual pre-4B baseline: schema.sql has no inventory_version.
     $shaBase = str_repeat('3', 40);
-    buildReleaseDir($repo, $siteRoot . '/releases/' . $shaBase, $shaBase);
+    buildReleaseDir($baseline, $siteRoot . '/releases/' . $shaBase, $shaBase);
     $runProbe = function (string $sha) use ($repo, $siteRoot, $sharedConfig): array {
         $cmd = sprintf(
             'php %s release %s %s %s %s 2>&1',
@@ -565,7 +578,7 @@ try {
         $relCombined = $siteRoot . '/releases/' . $shaCombined;
         buildReleaseDir($combinedDir, $relCombined, $shaCombined);
         $relOld = $tmpRoot . '/relOld';
-        buildReleaseDir($repo, $relOld, str_repeat('6', 40));
+        buildReleaseDir($baseline, $relOld, str_repeat('6', 40));
 
         // Reset the disposable DB to the pre-4B schema (no inventory_version).
         $pdo->exec('ALTER TABLE `products` DROP COLUMN `inventory_version`');
