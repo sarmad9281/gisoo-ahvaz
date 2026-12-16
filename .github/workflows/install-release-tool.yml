@@ -25,7 +25,7 @@ jobs:
           sudo mkdir -p "$d" "$root/public_html" && sudo chown -R "$(id -u):$(id -g)" /home/gisooahv
           echo unchanged > "$root/public_html/sentinel"
           cp tools/phase4b-install-release-tool.php "$d/install.php"
-          php "$d/install.php"
+          php "$d/install.php" || { cat "$d/toolkit-install.log"; exit 1; }
           cat "$d/toolkit-install.log"
           php -r '$a=json_decode(file_get_contents($argv[1]),true); if(($a["result"]??"")!=="ok" || ($a["files_verified"]??0)!==18 || ($a["site_changed"]??true)!==false) exit(1);' "$d/toolkit-install.log"
           test "$(cat "$root/public_html/sentinel")" = unchanged
