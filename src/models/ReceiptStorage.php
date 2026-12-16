@@ -24,6 +24,7 @@ final class ReceiptStorage
         if (!is_file($temporaryPath) || !is_readable($temporaryPath)) {
             throw new RuntimeException('فایل تصویر بارگذاری‌شده خوانده نشد؛ تصویر قبلی حفظ شد.');
         }
+        clearstatcache(true, $temporaryPath);
         $size = filesize($temporaryPath);
         if (!is_int($size) || $size < 1 || $size > self::MAX_UPLOAD_BYTES) {
             throw new RuntimeException('حجم تصویر باید حداکثر ۵ مگابایت باشد؛ تصویر قبلی حفظ شد.');

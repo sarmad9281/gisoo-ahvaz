@@ -54,8 +54,31 @@ try {
     $pdo->prepare("UPDATE orders SET stock_state='none' WHERE id=?")->execute([$legacy]);
     OrderManagement::changeStatus($legacy,'cancelled'); throwsReceipt(fn()=>OrderManagement::changeStatus($legacy,'processing'));
     $stock->execute([$product]); checkReceipt((int)$stock->fetch()['stock']===3, 'Legacy order changed stock.');
+    // Competing cancellations of the same deducted order may restore it only once.
+    $insert->execute(['RECEIPT-TEST-3',$customer]); $racing=(int)$pdo->lastInsertId(); $orders[]=$racing;
+    $stmt=$pdo->prepare("INSERT INTO order_items(order_id,product_id,product_name,quantity,unit_price_toman,line_total_toman) VALUES(?,?,'Test',1,100,100)"); $stmt->execute([$racing,$product]);
+    unset($stmt,$insert,$get,$stock); Database::$pdo = null; $pdo = null;
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+    if (!is_array($pair)) throw new RuntimeException('Socket pair failed.');
+    $pid = pcntl_fork(); if ($pid < 0) throw new RuntimeException('Fork failed.');
+    if ($pid === 0) {
+        fclose($pair[0]); Database::$pdo = connectionReceipt(); fwrite($pair[1], "ready\n"); fgets($pair[1]);
+        try { OrderManagement::changeStatus($racing,'cancelled'); fwrite($pair[1], "success\n"); }
+        catch (DomainException) { fwrite($pair[1], "rejected\n"); }
+        catch (Throwable $e) { fwrite($pair[1], 'error:' . get_class($e) . "\n"); }
+        fclose($pair[1]); exit(0);
+    }
+    fclose($pair[1]); checkReceipt(fgets($pair[0]) === "ready\n", 'Worker did not start.');
+    $pdo=connectionReceipt(); Database::$pdo=$pdo; fwrite($pair[0], "go\n");
+    try { OrderManagement::changeStatus($racing,'cancelled'); $parentResult='success'; }
+    catch (DomainException) { $parentResult='rejected'; }
+    $childResult=trim((string)fgets($pair[0])); fclose($pair[0]); pcntl_waitpid($pid,$status);
+    checkReceipt(pcntl_wifexited($status) && pcntl_wexitstatus($status)===0 && in_array($childResult,['success','rejected'],true) && $childResult!==$parentResult, 'Concurrent cancellation failed.');
+    $stock=$pdo->prepare('SELECT stock,inventory_version FROM products WHERE id=?'); $stock->execute([$product]); $after=$stock->fetch();
+    checkReceipt((int)$after['stock']===4 && (int)$after['inventory_version']===2, 'Concurrent cancellation restored stock more than once.');
     echo "PASS: receipt storage, payment review, transitions and inventory restoration.\n";
 } finally {
+    if (!$pdo) $pdo = connectionReceipt();
     foreach ($orders as $order) $pdo->prepare('DELETE FROM orders WHERE id=?')->execute([$order]);
     if ($customer) $pdo->prepare('DELETE FROM users WHERE id=?')->execute([$customer]);
     if ($product) $pdo->prepare('DELETE FROM products WHERE id=?')->execute([$product]);
