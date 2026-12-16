@@ -646,11 +646,20 @@ function gitRevParse(rev) {
 }
 
 /**
+ * True when text contains a real git conflict marker (line-anchored at column
+ * 0: `<<<<<<< `, `=======`, `>>>>>>> `). Plain substring checks would match the
+ * test tooling's own marker-detection source in the combined tree.
+ */
+function hasConflictMarkers(text) {
+  return /^<{7} /m.test(text) || /^={7}$/m.test(text) || /^>{7} /m.test(text);
+}
+
+/**
  * Resolve PR #65's and PR #66's src/helpers.php asset() bodies into one file.
  * Returns the resolved content or null when the conflict shape is unexpected.
  */
 function resolveCombinedHelpers(template) {
-  const conflict = /<<<<<<< ([^\n]*)\n([\s\S]*?)=======\n([\s\S]*?)>>>>>>> ([0-9a-f]{40})\n/;
+  const conflict = /^<{7} ([^\n]*)\n([\s\S]*?)^={7}\n([\s\S]*?)^>{7} ([0-9a-f]{40})\n/m;
   const m = template.match(conflict);
   if (!m) return null;
   const ours = m[2];
@@ -712,7 +721,7 @@ function buildCombinedSource(tmpDir) {
   const helpers = path.join(tmpDir, 'src', 'helpers.php');
   if (fs.existsSync(helpers)) {
     const raw = fs.readFileSync(helpers, 'utf8');
-    if (raw.includes('<<<<<<<')) {
+    if (hasConflictMarkers(raw)) {
       const resolved = resolveCombinedHelpers(raw);
       if (resolved === null) {
         info.reason = 'unexpected src/helpers.php conflict shape (resolver would not preserve both PR sides)';
@@ -725,14 +734,16 @@ function buildCombinedSource(tmpDir) {
   // (Artifact::INCLUDED_DIRS excludes deploy/); keep PR #66's versions for the tree.
   for (const rel of ['deploy/deploy.sh', 'deploy/deploy_pull.php']) {
     const file = path.join(tmpDir, rel);
-    if (fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes('<<<<<<<')) {
+    if (fs.existsSync(file) && hasConflictMarkers(fs.readFileSync(file, 'utf8'))) {
       const theirs = gitShow(pr66 + ':' + rel);
       if (theirs !== null) fs.writeFileSync(file, theirs);
     }
   }
-  // No conflict markers may remain anywhere in the combined tree.
+  // No conflict markers may remain anywhere in the combined tree. The check is
+  // line-anchored because the test tooling's own source contains the marker
+  // patterns as strings.
   const leftovers = listFilesRecursive(tmpDir).filter((rel) => {
-    try { const t = fs.readFileSync(path.join(tmpDir, rel), 'utf8'); return t.includes('<<<<<<<') || t.includes('>>>>>>>'); } catch (e) { return false; }
+    try { return hasConflictMarkers(fs.readFileSync(path.join(tmpDir, rel), 'utf8')); } catch (e) { return false; }
   });
   if (leftovers.length) { info.reason = 'conflict markers left in: ' + leftovers.join(', '); return info; }
 

@@ -190,6 +190,18 @@ function buildReleaseDir(string $source, string $releaseDir, string $sha, ?calla
 }
 
 /**
+ * True when text contains a git conflict marker (line-anchored at column 0).
+ * Plain substring checks would match the test tooling's own marker-detection
+ * source, which is part of the combined tree.
+ */
+function hasConflictMarkers(string $text): bool
+{
+    return preg_match('/^<{7} /m', $text) === 1
+        || preg_match('/^={7}$/m', $text) === 1
+        || preg_match('/^>{7} /m', $text) === 1;
+}
+
+/**
  * Build the REAL combined PR #65 + PR #66 source tree from git objects only
  * (test-only; never merges into any branch, never creates/updates refs).
  *
@@ -246,8 +258,8 @@ function buildCombinedSource(string $repo, string $outDir): array
     $helpers = $outDir . '/src/helpers.php';
     if (is_file($helpers)) {
         $raw = (string) file_get_contents($helpers);
-        if (str_contains($raw, '<<<<<<<')) {
-            $conflict = '/<<<<<<< ([^\n]*)\n([\s\S]*?)=======\n([\s\S]*?)>>>>>>> ([0-9a-f]{40})\n/';
+        if (hasConflictMarkers($raw)) {
+            $conflict = '/^<{7} ([^\n]*)\n([\s\S]*?)^={7}\n([\s\S]*?)^>{7} ([0-9a-f]{40})\n/m';
             if (preg_match($conflict, $raw, $m) !== 1
                 || preg_match('/defined\(\'GISOO_RELEASE_SHA\'\)\s*\?\s*\'\/assets\/\'\s*\.\s*\(string\)\s*GISOO_RELEASE_SHA\s*\.\s*\'\/\'\s*:\s*\'\/assets\/\'/', $m[2]) !== 1
                 || preg_match('/\$isProductUpload = str_starts_with\(\$relativePath, \'uploads\/products\/\'\)/', $m[3]) !== 1) {
@@ -267,14 +279,15 @@ function buildCombinedSource(string $repo, string $outDir): array
     // deploy/deploy.sh + deploy_pull.php are not part of release artifacts.
     foreach (['deploy/deploy.sh', 'deploy/deploy_pull.php'] as $rel) {
         $file = $outDir . '/' . $rel;
-        if (is_file($file) && str_contains((string) file_get_contents($file), '<<<<<<<')) {
+        if (is_file($file) && hasConflictMarkers((string) file_get_contents($file))) {
             $show = $run(['show', $pr66 . ':' . $rel]);
             if ($show['code'] === 0) {
                 file_put_contents($file, $show['out']);
             }
         }
     }
-    // No conflict markers may remain anywhere.
+    // No conflict markers may remain anywhere (line-anchored check: the test
+    // tooling's own source contains the marker patterns as strings).
     $leftovers = [];
     $fileCount = 0;
     $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($outDir, FilesystemIterator::SKIP_DOTS));
@@ -284,7 +297,7 @@ function buildCombinedSource(string $repo, string $outDir): array
         }
         $fileCount++;
         $t = (string) @file_get_contents($f->getPathname());
-        if (str_contains($t, '<<<<<<<') || str_contains($t, '>>>>>>>')) {
+        if (hasConflictMarkers($t)) {
             $leftovers[] = substr($f->getPathname(), strlen($outDir) + 1);
         }
     }
