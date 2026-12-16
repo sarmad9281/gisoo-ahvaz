@@ -4,6 +4,7 @@
     <a class="admin-button admin-button--quiet" href="<?= e(url('/admin/products')) ?>">بازگشت</a>
 </header>
 <?php if (is_string($notice ?? null) && $notice !== ''): ?><div class="admin-alert" role="alert"><?= e($notice) ?></div><?php endif; ?>
+<?php if (is_string($successNotice ?? null) && $successNotice !== ''): ?><div class="admin-notice" role="status"><?= e($successNotice) ?></div><?php endif; ?>
 <section class="admin-card">
     <form method="post" enctype="multipart/form-data" action="<?= e(url('/admin/products/save')) ?>">
         <?= admin_csrf_field() ?>

@@ -431,7 +431,7 @@ final class AdminController extends Controller
         try {
             $pdo = Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
             $result = ProductAttribute::add($pdo, (int)$id, $name, $value, (int)$sort);
-            $_SESSION['_admin_notice'] = !empty($result['ok']) ? 'مشخصه افزوده شد.' : ($result['message'] ?? 'ذخیره مشخصه ممکن نشد.');
+            $_SESSION[!empty($result['ok']) ? '_admin_success_notice' : '_admin_notice'] = !empty($result['ok']) ? 'مشخصه افزوده شد.' : ($result['message'] ?? 'ذخیره مشخصه ممکن نشد.');
         } catch (Throwable $e) { error_log('Attribute save failed: '.get_class($e)); $_SESSION['_admin_notice'] = 'ذخیره مشخصه ممکن نشد.'; }
         redirect('/admin/products/' . $id);
     }
@@ -445,7 +445,8 @@ final class AdminController extends Controller
         if (!$id || !$attrId) { http_response_code(404); return; }
         try {
             $pdo = Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
-            $_SESSION['_admin_notice'] = ProductAttribute::delete($pdo, (int)$id, (int)$attrId) ? 'مشخصه حذف شد.' : 'مشخصه یافت نشد.';
+            $deleted = ProductAttribute::delete($pdo, (int)$id, (int)$attrId);
+            $_SESSION[$deleted ? '_admin_success_notice' : '_admin_notice'] = $deleted ? 'مشخصه حذف شد.' : 'مشخصه یافت نشد.';
         } catch (Throwable $e) { error_log('Attribute delete failed: '.get_class($e)); $_SESSION['_admin_notice'] = 'حذف مشخصه ممکن نشد.'; }
         redirect('/admin/products/' . $id);
     }
@@ -464,7 +465,7 @@ final class AdminController extends Controller
             }
             if (($input['use_color_picker'] ?? null) === '1') $input['color_hex'] = $input['picker_color'] ?? '';
             $result = ProductVariant::save($pdo, (int)$id, $input);
-            $_SESSION['_admin_notice'] = !empty($result['ok']) ? 'تنوع ذخیره شد.' : ($result['message'] ?? 'ذخیره تنوع ممکن نشد.');
+            $_SESSION[!empty($result['ok']) ? '_admin_success_notice' : '_admin_notice'] = !empty($result['ok']) ? 'تنوع ذخیره شد.' : ($result['message'] ?? 'ذخیره تنوع ممکن نشد.');
         } catch (Throwable $e) { error_log('Variant save failed: '.get_class($e)); $_SESSION['_admin_notice'] = 'ذخیره تنوع ممکن نشد.'; }
         redirect('/admin/products/' . $id);
     }
@@ -479,7 +480,7 @@ final class AdminController extends Controller
         try {
             $pdo = Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
             $active = ProductVariant::toggleActive($pdo, (int)$id, (int)$variantId);
-            $_SESSION['_admin_notice'] = $active === null ? 'تنوع یافت نشد.' : ($active ? 'تنوع فعال شد.' : 'تنوع غیرفعال شد.');
+            $_SESSION[$active === null ? '_admin_notice' : '_admin_success_notice'] = $active === null ? 'تنوع یافت نشد.' : ($active ? 'تنوع فعال شد.' : 'تنوع غیرفعال شد.');
         } catch (Throwable $e) { error_log('Variant toggle failed: '.get_class($e)); $_SESSION['_admin_notice'] = 'تغییر وضعیت تنوع ممکن نشد.'; }
         redirect('/admin/products/' . $id);
     }
@@ -493,7 +494,8 @@ final class AdminController extends Controller
         if (!$id || !$variantId) { http_response_code(404); return; }
         try {
             $pdo = Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
-            $_SESSION['_admin_notice'] = ProductVariant::delete($pdo, (int)$id, (int)$variantId) ? 'تنوع حذف شد.' : 'تنوع یافت نشد.';
+            $deleted = ProductVariant::delete($pdo, (int)$id, (int)$variantId);
+            $_SESSION[$deleted ? '_admin_success_notice' : '_admin_notice'] = $deleted ? 'تنوع حذف شد.' : 'تنوع یافت نشد.';
         } catch (Throwable $e) { error_log('Variant delete failed: '.get_class($e)); $_SESSION['_admin_notice'] = 'حذف تنوع ممکن نشد.'; }
         redirect('/admin/products/' . $id);
     }
@@ -587,12 +589,13 @@ final class AdminController extends Controller
             $attributeNameSuggestions = ProductAttribute::distinctNames($pdo);
             $categories = $pdo->query('SELECT id,name,parent_id,is_active FROM categories ORDER BY name')->fetchAll();
             $notice = is_string($_SESSION['_admin_notice'] ?? null) ? $_SESSION['_admin_notice'] : null;
-            unset($_SESSION['_admin_notice']);
+            $successNotice = is_string($_SESSION['_admin_success_notice'] ?? null) ? $_SESSION['_admin_success_notice'] : null;
+            unset($_SESSION['_admin_notice'], $_SESSION['_admin_success_notice']);
             $this->renderPage('product-form', [
                 'title' => $row['id'] ? 'ویرایش محصول | پنل مدیریت' : 'محصول جدید | پنل مدیریت',
                 'row' => $row, 'categories' => $categories, 'galleryImages' => $galleryImages, 'error' => null, 'notice' => $notice,
                 'attributes' => $attributes, 'attributeNameSuggestions' => $attributeNameSuggestions,
-                'variants' => $variants, 'hasVariants' => count($variants) > 0, 'successNotice' => $notice,
+                'variants' => $variants, 'hasVariants' => count($variants) > 0, 'successNotice' => $successNotice,
             ]);
         } catch (Throwable $exception) {
             $this->unavailable($exception, 'Admin product form unavailable');

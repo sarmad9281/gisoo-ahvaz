@@ -1327,8 +1327,8 @@ body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) 
 body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .price-now { color:#4E2278; font-size:13.5px; font-weight:900; }
 body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__stock { font-size:10.5px; font-weight:700; color:#9E4A2A; }
 body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .cart-action--card { margin-top:auto; padding-top:8px; }
-body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__body > button { margin-top:auto; }
-body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .cart-action--card .btn, body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__body > button { min-height:38px; padding:6px 8px; border-radius:11px; font-size:11.5px; font-weight:800; }
+body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__body > button, body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__body > a.btn { margin-top:auto; }
+body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .cart-action--card .btn, body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__body > button, body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__body > a.btn { min-height:38px; padding:6px 8px; border-radius:11px; font-size:11.5px; font-weight:800; }
 body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .cart-stepper--card { height:38px; border-radius:11px; }
 @media (min-width:480px) {
     body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-grid { gap:14px; }

@@ -446,7 +446,7 @@
             });
         });
     };
-    const syncProductCartControls = (productId, quantity, stock, variantId = '0') => {
+    const syncProductCartControls = (productId, quantity, stock, variantId = '0', explicitStock = false) => {
         const qty = Math.max(0, Number.parseInt(String(quantity), 10) || 0);
         const parsedStock = Number.parseInt(String(stock), 10);
         $$('[data-variant-picker]').forEach((picker) => {
@@ -455,12 +455,13 @@
             $$('.variant-chip', picker).filter((chip) => String(chip.dataset.variantId || '0') === String(variantId || '0')).forEach((chip) => { chip.dataset.cartQty = String(qty); });
         });
         getProductControls(productId, variantId).forEach((control) => {
-            if (Number.isFinite(parsedStock) && (parsedStock > 0 || variantId !== '0')) {
+            if (Number.isFinite(parsedStock) && (parsedStock > 0 || explicitStock)) {
                 control.dataset.stock = String(Math.min(99, parsedStock));
             }
             const maxQty = Math.max(1, Math.min(99, Number.parseInt(control.dataset.stock || '1', 10) || 1));
             control.dataset.currentQty = String(qty);
-            const outOfStock = String(variantId || '0') !== '0' && parsedStock <= 0;
+            const effectiveStock = Math.max(0, Number.parseInt(control.dataset.stock || '0', 10) || 0);
+            const outOfStock = String(variantId || '0') !== '0' && effectiveStock <= 0;
             const outButton = $('[data-variant-out]', control);
             if (outButton) outButton.hidden = !outOfStock;
             const addForm = $('[data-cart-add-form]', control);
@@ -532,12 +533,15 @@
         if (stockNode) {
             stockNode.classList.toggle('stock--in', stock > 0);
             stockNode.classList.toggle('stock--out', stock <= 0);
-            stockNode.textContent = stock <= 0 ? 'ناموجود' : (stock <= 3 ? `فقط ${persianDigits(stock)} عدد موجود` : 'موجود در انبار');
+            const stockText = $('[data-product-stock-text]', stockNode);
+            if (stockText) stockText.textContent = stock <= 0 ? 'ناموجود' : (stock <= 3 ? `فقط ${persianDigits(stock)} عدد موجود` : 'موجود در انبار');
+            const stockIcon = $('svg', stockNode);
+            if (stockIcon) { stockIcon.hidden = stock <= 0; stockIcon.toggleAttribute('hidden', stock <= 0); }
         }
         const variantId = String(chip.dataset.variantId || '0');
         control.dataset.variantId = variantId;
         $$('input[name="variant_id"]', control).forEach((input) => { input.value = variantId; });
-        syncProductCartControls(control.dataset.productId, chip.dataset.cartQty || '0', stock, variantId);
+        syncProductCartControls(control.dataset.productId, chip.dataset.cartQty || '0', stock, variantId, true);
     }));
 
     document.addEventListener('submit', async (event) => {

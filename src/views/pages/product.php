@@ -73,13 +73,13 @@ $wishlistProductName = (string) $product['name'];
                 <div class="product-info__meta">
                     <?php if ($reviewSummary['count'] > 0): ?><a class="product-info__rating" href="#reviews">★ <?= e(fa_num(number_format($reviewSummary['avg'],1,'.',''))) ?> (<?= e(fa_num($reviewSummary['count'])) ?> دیدگاه)</a><?php endif; ?>
                     <span class="sku">کد کالا: <b dir="ltr"<?= $defaultVariant !== null ? ' data-product-sku' : '' ?>><?= e($defaultVariant !== null ? ($defaultVariant['sku'] ?: '—') : ($product['sku'] ?? '—')) ?></b></span>
-                    <?php if ($stock > 0): ?>
-                        <span class="stock stock--in"<?= $defaultVariant !== null ? ' data-product-stock' : '' ?>>
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-                            <?= $stock <= 3 ? 'فقط ' . e(fa_num($stock)) . ' عدد موجود' : 'موجود در انبار' ?>
+                    <?php if ($stock > 0 || $defaultVariant !== null): ?>
+                        <span class="stock <?= $stock > 0 ? 'stock--in' : 'stock--out' ?>"<?= $defaultVariant !== null ? ' data-product-stock' : '' ?>>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"<?= $stock <= 0 ? ' hidden' : '' ?>><polyline points="20 6 9 17 4 12"/></svg>
+                            <span data-product-stock-text><?= $stock <= 0 ? 'ناموجود' : ($stock <= 3 ? 'فقط ' . e(fa_num($stock)) . ' عدد موجود' : 'موجود در انبار') ?></span>
                         </span>
                     <?php else: ?>
-                        <span class="stock stock--out"<?= $defaultVariant !== null ? ' data-product-stock' : '' ?>>ناموجود</span>
+                        <span class="stock stock--out"><span data-product-stock-text>ناموجود</span></span>
                     <?php endif; ?>
                 </div>
 
