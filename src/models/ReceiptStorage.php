@@ -139,6 +139,10 @@ final class ReceiptStorage
         if (!is_string($dir) || (is_string($doc) && ($dir === $doc || str_starts_with($dir, rtrim($doc, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR))) || !is_writable($dir)) {
             throw new RuntimeException('مسیر امن رسید در دسترس نیست.');
         }
+        // Fail closed even when DOCUMENT_ROOT is unavailable (e.g. CLI or misconfigured hosting).
+        if (preg_match('~(?:^|/)(?:public|public_html)(?:/|$)|(?:^|/)shared/uploads(?:/|$)~', str_replace('\\', '/', $dir)) === 1) {
+            throw new RuntimeException('مسیر رسید نباید در پوشه عمومی یا بارگذاری‌های مشترک باشد.');
+        }
         $uploads = defined('GISOO_SHARED_UPLOADS') ? realpath((string) constant('GISOO_SHARED_UPLOADS')) : false;
         if (is_string($uploads) && ($dir === $uploads || str_starts_with($dir, rtrim($uploads, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR))) {
             throw new RuntimeException('مسیر امن رسید نامعتبر است.');
