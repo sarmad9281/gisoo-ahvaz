@@ -14,5 +14,5 @@
 <section class="admin-card">
     <h2>تنظیمات مجاز</h2>
     <p>در این بخش فقط اطلاعات کارت‌به‌کارت و هزینه‌های ارسال قابل مدیریت است.</p>
-    <nav class="admin-nav"><a class="admin-button" href="<?= e(url('/admin/products')) ?>">مدیریت محصولات و انبار</a><a class="admin-button" href="<?= e(url('/admin/categories')) ?>">مدیریت دسته‌ها</a><a class="admin-button admin-button--quiet" href="<?= e(url('/admin/settings')) ?>">تنظیمات مجاز پرداخت و ارسال</a><a class="admin-button admin-button--quiet" href="<?= e(url('/')) ?>">مشاهده سایت</a></nav>
+    <nav class="admin-nav"><a class="admin-button" href="<?= e(url('/admin/orders')) ?>">مدیریت سفارش‌ها<?= !empty($reviewCount) ? e(' (' . fa_num($reviewCount) . ' منتظر بررسی)') : '' ?></a><a class="admin-button" href="<?= e(url('/admin/products')) ?>">مدیریت محصولات و انبار</a><a class="admin-button" href="<?= e(url('/admin/categories')) ?>">مدیریت دسته‌ها</a><a class="admin-button admin-button--quiet" href="<?= e(url('/admin/settings')) ?>">تنظیمات مجاز پرداخت و ارسال</a><a class="admin-button admin-button--quiet" href="<?= e(url('/')) ?>">مشاهده سایت</a></nav>
 </section>

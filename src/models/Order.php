@@ -193,9 +193,7 @@ final class Order
         );
         $items->execute([':order_id' => (int) $order['id']]);
         $order['items'] = $items->fetchAll();
-        $payment = $pdo->prepare("SELECT `meta_json` FROM `payments` WHERE `order_id` = :id AND `gateway` = 'card_transfer' ORDER BY `id` DESC LIMIT 1");
-        $payment->execute([':id' => (int) $order['id']]);
-        $order['payment_meta_json'] = $payment->fetchColumn();
+        self::attachLatestPayment($pdo, $order);
         return $order;
     }
 
@@ -252,7 +250,66 @@ final class Order
         );
         $items->execute([':order_id' => (int) $order['id']]);
         $order['items'] = $items->fetchAll();
+        self::attachLatestPayment($pdo, $order);
         return $order;
+    }
+
+    private static function attachLatestPayment(PDO $pdo, array &$order): void
+    {
+        $stmt = $pdo->prepare("SELECT `id`, `status`, `receipt_image`, `ref_id`, `meta_json` FROM `payments` WHERE `order_id`=:id AND `gateway`='card_transfer' ORDER BY `id` DESC LIMIT 1");
+        $stmt->execute([':id'=>$order['id']]);
+        $payment = $stmt->fetch() ?: [];
+        foreach (['id'=>'payment_id', 'status'=>'payment_record_status', 'receipt_image'=>'payment_receipt_image', 'ref_id'=>'payment_ref_id', 'meta_json'=>'payment_meta_json'] as $key=>$alias) $order[$alias] = $payment[$key] ?? null;
+    }
+
+    public static function cardDisplayInfo(array $order): array
+    {
+        $empty = ['ready'=>false, 'card_number'=>'', 'card_owner'=>''];
+        if (($order['status'] ?? '') !== 'awaiting_payment' || !in_array($order['payment_status'] ?? '', ['unpaid','rejected'], true)) return $empty;
+        $meta = json_decode((string)($order['payment_meta_json'] ?? ''), true);
+        if (is_array($meta) && array_key_exists('card_number', $meta)) {
+            $number = $meta['card_number']; $owner = $meta['card_owner'] ?? '';
+        } else {
+            $number = Setting::get('card_number', ''); $owner = Setting::get('card_owner', '');
+        }
+        return AdminSettings::cardPairConfigured($number, $owner) ? ['ready'=>true, 'card_number'=>$number, 'card_owner'=>$owner] : $empty;
+    }
+
+    public static function findByIdForAdmin(int $id): ?array
+    {
+        $pdo = Database::connection();
+        if (!$pdo) throw new RuntimeException('Order storage unavailable.');
+        $stmt = $pdo->prepare('SELECT * FROM `orders` WHERE `id`=:id'); $stmt->execute([':id'=>$id]); $order = $stmt->fetch();
+        if (!is_array($order)) return null;
+        $stmt = $pdo->prepare('SELECT * FROM `order_items` WHERE `order_id`=:id ORDER BY `id`'); $stmt->execute([':id'=>$id]);
+        $order['items'] = $stmt->fetchAll(); self::attachLatestPayment($pdo, $order);
+        return $order;
+    }
+
+    public static function reviewCount(): int
+    {
+        $pdo = Database::connection(); if (!$pdo) throw new RuntimeException('Order storage unavailable.');
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM `orders` WHERE `status`='awaiting_payment' AND `payment_status`='pending'");
+        $stmt->execute(); return (int)$stmt->fetchColumn();
+    }
+
+    public static function pageForAdmin(string $filter, string $search, int $page): array
+    {
+        $pdo = Database::connection(); if (!$pdo) throw new RuntimeException('Order storage unavailable.');
+        $filters = ['all'=>'1=1', 'review'=>"o.`status`='awaiting_payment' AND o.`payment_status`='pending'",
+            'awaiting_payment'=>"o.`status`='awaiting_payment' AND o.`payment_status` IN ('unpaid','rejected')",
+            'processing'=>"o.`status`='processing'", 'shipped'=>"o.`status`='shipped'", 'completed'=>"o.`status`='completed'",
+            'cancelled'=>"o.`status` IN ('cancelled','refunded')"];
+        $where = $filters[$filter] ?? $filters['all']; $params = [];
+        if ($search !== '') {
+            $search = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search);
+            $where .= " AND (o.`order_no` LIKE :q1 ESCAPE '!' OR o.`recipient_mobile` LIKE :q2 ESCAPE '!' OR o.`recipient_name` LIKE :q3 ESCAPE '!')";
+            $params = [':q1'=>'%'.$search.'%', ':q2'=>'%'.$search.'%', ':q3'=>'%'.$search.'%'];
+        }
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM `orders` o WHERE ' . $where); $stmt->execute($params);
+        $total = (int)$stmt->fetchColumn(); $pages = max(1, (int)ceil($total / 20)); $page = min(max(1,$page),$pages); $offset = ($page-1)*20;
+        $stmt = $pdo->prepare("SELECT o.*, (SELECT p.`receipt_image` FROM `payments` p WHERE p.`order_id`=o.`id` AND p.`gateway`='card_transfer' ORDER BY p.`id` DESC LIMIT 1) AS `payment_receipt_image` FROM `orders` o WHERE " . $where . ' ORDER BY o.`created_at` DESC,o.`id` DESC LIMIT 20 OFFSET ' . $offset);
+        $stmt->execute($params); return ['items'=>$stmt->fetchAll(), 'page'=>$page, 'pages'=>$pages, 'total'=>$total];
     }
 
     /** Retry only a MySQL duplicate-key violation of uq_orders_order_no. */

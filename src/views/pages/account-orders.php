@@ -1,6 +1,7 @@
 <?php
 /** @var array<string,mixed> $orderPage */
 $currentAccountSection = 'orders';
+$paymentLabels = ['unpaid'=>'در انتظار ارسال رسید','pending'=>'رسید ارسال‌شده · در انتظار بررسی','paid'=>'پرداخت‌شده','rejected'=>'رسید ردشده','refunded'=>'بازپرداخت‌شده'];
 $statusLabels = ['pending'=>'در انتظار بررسی','awaiting_payment'=>'در انتظار پرداخت','processing'=>'در حال آماده‌سازی','shipped'=>'ارسال‌شده','completed'=>'تکمیل‌شده','cancelled'=>'لغوشده','refunded'=>'مرجوع‌شده'];
 ?>
 <section class="account-page container">
@@ -13,7 +14,7 @@ $statusLabels = ['pending'=>'در انتظار بررسی','awaiting_payment'=>'
             <?php foreach ($orderPage['items'] as $order): ?>
                 <article class="account-card account-order-card">
                     <div class="account-order-card__top"><div><span class="account-muted">کد سفارش</span><strong><?= e($order['order_no']) ?></strong></div><span class="account-badge"><?= e($statusLabels[$order['status']] ?? 'در حال بررسی') ?></span></div>
-                    <div class="account-order-card__facts"><span><?= e($order['created_at']) ?></span><span><?= (string) $order['shipping_method'] === 'ahvaz_courier' ? 'پیک اهواز' : 'پست' ?></span><strong><?= e(toman((int) $order['total_toman'])) ?></strong></div>
+                    <p><?= e($paymentLabels[$order['payment_status']] ?? '') ?></p><div class="account-order-card__facts"><span><?= e($order['created_at']) ?></span><span><?= (string) $order['shipping_method'] === 'ahvaz_courier' ? 'پیک اهواز' : 'پست' ?></span><strong><?= e(toman((int) $order['total_toman'])) ?></strong></div>
                     <a class="account-button account-button--small account-button--light" href="<?= e(url('/account/orders/' . (int) $order['id'])) ?>">جزئیات و پیگیری</a>
                 </article>
             <?php endforeach; ?>
