@@ -13,21 +13,20 @@ $catImage = (string) ($category['image'] ?? 'icons/3d/perfume.svg');
 ?>
 <div class="category-page">
     <div class="container">
-        <!-- هدر دسته -->
-        <div class="category-hero reveal">
-            <span class="category-hero__icon">
-                <img src="<?= e(asset($catImage)) ?>" alt="<?= e($category['name']) ?>">
-            </span>
-            <div class="category-hero__text">
-                <nav class="breadcrumb" aria-label="مسیر صفحه">
-                    <a href="<?= e(url('/')) ?>">خانه</a>
-                    <span aria-hidden="true">‹</span>
-                    <span aria-current="page"><?= e($category['name']) ?></span>
-                </nav>
-                <h1 class="category-hero__title"><?= e($category['name']) ?></h1>
-                <p class="category-hero__desc"><?= e($category['description'] ?? '') ?></p>
-            </div>
-        </div>
+        <form class="catalog-search" action="<?= e(url('/')) ?>" method="get" role="search">
+            <label class="visually-hidden" for="catalogSearchInput">جستجو در محصولات</label>
+            <input id="catalogSearchInput" type="search" name="q" placeholder="جستجو در نام محصول یا برند…">
+            <button type="submit" aria-label="اجرای جستجو"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m16.5 16.5 4 4"/></svg></button>
+        </form>
+        <header class="catalog-head">
+            <nav class="breadcrumb" aria-label="مسیر صفحه">
+                <a href="<?= e(url('/')) ?>">خانه</a><span aria-hidden="true">‹</span>
+                <a href="<?= e(url('/categories')) ?>">دسته‌بندی‌ها</a><span aria-hidden="true">‹</span>
+                <span aria-current="page"><?= e($category['name']) ?></span>
+            </nav>
+            <div class="catalog-head__title"><h1><?= e($category['name']) ?></h1><span>(<?= e(fa_num(count($products))) ?> محصول)</span></div>
+            <?php if (!empty($category['description'])): ?><p><?= e($category['description']) ?></p><?php endif; ?>
+        </header>
 
         <!-- نوار مرتب‌سازی -->
         <div class="toolbar reveal">

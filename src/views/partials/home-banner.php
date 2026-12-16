@@ -1,14 +1,20 @@
 <?php if (is_array($banner ?? null) && !empty($banner['image'])):
     try { $safeBannerLink = HomepageAdmin::normalizeInternalLink($banner['link'] ?? null); } catch (DomainException) { $safeBannerLink = null; }
 ?>
-<section class="container" style="max-width:100%;overflow:hidden;margin-top:20px;margin-bottom:20px">
-    <div style="overflow:hidden;border-radius:20px;background:#f3edf9;padding:clamp(10px, 2vw, 18px);max-width:100%">
-        <?php if ($safeBannerLink !== null): ?><a href="<?= e(url($safeBannerLink)) ?>" style="display:block;width:100%;max-width:100%;overflow:hidden;border-radius:14px"><?php else: ?><div style="display:block;width:100%;max-width:100%;overflow:hidden;border-radius:14px"><?php endif; ?>
-        <img src="<?= e(asset((string)$banner['image'])) ?>" alt="<?= e($banner['title'] ?? '') ?>" style="display:block;width:100%;max-width:100%;height:auto;max-height:min(75vh, 720px);object-fit:contain;margin:0 auto;border-radius:14px">
+<section class="container home-banner">
+    <div class="home-banner__card">
+        <?php if ($safeBannerLink !== null): ?><a class="home-banner__media" href="<?= e(url($safeBannerLink)) ?>"><?php else: ?><div class="home-banner__media"><?php endif; ?>
+            <img src="<?= e(asset((string) $banner['image'])) ?>" alt="<?= e($banner['title'] ?? '') ?>" style="object-fit:contain">
         <?php if ($safeBannerLink !== null): ?></a><?php else: ?></div><?php endif; ?>
-        <?php if (!empty($banner['title'])): ?><h2><?= e($banner['title']) ?></h2><?php endif; ?>
-        <?php if (!empty($banner['subtitle'])): ?><p><?= e($banner['subtitle']) ?></p><?php endif; ?>
-        <?php if ($safeBannerLink !== null): ?><a class="home-cta" href="<?= e(url($safeBannerLink)) ?>">مشاهده</a><?php endif; ?>
+        <?php if (!empty($banner['title']) || !empty($banner['subtitle'])): ?>
+            <div class="home-banner__caption">
+                <div class="home-banner__text">
+                    <?php if (!empty($banner['title'])): ?><h2><?= e($banner['title']) ?></h2><?php endif; ?>
+                    <?php if (!empty($banner['subtitle'])): ?><p><?= e($banner['subtitle']) ?></p><?php endif; ?>
+                </div>
+                <?php if ($safeBannerLink !== null): ?><a class="home-cta" href="<?= e(url($safeBannerLink)) ?>">مشاهده</a><?php endif; ?>
+            </div>
+        <?php endif; ?>
     </div>
 </section>
 <?php endif; ?>
