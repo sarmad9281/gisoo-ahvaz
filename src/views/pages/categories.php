@@ -3,6 +3,7 @@
 ?>
 <section class="categories-directory container" aria-labelledby="categoriesTitle">
     <header class="categories-directory__heading">
+        <nav class="breadcrumb" aria-label="مسیر صفحه"><a href="<?= e(url('/')) ?>">خانه</a><span aria-hidden="true">‹</span><span aria-current="page">دسته‌بندی‌ها</span></nav>
         <span class="eyebrow">کشف دنیای گیسو</span>
         <h1 id="categoriesTitle">دسته‌بندی محصولات</h1>
         <p>دسته‌ی دلخواهت را انتخاب کن و محصولات را ببین.</p>

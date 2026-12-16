@@ -12,11 +12,12 @@ $wishlistSaved = $wishlistAuthenticated && Wishlist::contains($wishlistUserId, (
 $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/');
 ?>
 <article class="home-product-card <?= $isDeal ? 'home-product-card--deal' : '' ?>">
-    <a class="home-product-card__image" href="<?= e(url('/product/' . $product['slug'])) ?>" aria-label="<?= e($product['name']) ?>">
+    <a class="home-product-card__image<?= str_ends_with(strtolower($image), '.svg') ? ' home-product-card__image--svg' : '' ?>" href="<?= e(url('/product/' . $product['slug'])) ?>" aria-label="<?= e($product['name']) ?>">
         <img src="<?= e(asset($image)) ?>" alt="<?= e($product['name']) ?>" loading="lazy">
         <?php if ($realDiscountPercent > 0): ?>
-            <span class="home-product-card__discount">٪<?= e(fa_num($realDiscountPercent)) ?> تخفیف</span>
+            <span class="home-product-card__discount"><?= e(fa_num($realDiscountPercent)) ?>٪ تخفیف</span>
         <?php endif; ?>
+        <?php if ($stock === 0): ?><span class="home-product-card__out">ناموجود</span><?php endif; ?>
     </a>
     <?php
     $wishlistProductId = (int) $product['id'];

@@ -9,15 +9,17 @@ $sortOptions = [
 ?>
 <section class="page-shell products-page">
     <div class="container">
-        <nav class="breadcrumb" aria-label="مسیر صفحه">
-            <a href="<?= e(url('/')) ?>">خانه</a>
-            <span aria-hidden="true">‹</span>
-            <span aria-current="page">همه محصولات</span>
-        </nav>
-
-        <header class="page-head products-head">
-            <span class="page-eyebrow">انتخاب کن، بدرخش</span>
-            <h1 class="page-title">همه‌ی محصولات گیسو</h1>
+        <form class="catalog-search" action="<?= e(url('/')) ?>" method="get" role="search">
+            <label class="visually-hidden" for="catalogSearchInput">جستجو در محصولات</label>
+            <input id="catalogSearchInput" type="search" name="q" placeholder="جستجو در نام محصول یا برند…">
+            <button type="submit" aria-label="اجرای جستجو"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m16.5 16.5 4 4"/></svg></button>
+        </form>
+        <header class="catalog-head">
+            <nav class="breadcrumb" aria-label="مسیر صفحه">
+                <a href="<?= e(url('/')) ?>">خانه</a><span aria-hidden="true">‹</span>
+                <span aria-current="page">همه محصولات</span>
+            </nav>
+            <div class="catalog-head__title"><h1>همه‌ی محصولات گیسو</h1><span>(<?= e(fa_num(count($products))) ?> محصول)</span></div>
         </header>
 
         <div class="toolbar">

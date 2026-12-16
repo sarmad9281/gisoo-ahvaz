@@ -14,7 +14,7 @@ $wishlistSaved = $wishlistAuthenticated && Wishlist::contains($wishlistUserId, (
 $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/wishlist');
 ?>
 <article class="product-card reveal">
-    <a class="product-card__media" href="<?= e(url('/product/' . $product['slug'])) ?>" aria-label="<?= e($product['name']) ?>">
+    <a class="product-card__media<?= str_ends_with(strtolower($image), '.svg') ? ' product-card__media--svg' : '' ?>" href="<?= e(url('/product/' . $product['slug'])) ?>" aria-label="<?= e($product['name']) ?>">
         <img src="<?= e(asset($image)) ?>" alt="<?= e($product['name']) ?>" loading="lazy">
         <span class="product-card__badges">
             <?php if ($discount > 0): ?>
