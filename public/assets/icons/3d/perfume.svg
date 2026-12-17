@@ -1,30 +1,3 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="عطر و ادکلن">
-  <defs>
-    <linearGradient id="pBody" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#FBD3E4"/>
-      <stop offset=".5" stop-color="#F28BB8"/>
-      <stop offset="1" stop-color="#D94F8A"/>
-    </linearGradient>
-    <linearGradient id="pCap" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFE9F2"/>
-      <stop offset="1" stop-color="#E8A9C6"/>
-    </linearGradient>
-    <linearGradient id="pGold" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#F6D9A8"/>
-      <stop offset="1" stop-color="#C98F4E"/>
-    </linearGradient>
-    <radialGradient id="pShadow" cx=".5" cy=".5" r=".5">
-      <stop offset="0" stop-color="#E84C88" stop-opacity=".28"/>
-      <stop offset="1" stop-color="#E84C88" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-  <ellipse cx="32" cy="57" rx="20" ry="5" fill="url(#pShadow)"/>
-  <rect x="24" y="8" width="16" height="12" rx="3" fill="url(#pCap)"/>
-  <rect x="24" y="8" width="6" height="12" rx="3" fill="#fff" opacity=".55"/>
-  <rect x="27" y="20" width="10" height="5" fill="url(#pGold)"/>
-  <path d="M18 27c0-2 1.6-3 3.5-3h21c1.9 0 3.5 1 3.5 3v24c0 3-2 5-5 5H23c-3 0-5-2-5-5V27z" fill="url(#pBody)"/>
-  <path d="M23 30c0-1.7 1.3-3 3-3h1.5c-1.2 1-2 2.4-2 4.2V52c0 1 .2 2 .5 2.8h-1c-1.7 0-3-1.3-3-3V30z" fill="#fff" opacity=".45"/>
-  <path d="M40 30c1.2 1.2 2 3 2 5.2V52c0 1.7-1.3 3-3 3h-1.5c.3-.8.5-1.8.5-2.8V35.2c0-2.2-.8-4-2-5.2h4z" fill="#B93A74" opacity=".35"/>
-  <circle cx="32" cy="42" r="4.5" fill="#fff" opacity=".85"/>
-  <path d="M32 39.2l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1z" fill="#E84C88"/>
+  <g fill="none" stroke="#4E2278" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="17" y="22" width="30" height="32" rx="5" fill="#EFE8F7"/><path d="M25 22v-7h14v7M28 15V9h8v6M17 29h30M25 40h14"/><path d="M28 20h8" stroke="#C99352"/></g>
 </svg>

@@ -133,3 +133,27 @@ body.storefront .account-button--light:hover { background:#F2ECF8; }
 body.storefront .account-card { background:#fff; border:1px solid #E8E0F0; border-radius:16px; box-shadow:0 2px 8px rgba(31,24,38,.04); }
 .account-card__icon, .account-shortcut__number { background:#F2ECF8; color:#4E2278; border-radius:12px; }
 .account-order-row:hover { border-color:#C9B5E3; background:#FAF8FC; }
+
+/* Compact account overview */
+.account-nav { padding:4px; gap:4px; border-radius:12px; }
+.account-nav__link { min-height:38px; border-radius:9px; font-size:12px; }
+.account-nav__link.is-active { background:#4E2278; color:#fff; box-shadow:none; }
+.account-welcome__head { display:flex; align-items:center; gap:12px; }
+.account-welcome__head h2 { margin:0; font-size:16px; }
+.account-welcome__head > div { min-width:0; text-align:start; }
+.account-welcome__icon { display:grid; place-items:center; flex:none; width:42px; height:42px; border-radius:10px; background:#F4EFFA; color:#4E2278; }
+.account-welcome__icon svg { width:22px; height:22px; }
+.account-welcome__mobile { display:inline-block; direction:ltr; unicode-bidi:isolate; text-align:right; font-variant-numeric:tabular-nums; }
+.account-welcome .account-actions .account-button { flex:1; min-height:40px; border-radius:10px; box-shadow:none; }
+.account-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.account-stats .account-shortcut { flex-direction:column; align-items:flex-start; gap:8px; padding:14px; }
+.account-stats .account-shortcut > span:last-child { margin:0; color:inherit; font-size:inherit; }
+.account-shortcut__number { font-variant-numeric:tabular-nums; }
+.account-order-row > span.account-status-pill { display:inline-flex; align-self:start; align-items:center; border-radius:999px; padding:4px 9px; font-size:11px; font-weight:800; }
+.account-order-row > span.account-status-pill--warning { background:#FFF4DE; color:#8A4B00; }
+.account-order-row > span.account-status-pill--plum { background:#F2ECF8; color:#4E2278; }
+.account-order-row > span.account-status-pill--info { background:#EAF2FF; color:#1D4ED8; }
+.account-order-row > span.account-status-pill--success { background:#E8F6EE; color:#16653B; }
+.account-order-row > span.account-status-pill--danger { background:#FDECEC; color:#9E2A2A; }
+.account-order-row > .account-order-row__total { border-top:1px solid #F2ECF7; padding-top:8px; margin-top:4px; color:#4E2278; font-variant-numeric:tabular-nums; }
+@media (min-width:600px) { .account-grid { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } .account-grid .account-welcome { grid-column:auto; } }

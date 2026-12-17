@@ -59,15 +59,7 @@
         closeSearch();
     });
 
-    // Shared, frame-throttled depth effect for homepage horizontal product/category rails.
-    const depthRailConfigs = [
-        { rail: $('#categoryRail'), selector: '[data-depth-card]', centerScale: 1.045, edgeScale: 0.94, centerZ: 12, edgeZ: -20, edgeOpacity: 0.88 },
-        { rail: $('.deal-rail'), selector: '.home-product-card', centerScale: 1.045, edgeScale: 0.94, centerZ: 12, edgeZ: -20, edgeOpacity: 0.86 },
-        { rail: $('.newest-rail'), selector: '.home-product-card', centerScale: 1.045, edgeScale: 0.94, centerZ: 12, edgeZ: -20, edgeOpacity: 0.86 },
-    ].filter((config) => config.rail).map((config) => ({
-        ...config,
-        cards: $$(config.selector, config.rail),
-    }));
+    // Respect reduced motion for announcements and story playback.
     const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
     const announcementBar = $('.announcement-bar');
     if (announcementBar && !prefersReducedMotion) {
@@ -75,56 +67,13 @@
         if (announcementHalf) {
             const updateAnnouncementDuration = () => {
                 const halfWidth = announcementHalf.getBoundingClientRect().width;
-                if (halfWidth > 0) announcementBar.style.setProperty('--announcement-duration', `${halfWidth / 90}s`);
+                if (halfWidth > 0) announcementBar.style.setProperty('--announcement-duration', `${halfWidth / 36}s`);
             };
             updateAnnouncementDuration();
             window.addEventListener('resize', updateAnnouncementDuration, { passive: true });
             document.fonts?.ready?.then(updateAnnouncementDuration);
         }
     }
-    if (depthRailConfigs.length && !prefersReducedMotion) {
-        let depthFrame = 0;
-        const updateRailDepth = () => {
-            depthFrame = 0;
-            if (window.matchMedia('(min-width: 900px)').matches) return;
-            const updates = [];
-
-            // Read all geometry first, then write styles, avoiding layout read/write thrashing.
-            depthRailConfigs.forEach((config) => {
-                const railRect = config.rail.getBoundingClientRect();
-                if (railRect.width <= 0) return;
-                const railCenter = railRect.left + railRect.width / 2;
-                const radius = Math.max(railRect.width / 2, 1);
-
-                config.cards.forEach((card) => {
-                    const rect = card.getBoundingClientRect();
-                    const rawOffset = (rect.left + rect.width / 2 - railCenter) / radius;
-                    const offset = Math.max(-1, Math.min(1, rawOffset));
-                    const distance = Math.abs(offset);
-                    updates.push({
-                        card,
-                        scale: (config.centerScale - distance * (config.centerScale - config.edgeScale)).toFixed(3),
-                        z: (config.centerZ - distance * (config.centerZ - config.edgeZ)).toFixed(1),
-                        opacity: (1 - distance * (1 - config.edgeOpacity)).toFixed(3),
-                    });
-                });
-            });
-
-            updates.forEach(({ card, scale, z, opacity }) => {
-                card.style.setProperty('--depth-scale', scale);
-                card.style.setProperty('--depth-z', `${z}px`);
-                card.style.setProperty('--depth-opacity', opacity);
-            });
-        };
-        const scheduleRailDepth = () => {
-            if (!depthFrame) depthFrame = window.requestAnimationFrame(updateRailDepth);
-        };
-
-        depthRailConfigs.forEach(({ rail }) => rail.addEventListener('scroll', scheduleRailDepth, { passive: true }));
-        window.addEventListener('resize', scheduleRailDepth, { passive: true });
-        scheduleRailDepth();
-    }
-
     // Weekend deal countdowns use server-generated Unix timestamps.
     const persianDigits = (value) => String(value).replace(/\d/g, (digit) => '۰۱۲۳۴۵۶۷۸۹'[Number(digit)]);
     const countdowns = $$('[data-countdown]');
@@ -141,11 +90,12 @@
                 if (button) { button.disabled = true; button.textContent = 'تخفیف پایان یافت'; }
                 return;
             }
-            const hours = Math.floor(remaining / 3600);
+            const days = Math.floor(remaining / 86400);
+            const hours = Math.floor((remaining % 86400) / 3600);
             const minutes = Math.floor((remaining % 3600) / 60);
             const seconds = remaining % 60;
             const clock = [hours, minutes, seconds].map((part) => String(part).padStart(2, '0')).join(':');
-            if (output) output.textContent = persianDigits(clock);
+            if (output) output.textContent = days > 0 ? `${persianDigits(days)} روز · \u2066${persianDigits(clock)}\u2069` : `\u2066${persianDigits(clock)}\u2069`;
         });
     };
     if (countdowns.length) {

@@ -17,7 +17,7 @@ $hasMapUrl = preg_match('#^https?://#i', $mapCandidate) === 1 && $mapCandidate !
                     <span>Gisoo</span><small>BEAUTY</small>
                 </a>
                 <h2 class="footer-title">زیبایی، با انتخابی مطمئن</h2>
-                <p class="footer-about"><?= e(setting('shop_about', 'گیسو بیوتی، همراه تو برای انتخاب محصولات زیبایی باکیفیت و خریدی مطمئن.')) ?></p>
+                <p class="footer-about"><?= e(setting('shop_about', 'گیسو بیوتی، فروشگاه آنلاین محصولات زیبایی و مراقبتی با انتخابی مطمئن.')) ?></p>
                 <?php if (isset($supportChannels['instagram'])): ?>
                     <a class="footer-instagram" href="<?= e($supportChannels['instagram']['href']) ?>" target="_blank" rel="noopener noreferrer">
                         <span class="footer-instagram__icon" aria-hidden="true">
@@ -31,12 +31,12 @@ $hasMapUrl = preg_match('#^https?://#i', $mapCandidate) === 1 && $mapCandidate !
             <section>
                 <h2 class="footer-title">دسترسی سریع</h2>
                 <ul class="footer-links">
-                    <li><a href="<?= e(url('/about')) ?>"><img class="footer-links__icon" src="<?= e(asset('icons/3d/about.svg')) ?>" alt="" aria-hidden="true">درباره ما</a></li>
-                    <li><a href="<?= e(url('/contact')) ?>"><img class="footer-links__icon" src="<?= e(asset('icons/3d/support.svg')) ?>" alt="" aria-hidden="true">تماس با ما</a></li>
-                    <li><a href="<?= e(url('/faq')) ?>"><img class="footer-links__icon" src="<?= e(asset('icons/3d/faq.svg')) ?>" alt="" aria-hidden="true">سوالات متداول</a></li>
-                    <li><a href="<?= e(url('/policy/shipping')) ?>"><img class="footer-links__icon" src="<?= e(asset('icons/3d/truck.svg')) ?>" alt="" aria-hidden="true">راهنمای ارسال</a></li>
-                    <li><a href="<?= e(url('/policy/returns')) ?>"><img class="footer-links__icon" src="<?= e(asset('icons/3d/return.svg')) ?>" alt="" aria-hidden="true">بازگشت کالا</a></li>
-                    <li><a href="<?= e(url('/policy/privacy')) ?>"><img class="footer-links__icon" src="<?= e(asset('icons/3d/lock.svg')) ?>" alt="" aria-hidden="true">حریم خصوصی</a></li>
+                    <li><a href="<?= e(url('/about')) ?>"><svg class="footer-links__icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg>درباره ما</a></li>
+                    <li><a href="<?= e(url('/contact')) ?>"><svg class="footer-links__icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v12H8l-4 3zM8 9h8M8 13h5"/></svg>تماس با ما</a></li>
+                    <li><a href="<?= e(url('/faq')) ?>"><svg class="footer-links__icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2m0 3h.01"/></svg>سوالات متداول</a></li>
+                    <li><a href="<?= e(url('/policy/shipping')) ?>"><svg class="footer-links__icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h12v10H3zM15 10h3l3 3v3h-6M7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/></svg>راهنمای ارسال</a></li>
+                    <li><a href="<?= e(url('/policy/returns')) ?>"><svg class="footer-links__icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10a8 8 0 1 1 2 8M4 5v5h5"/></svg>بازگشت کالا</a></li>
+                    <li><a href="<?= e(url('/policy/privacy')) ?>"><svg class="footer-links__icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>حریم خصوصی</a></li>
                 </ul>
             </section>
 
@@ -75,7 +75,7 @@ $hasMapUrl = preg_match('#^https?://#i', $mapCandidate) === 1 && $mapCandidate !
         </div>
 
         <div class="footer-trust-row">
-            <p>خریدی زیبا، با پشتیبانی صمیمی گیسو</p>
+            <p>خرید مطمئن همراه با پشتیبانی گیسو بیوتی</p>
         </div>
         <div class="footer-bottom">
             <span>© <?= e(fa_year()) ?> گیسو بیوتی — تمامی حقوق محفوظ است.</span>

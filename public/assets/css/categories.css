@@ -65,3 +65,20 @@ body.storefront .categories-directory__card:hover { transform:translateY(-2px); 
 @media (min-width:640px) { .categories-directory__grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:15px; } }
 @media (min-width:900px) { .categories-directory__grid { grid-template-columns:repeat(4,minmax(0,1fr)); gap:18px; } }
 @media (min-width:1120px) { .categories-directory__grid { grid-template-columns:repeat(5,minmax(0,1fr)); } }
+
+/* Compact directory, including the odd mobile tile. */
+.categories-directory { padding-bottom:36px; }
+.categories-directory__card { min-height:118px; padding:14px 10px; gap:8px; border-radius:12px; box-shadow:0 1px 4px rgba(31,24,38,.04); }
+.categories-directory__art { width:58px; height:58px; border-radius:12px; background:#F6F2FA; padding:10px; }
+.categories-directory__art img { width:38px; height:38px; object-fit:contain; }
+.categories-directory__art--photo { padding:0; overflow:hidden; }
+.categories-directory__art--photo img { width:100%; height:100%; object-fit:cover; }
+.categories-directory__arrow { display:none; }
+@media (max-width:639px) {
+  .categories-directory__card:last-child:nth-child(odd) { grid-column:1 / -1; flex-direction:row; justify-content:flex-start; text-align:start; min-height:76px; padding:12px 14px; gap:12px; }
+  .categories-directory__card:last-child:nth-child(odd) .categories-directory__art { width:48px; height:48px; flex:none; }
+  .categories-directory__card:last-child:nth-child(odd) .categories-directory__arrow { display:inline-flex; position:static; margin-inline-start:auto; }
+}
+@media (min-width:640px) { .categories-directory__grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media (min-width:900px) { .categories-directory__grid { grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); } }
+body.storefront .categories-directory__card { border-radius:12px; box-shadow:0 1px 4px rgba(31,24,38,.04); }

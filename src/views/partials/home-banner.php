@@ -4,7 +4,7 @@
 <section class="container home-banner">
     <div class="home-banner__card">
         <?php if ($safeBannerLink !== null): ?><a class="home-banner__media" href="<?= e(url($safeBannerLink)) ?>"><?php else: ?><div class="home-banner__media"><?php endif; ?>
-            <img src="<?= e(asset((string) $banner['image'])) ?>" alt="<?= e($banner['title'] ?? '') ?>" style="object-fit:contain">
+            <img src="<?= e(asset((string) $banner['image'])) ?>" alt="<?= e($banner['title'] ?? '') ?>">
         <?php if ($safeBannerLink !== null): ?></a><?php else: ?></div><?php endif; ?>
         <?php if (!empty($banner['title']) || !empty($banner['subtitle'])): ?>
             <div class="home-banner__caption">
