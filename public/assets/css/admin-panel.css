@@ -127,3 +127,6 @@ a.admin-kpi:hover {
   .review-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
   .review-tabs a { display:flex; align-items:center; justify-content:center; text-align:center; min-width:0; }
 }
+
+/* Product form discounted price labels. */
+.admin-label--sale { color: #A32929; }

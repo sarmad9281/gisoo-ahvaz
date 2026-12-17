@@ -186,15 +186,20 @@ const { chromium } = require('playwright');
 
     // Exercise the real product insert and update forms for Phase 4D fields.
     await page.locator('input[name="name"]').fill('Phase 4D CI product');
-    await page.locator('input[name="sku"]').fill('PHASE4D-CI-UNIQUE');
+    assert.equal(await page.locator('input[name="sku"]').getAttribute('required'), null);
+    assert.equal(await page.locator('input[name="sku"]').inputValue(), '');
+    assert.equal(await page.locator('label.admin-label--sale').first().innerText(), 'قیمت تخفیف‌خورده (اختیاری)');
     await page.locator('select[name="category_id"]').selectOption('1');
     await page.locator('input[name="price_toman"]').fill('10000');
     await page.locator('input[name="stock"]').fill('2');
     await page.locator('textarea[name="short_description"]').fill('توضیح کوتاه اولیه');
     await page.locator('input[name="is_featured"]').check();
     await Promise.all([page.waitForURL(`${base}/admin/products`), page.locator('button[name="image_action"][value="keep"]').click()]);
-    const newRow = page.locator('tr').filter({ hasText: 'PHASE4D-CI-UNIQUE' });
+    const newRow = page.locator('tr').filter({ hasText: 'Phase 4D CI product' });
     await newRow.locator('a').click();
+    const generatedSku = await page.locator('input[name="sku"]').inputValue();
+    assert.match(generatedSku, /^GS[0-9A-F]{8}$/);
+    assert.notEqual(await page.locator('input[name="sku"]').getAttribute('required'), null);
     assert.equal(await page.locator('textarea[name="short_description"]').inputValue(), 'توضیح کوتاه اولیه');
     assert.ok(await page.locator('input[name="is_featured"]').isChecked());
     await page.locator('textarea[name="short_description"]').fill('توضیح کوتاه ویرایش‌شده');
@@ -204,6 +209,28 @@ const { chromium } = require('playwright');
     await page.goto(phase4dUrl, { waitUntil: 'networkidle' });
     assert.equal(await page.locator('textarea[name="short_description"]').inputValue(), 'توضیح کوتاه ویرایش‌شده');
     assert.equal(await page.locator('input[name="is_featured"]').isChecked(), false);
+    assert.equal(await page.locator('input[name="sku"]').inputValue(), generatedSku, 'Edit must retain the generated SKU.');
+    const addVariant = page.locator('details').filter({ has: page.locator('summary', { hasText: 'افزودن تنوع جدید' }) });
+    await addVariant.locator('summary').click();
+    const guide = addVariant.locator('[data-variant-guide]');
+    assert.equal(await guide.locator('[name="variant_option_name"]').inputValue(), 'حجم');
+    assert.equal(await guide.locator('[name="variant_unit"]').inputValue(), 'میلی‌لیتر');
+    assert.equal(await guide.locator('[data-variant-unit-row]').isVisible(), true);
+    await guide.locator('[name="variant_option_name"]').selectOption('رنگ');
+    assert.equal(await guide.locator('[data-variant-unit-row]').isVisible(), false);
+    await guide.locator('[name="variant_option_name"]').selectOption('حجم');
+    await guide.locator('[name="variant_label"]').fill('50');
+    await addVariant.locator('[name="variant_price_toman"]').fill('10000');
+    await addVariant.locator('[name="variant_stock"]').fill('2');
+    await Promise.all([page.waitForURL(phase4dUrl), addVariant.getByRole('button', { name: 'افزودن این گزینه' }).click()]);
+    assert.match(await page.locator('body').innerText(), /حجم: 50 میلی‌لیتر/);
+    const editVariant = page.locator('.admin-variant-row').filter({ hasText: 'حجم: 50 میلی‌لیتر' });
+    await editVariant.locator('summary').click();
+    assert.equal(await editVariant.locator('[name="variant_label"]').inputValue(), '50');
+    assert.equal(await editVariant.locator('[name="variant_unit"]').inputValue(), 'میلی‌لیتر');
+    await Promise.all([page.waitForURL(phase4dUrl), editVariant.getByRole('button', { name: 'ذخیره تنوع' }).click()]);
+    assert.match(await page.locator('body').innerText(), /حجم: 50 میلی‌لیتر/);
+
 
     const productEditUrl = `${base}/admin/products/1`;
     const uploadFixture = key => {

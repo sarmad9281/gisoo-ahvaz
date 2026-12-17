@@ -22,7 +22,7 @@
             <?php endforeach; ?>
         </select>
         <div class="admin-grid"><div><label class="admin-label">SKU یکتا</label>
-        <input required maxlength="80" class="admin-input admin-input--ltr" name="sku" value="<?= e($row['sku']) ?>">
+        <input <?= $editing ? 'required' : 'placeholder="خودکار ساخته می‌شود"' ?> maxlength="80" class="admin-input admin-input--ltr" name="sku" value="<?= e($row['sku']) ?>">
         </div><div><label class="admin-label">برند</label>
         <input maxlength="160" class="admin-input" name="brand" value="<?= e($row['brand'] ?? '') ?>">
         </div></div><label class="admin-label">توضیح کوتاه</label>
@@ -32,7 +32,7 @@
         <?php if (!empty($hasVariants)): ?><p class="admin-hint">قیمت و موجودی این محصول به‌طور خودکار از تنوع‌های فعال محاسبه می‌شود.</p><?php endif; ?>
         <div class="admin-grid">
             <div><label class="admin-label">قیمت (تومان)</label><input required type="number" min="0" class="admin-input" name="price_toman" value="<?= e($row['price_toman']) ?>"></div>
-            <div><label class="admin-label">قیمت فروش (اختیاری)</label><input type="number" min="0" class="admin-input" name="sale_price_toman" value="<?= e($row['sale_price_toman'] ?? '') ?>"></div>
+            <div><label class="admin-label admin-label--sale">قیمت تخفیف‌خورده (اختیاری)</label><input type="number" min="0" class="admin-input" name="sale_price_toman" value="<?= e($row['sale_price_toman'] ?? '') ?>"></div>
             <div><label class="admin-label">موجودی</label><input required type="number" min="0" class="admin-input" name="stock" value="<?= (int) $row['stock'] ?>"></div>
         </div>
         <label class="admin-label"><input type="checkbox" name="is_active" value="1" <?= (int) $row['is_active'] ? 'checked' : '' ?>> محصول فعال</label>
@@ -79,16 +79,36 @@
 <?php
 $variantFields = static function (array $variant): void {
     $id = (int) ($variant['id'] ?? 0);
+    $types = ['حجم', 'سایز', 'رنگ', 'رایحه', 'نوع پوست'];
+    $type = (string)($variant['option_name'] ?? 'حجم');
+    $value = (string)($variant['label'] ?? '');
+    $unit = $type === 'حجم' ? 'میلی‌لیتر' : 'بدون واحد';
+    $foundUnit = false;
+    foreach (['میلی‌لیتر', 'لیتر', 'سانتی‌متر', 'عدد'] as $suffix) {
+        if (($type === 'حجم' && in_array($suffix, ['میلی‌لیتر', 'لیتر'], true) || $type === 'سایز' && in_array($suffix, ['سانتی‌متر', 'عدد'], true)) && str_ends_with($value, ' ' . $suffix)) {
+            $value = substr($value, 0, -strlen(' ' . $suffix)); $unit = $suffix; $foundUnit = true; break;
+        }
+    }
+    if ($id && $type === 'حجم' && !$foundUnit) $unit = '__original';
     ?>
     <input type="hidden" name="variant_id" value="<?= $id ?>">
-    <label class="admin-label">نام ویژگی تنوع<input class="admin-input" name="variant_option_name" maxlength="80" required value="<?= e($variant['option_name'] ?? 'رنگ') ?>"></label>
-    <label class="admin-label">عنوان گزینه<input class="admin-input" name="variant_label" maxlength="120" required value="<?= e($variant['label'] ?? '') ?>"></label>
+    <div data-variant-guide>
+    <label class="admin-label">نوع تنوع<select class="admin-input" name="variant_option_name" data-variant-type>
+        <?php foreach ($types as $item): ?><option value="<?= e($item) ?>" <?= $type === $item ? 'selected' : '' ?>><?= e($item) ?></option><?php endforeach; ?>
+        <?php if (!in_array($type, $types, true)): ?><option value="<?= e($type) ?>" selected>سایر: <?= e($type) ?></option><?php endif; ?>
+    </select></label>
+    <label class="admin-label" data-variant-unit-row <?= in_array($type, ['حجم', 'سایز'], true) ? '' : 'hidden' ?>>واحد<select class="admin-input" name="variant_unit" data-variant-unit>
+        <?php if ($unit === '__original'): ?><option value="__original" selected>مقدار قبلی بدون واحد</option><?php endif; ?>
+        <?php foreach (['میلی‌لیتر', 'لیتر', 'بدون واحد', 'سانتی‌متر', 'عدد'] as $item): ?><option value="<?= e($item) ?>" <?= $unit === $item ? 'selected' : '' ?>><?= e($item) ?></option><?php endforeach; ?>
+    </select></label>
+    <label class="admin-label">مقدار یا عنوان گزینه<input class="admin-input" name="variant_label" maxlength="<?= $id && preg_match_all('/./us', $value) > 40 ? 120 : 40 ?>" required value="<?= e($value) ?>"></label>
+    </div>
     <label class="admin-label">کد رنگ (اختیاری)<input class="admin-input admin-input--ltr" name="variant_color_hex" maxlength="7" pattern="#[0-9A-Fa-f]{6}" placeholder="#RRGGBB" value="<?= e($variant['color_hex'] ?? '') ?>"></label>
     <label class="admin-label"><input type="checkbox" name="use_color_picker" value="1"> استفاده از انتخابگر رنگ <input type="color" name="picker_color" value="<?= e(preg_match('/^#[0-9A-Fa-f]{6}$/D', (string)($variant['color_hex'] ?? '')) ? $variant['color_hex'] : '#000000') ?>"></label>
     <label class="admin-label">SKU (اختیاری)<input class="admin-input admin-input--ltr" name="variant_sku" maxlength="80" value="<?= e($variant['sku'] ?? '') ?>"></label>
     <div class="admin-grid">
         <label class="admin-label">قیمت (تومان)<input class="admin-input" type="number" name="variant_price_toman" min="0" required value="<?= e($variant['price_toman'] ?? '') ?>"></label>
-        <label class="admin-label">قیمت فروش (اختیاری)<input class="admin-input" type="number" name="variant_sale_price_toman" min="0" value="<?= e($variant['sale_price_toman'] ?? '') ?>"></label>
+        <label class="admin-label admin-label--sale">قیمت تخفیف‌خورده (اختیاری)<input class="admin-input" type="number" name="variant_sale_price_toman" min="0" value="<?= e($variant['sale_price_toman'] ?? '') ?>"></label>
         <label class="admin-label">موجودی<input class="admin-input" type="number" name="variant_stock" min="0" required value="<?= e($variant['stock'] ?? 0) ?>"></label>
         <label class="admin-label">ترتیب نمایش<input class="admin-input" type="number" name="variant_sort_order" value="<?= e($variant['sort_order'] ?? 0) ?>"></label>
     </div>
@@ -102,7 +122,7 @@ $variantFields = static function (array $variant): void {
         <?php foreach ($variants as $variant): ?>
             <div class="admin-variant-row">
                 <p><?php if (preg_match('/^#[0-9A-Fa-f]{6}$/D', (string)($variant['color_hex'] ?? ''))): ?><span aria-hidden="true" style="display:inline-block;width:16px;height:16px;border:1px solid #888;border-radius:50%;background:<?= e($variant['color_hex']) ?>"></span> <?php endif; ?>
-                    <strong><?= e($variant['option_name']) ?>: <?= e($variant['label']) ?></strong> · SKU: <?= e($variant['sku'] ?? '—') ?> · قیمت: <?= e(toman((int)$variant['price_toman'])) ?> · قیمت فروش: <?= $variant['sale_price_toman'] === null ? '—' : e(toman((int)$variant['sale_price_toman'])) ?> · موجودی: <?= e(fa_num((int)$variant['stock'])) ?> · <?= (int)$variant['is_active'] ? 'فعال' : 'غیرفعال' ?>
+                    <strong><?= e($variant['option_name']) ?>: <?= e($variant['label']) ?></strong> · SKU: <?= e($variant['sku'] ?? '—') ?> · قیمت: <?= e(toman((int)$variant['price_toman'])) ?> · تخفیف‌خورده: <?= $variant['sale_price_toman'] === null ? '—' : e(toman((int)$variant['sale_price_toman'])) ?> · موجودی: <?= e(fa_num((int)$variant['stock'])) ?> · <?= (int)$variant['is_active'] ? 'فعال' : 'غیرفعال' ?>
                 </p>
                 <details class="admin-accordion"><summary>ویرایش</summary><form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/variants/save')) ?>"><?= admin_csrf_field() ?><?php $variantFields($variant); ?><button class="admin-button" type="submit">ذخیره تنوع</button></form></details>
                 <div class="admin-actions">
@@ -111,7 +131,7 @@ $variantFields = static function (array $variant): void {
                 </div>
             </div>
         <?php endforeach; ?>
-        <details class="admin-accordion"><summary>افزودن تنوع جدید</summary><form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/variants/save')) ?>"><?= admin_csrf_field() ?><?php $variantFields([]); ?><button class="admin-button" type="submit">افزودن تنوع</button></form></details>
+        <details class="admin-accordion"><summary>افزودن تنوع جدید</summary><form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/variants/save')) ?>"><?= admin_csrf_field() ?><?php $variantFields([]); ?><button class="admin-button" type="submit">افزودن این گزینه</button></form></details>
     <?php endif; ?>
 </section>
 <section class="admin-card">
