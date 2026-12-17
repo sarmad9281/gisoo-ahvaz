@@ -29,8 +29,11 @@ const { chromium } = require('playwright');
       assert.match(await palettePage.locator('.announcement-bar').evaluate(el => getComputedStyle(el).backgroundImage), /rgb\(232, 212, 176\).*rgb\(201, 163, 106\)/, 'Announcement remains champagne gold.');
       const card = palettePage.locator('.home-product-card').first();
       if (await card.count()) assert.equal(await card.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)', 'Product cards must remain white.');
+      if (await card.count()) { assert.equal(await card.locator('.home-product-card__image').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)'); assert.equal(await card.locator('.home-product-card__image img').evaluate(el => getComputedStyle(el).objectFit), 'contain'); }
       await palettePage.goto(productUrl, { waitUntil: 'networkidle' });
       assert.equal(await palettePage.locator('form.add-to-cart button[type="submit"]').first().evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(126, 79, 184)', 'Add-to-cart stays lilac.');
+      assert.equal(await palettePage.locator('.product-gallery__main').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
+      assert.equal(await palettePage.locator('.product-gallery__main > img').evaluate(el => getComputedStyle(el).objectFit), 'contain');
       assert.ok(await palettePage.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Storefront must not overflow horizontally.');
     }
     // Footer credit has its own validated settings, not the shop support contacts.
@@ -350,10 +353,14 @@ const { chromium } = require('playwright');
     await page.locator('input[name="gallery_image"]').setInputFiles(uploadFixture('PHASE4B_TEST_PNG'));
     await Promise.all([page.waitForURL(productEditUrl), page.locator('form[action$="/gallery/add"] button').click()]);
     assert.equal(await page.locator('form[action$="/delete"]').count(), galleryCount + 1);
+    const addedGalleryUrl = await page.locator('.admin-gallery-grid img').last().getAttribute('src');
+    const managedDiskPath = url => require('node:path').join(__dirname, '../../public', new URL(url, base).pathname);
+    assert.ok(fs.existsSync(managedDiskPath(addedGalleryUrl)));
     const galleryDialog = page.waitForEvent('dialog').then(dialog => dialog.accept());
     await Promise.all([page.waitForURL(productEditUrl), page.locator('form[action$="/delete"]').last().locator('button').click()]);
     await galleryDialog;
     assert.equal(await page.locator('form[action$="/delete"]').count(), galleryCount);
+    assert.equal(fs.existsSync(managedDiskPath(addedGalleryUrl)), false, 'Deleted gallery file must be removed from disk.');
 
 
     await page.locator('input[name="main_image"]').setInputFiles(uploadFixture('PHASE4B_TEST_BAD_IMAGE'));
@@ -374,17 +381,18 @@ const { chromium } = require('playwright');
 
     await page.locator('input[name="main_image"]').setInputFiles(uploadFixture('PHASE4B_TEST_WEBP'));
     await Promise.all([page.waitForURL(`${base}/admin/products`), page.locator('button[name="image_action"][value="keep"]').click()]);
-    assert.match(await page.locator('body').innerText(), /فایل قدیمی برای جلوگیری از حذف اشتراکی در storage حفظ شده است/);
+    assert.equal(fs.existsSync(managedDiskPath(managedImageUrl)), false, 'Replaced unreferenced file must be removed from disk.');
     await page.goto(productEditUrl, { waitUntil: 'networkidle' });
     const replacedWebpUrl = await page.locator('img[alt="ادکلن زنانه لانکوم لا وی است بل"]').first().getAttribute('src');
     assert.notEqual(replacedWebpUrl, managedImageUrl, 'Valid WebP replacement must atomically replace the cover.');
     await page.goto(productUrl, { waitUntil: 'networkidle' });
     assert.equal(await page.locator('.product-gallery__thumbs .product-gallery__thumb').count(), 2, 'Replacing the cover must preserve the secondary gallery image.');
-    assert.equal((await page.request.get(new URL(managedImageUrl, base).href)).status(), 200, 'A replaced managed image is retained as an orphan until safe GC exists.');
+    assert.equal(fs.existsSync(managedDiskPath(managedImageUrl)), false);
     await page.goto(productEditUrl, { waitUntil: 'networkidle' });
     const deleteDialog = page.waitForEvent('dialog').then(dialog => dialog.accept());
     await Promise.all([page.waitForURL(`${base}/admin/products`), page.locator('button[name="image_action"][value="delete"]').click()]);
     await deleteDialog;
+    assert.equal(fs.existsSync(managedDiskPath(replacedWebpUrl)), false, 'Deleted cover file must be removed from disk.');
     await page.goto(productEditUrl, { waitUntil: 'networkidle' });
     const galleryFallbackUrl = await page.locator('img[alt="ادکلن زنانه لانکوم لا وی است بل"]').first().getAttribute('src');
     assert.ok(new URL(galleryFallbackUrl, base).pathname.endsWith('/assets/icons/3d/sparkle.svg'), 'Deleting the cover must leave the secondary gallery image intact.');

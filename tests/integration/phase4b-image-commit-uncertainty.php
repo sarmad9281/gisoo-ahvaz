@@ -58,38 +58,55 @@ try{
     $pdo->beginTransaction();
     $update->execute([':new'=>$confirmedPath,':id'=>$imageId]);
     $confirmed=new ProductImageWriteTransaction();$confirmed->commit($pdo);
-    ensureImageCommit(is_file(ProductImageStorage::storageDirectory().'/'.basename($oldPath))&&!ProductImageStorage::deleteManagedIfUnreferenced($pdo,$oldPath),'Replaced unreferenced image must remain as an orphan for conservative GC.');
-    ensureImageCommit(!ProductImageStorage::deleteManagedIfUnreferenced($pdo,$ambiguousPath),'An image with another DB reference must not be unlinked.');
-    ensureImageCommit(is_file(ProductImageStorage::storageDirectory().'/'.basename($ambiguousPath)),'Shared image file was deleted.');
+    ensureImageCommit(ProductImageStorage::deleteManagedIfUnreferenced($pdo,$oldPath),'Unreferenced old image should be removed.');
+    ensureImageCommit(!is_file(ProductImageStorage::storageDirectory().'/'.basename($oldPath)),'Old orphan file still exists.');
+    ensureImageCommit(!ProductImageStorage::deleteManagedIfUnreferenced($pdo,$ambiguousPath),'Shared image must remain.');
+    ensureImageCommit(is_file(ProductImageStorage::storageDirectory().'/'.basename($ambiguousPath)),'Shared image was deleted.');
     $pdo->prepare('DELETE FROM product_images WHERE product_id=:product AND path=:path')->execute([':product'=>$productIds['B'],':path'=>$ambiguousPath]);
-    ensureImageCommit(!ProductImageStorage::deleteManagedIfUnreferenced($pdo,$ambiguousPath),'Shared-reference cleanup must conservatively retain the old image.');
-    ensureImageCommit(is_file(ProductImageStorage::storageDirectory().'/'.basename($ambiguousPath)),'Shared old image was deleted.');
-    ensureImageCommit(!ProductImageStorage::deleteManagedIfUnreferenced($pdo,$ambiguousPath),'Even an unreferenced old image must remain until a safe GC protocol exists.');
-    ensureImageCommit(is_file(ProductImageStorage::storageDirectory().'/'.basename($ambiguousPath)),'Conservative cleanup removed an orphan file.');
+    // A banner reference also protects a product image.
+    $banner=$pdo->prepare("INSERT INTO banners(title,image,position,is_active,sort_order) VALUES('GC test',?,'hero',1,0)"); $banner->execute([$ambiguousPath]); $bannerId=(int)$pdo->lastInsertId();
+    ensureImageCommit(!ProductImageStorage::deleteManagedIfUnreferenced($pdo,$ambiguousPath),'Banner reference must protect file.');
+    $pdo->prepare('DELETE FROM banners WHERE id=?')->execute([$bannerId]);
+    ensureImageCommit(ProductImageStorage::deleteManagedIfUnreferenced($pdo,$ambiguousPath),'Last reference removed: file should be deleted.');
+    ensureImageCommit(!is_file(ProductImageStorage::storageDirectory().'/'.basename($ambiguousPath)),'Last-reference file remains.');
+    ensureImageCommit(!ProductImageStorage::deleteManagedIfUnreferenced($pdo,'icons/3d/phone.svg'),'Non-managed files must be rejected.');
 
-    // Two independent connections released from a barrier race a new DB
-    // reference with the cleanup request. The conservative cleanup never unlinks.
-    if(!function_exists('pcntl_fork')||!function_exists('stream_socket_pair'))throw new RuntimeException('pcntl and sockets are required for image reference race test.');
-    // Do not carry live PDO sockets across fork; each worker must use its own
-    // independent database connection.
-    $insertImage=null;$update=null;$check=null;$fresh=null;$pdo=null;
+    // Writers that acquire the reference lock cannot publish a file after GC.
+    ProductImageStorage::lockReferences($pdo);
+    try { try { ProductImageStorage::assertManagedExists($ambiguousPath); throw new LogicException('Missing managed path accepted.'); } catch (DomainException) {} }
+    finally { ProductImageStorage::unlockReferences($pdo); }
+
+    // A cooperative concurrent publisher is blocked through unlink and must
+    // re-check the file after obtaining the same lock before it can insert.
+    if (!function_exists('pcntl_fork') || !function_exists('stream_socket_pair')) throw new RuntimeException('pcntl and sockets required.');
+    $racePath=$makeManaged();
+    $insertImage=null; $update=null; $pdo=null;
     $pair=stream_socket_pair(STREAM_PF_UNIX,STREAM_SOCK_STREAM,STREAM_IPPROTO_IP);
-    if(!is_array($pair))throw new RuntimeException('Could not create image reference race barrier.');
-    $pid=pcntl_fork();if($pid===-1)throw new RuntimeException('Could not fork image reference writer.');
-    if($pid===0){
+    if (!is_array($pair)) throw new RuntimeException('Socket pair unavailable.');
+    $pid=pcntl_fork(); if ($pid === -1) throw new RuntimeException('Fork failed.');
+    if ($pid === 0) {
         fclose($pair[0]);
-        try{$writer=$connect();fwrite($pair[1],"READY\n");fflush($pair[1]);if(trim((string)fgets($pair[1]))!=='GO')throw new RuntimeException('Image race barrier was not released.');
-            $writer->beginTransaction();$writerInsert=$writer->prepare('INSERT INTO product_images(product_id,path,alt,sort_order) VALUES(:product,:path,:alt,0)');$writerInsert->execute([':product'=>$productIds['B'],':path'=>$ambiguousPath,':alt'=>'concurrent reference']);$writer->commit();fwrite($pair[1],"INSERTED\n");fflush($pair[1]);exit(0);
-        }catch(Throwable $exception){fwrite($pair[1],"ERROR:".get_class($exception)."\n");fflush($pair[1]);exit(1);}
+        try {
+            $writer=$connect(); fwrite($pair[1],"READY\n"); fflush($pair[1]); fgets($pair[1]);
+            ProductImageStorage::lockReferences($writer);
+            try {
+                ProductImageStorage::assertManagedExists($racePath);
+                fwrite($pair[1],"UNSAFE\n");
+            } catch (DomainException) { fwrite($pair[1],"MISSING\n"); }
+            finally { ProductImageStorage::unlockReferences($writer); }
+            fclose($pair[1]); exit(0);
+        } catch (Throwable $e) { fwrite($pair[1],"ERROR\n"); exit(1); }
     }
-    fclose($pair[1]);$pdo=$connect();$update=$pdo->prepare('UPDATE product_images SET path=:new WHERE id=:id');
-    $ready=trim((string)fgets($pair[0]));if($ready!=='READY')throw new RuntimeException('Image reference writer did not reach barrier.');
-    fwrite($pair[0],"GO\n");fflush($pair[0]);
-    ensureImageCommit(!ProductImageStorage::deleteManagedIfUnreferenced($pdo,$ambiguousPath),'Concurrent image cleanup must retain the path.');
-    $writerOutcome=trim((string)fgets($pair[0]));fclose($pair[0]);pcntl_waitpid($pid,$workerStatus);
-    ensureImageCommit($writerOutcome==='INSERTED'&&pcntl_wifexited($workerStatus)&&pcntl_wexitstatus($workerStatus)===0,'Independent connection did not commit the concurrent image reference.');
-    $fresh=$connect();$referenceCount=$fresh->prepare('SELECT COUNT(*) FROM product_images WHERE path=:path');$referenceCount->execute([':path'=>$ambiguousPath]);
-    ensureImageCommit((int)$referenceCount->fetchColumn()===1&&is_file(ProductImageStorage::storageDirectory().'/'.basename($ambiguousPath)),'Concurrent reference points to a missing image file.');$fresh=null;
+    fclose($pair[1]); $pdo=$connect();
+    ensureImageCommit(trim((string)fgets($pair[0]))==='READY','Writer not ready.');
+    ProductImageStorage::lockReferences($pdo);
+    try {
+        fwrite($pair[0],"GO\n"); fflush($pair[0]);
+        ensureImageCommit(ProductImageStorage::deleteManagedIfUnreferenced($pdo,$racePath),'GC race fixture not removed.');
+    } finally { ProductImageStorage::unlockReferences($pdo); }
+    $raceResult=trim((string)fgets($pair[0])); fclose($pair[0]); pcntl_waitpid($pid,$workerStatus);
+    ensureImageCommit($raceResult==='MISSING' && pcntl_wifexited($workerStatus) && pcntl_wexitstatus($workerStatus)===0,'Writer published a deleted image.');
+    $update=$pdo->prepare('UPDATE product_images SET path=:new WHERE id=:id');
 
     // A definite DB-side failure before COMMIT: rollback is acknowledged and the staged file is removed.
     $pdo->beginTransaction();$update->execute([':new'=>$rollbackPath,':id'=>$imageId]);

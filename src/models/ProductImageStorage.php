@@ -180,17 +180,48 @@ final class ProductImageStorage
         throw new RuntimeException('پوشه پایدار و قابل‌نوشتن uploads در دسترس نیست؛ تصویر قبلی حفظ شد.');
     }
 
-    /**
-     * Conservative compatibility shim: a COUNT followed by unlink is racy with
-     * concurrent image-reference writers. Retain files until a separately
-     * designed, auditable GC can prove a safe global reference protocol.
-     */
+    // All application writers of image references must hold this MySQL advisory
+    // lock through commit and GC. External importers must follow the same protocol.
+    private const REFERENCE_LOCK = 'gisoo_product_image_references_v1';
+
+    public static function lockReferences(PDO $pdo): void
+    {
+        $stmt = $pdo->prepare('SELECT GET_LOCK(?, 10)');
+        $stmt->execute([self::REFERENCE_LOCK]);
+        if ((int)$stmt->fetchColumn() !== 1) throw new RuntimeException('Image reference lock unavailable.');
+    }
+
+    public static function unlockReferences(PDO $pdo): void
+    {
+        try { $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)'); $stmt->execute([self::REFERENCE_LOCK]); } catch (Throwable $e) { error_log('Image reference lock release failed: ' . get_class($e)); }
+    }
+
+    /** Call while holding the reference lock, before publishing a managed path. */
+    public static function assertManagedExists(string $path): void
+    {
+        if (preg_match('#^uploads/products/[a-f0-9]{64}\.jpg$#D', $path) === 1
+            && !is_file(self::storageDirectory() . DIRECTORY_SEPARATOR . basename($path))) {
+            throw new DomainException('فایل تصویر دیگر وجود ندارد؛ دوباره بارگذاری کنید.');
+        }
+    }
+
+    /** After confirmed commit only. Check all image reference tables while writers are excluded. */
     public static function deleteManagedIfUnreferenced(PDO $pdo, string $relativePath): bool
     {
-        if (preg_match('#^uploads/products/[a-f0-9]{64}\\.jpg$#D', $relativePath) !== 1) {
+        if (preg_match('#^uploads/products/[a-f0-9]{64}\.jpg$#D', $relativePath) !== 1 || $pdo->inTransaction()) return false;
+        $locked = false;
+        try {
+            self::lockReferences($pdo); $locked = true;
+            foreach (['product_images'=>'path', 'categories'=>'image', 'banners'=>'image', 'homepage_highlights'=>'cover_image', 'homepage_stories'=>'image_path'] as $table => $column) {
+                $stmt = $pdo->prepare("SELECT 1 FROM `$table` WHERE `$column` = ? LIMIT 1");
+                $stmt->execute([$relativePath]);
+                if ($stmt->fetchColumn() !== false) return false;
+            }
+            return self::deleteManaged($relativePath);
+        } catch (Throwable $e) {
+            error_log('Image cleanup skipped: ' . get_class($e));
             return false;
-        }
-        return false;
+        } finally { if ($locked) self::unlockReferences($pdo); }
     }
 
     /** Only random, re-encoded files owned by this feature may be unlinked. */

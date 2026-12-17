@@ -691,6 +691,7 @@ final class AdminController extends Controller
         $oldImagePath = null;
         $pdo = null;
         $writeTransaction = new ProductImageWriteTransaction();
+        $imageLockHeld = false;
         try {
             $upload = $_FILES['main_image'] ?? null;
             if ($upload !== null && !is_array($upload)) {
@@ -727,6 +728,8 @@ final class AdminController extends Controller
 
             $pdo = Database::connection();
             if ($pdo === null) throw new RuntimeException('DB unavailable');
+            ProductImageStorage::lockReferences($pdo); $imageLockHeld = true;
+            if ($newImagePath !== null) ProductImageStorage::assertManagedExists($newImagePath);
             if (!$pdo->beginTransaction()) throw new RuntimeException('شروع تراکنش پایگاه داده تأیید نشد؛ تصویر قبلی حفظ شد.');
             if ($id === 0) {
                 $insert = $pdo->prepare(
@@ -805,23 +808,23 @@ final class AdminController extends Controller
                 $insertImage->execute([':product_id'=>$id, ':path'=>$newImagePath, ':alt'=>$name]);
             }
             $writeTransaction->commit($pdo);
-            // Old managed files deliberately remain orphaned until a future GC
-            // can synchronize with every reference writer. A COUNT/unlink pair
-            // here could delete a file concurrently referenced by another row.
-            $retainedOldImageNotice = $oldImagePath !== null && ($newImagePath !== null || $imageAction === 'delete')
-                ? ' فایل قدیمی برای جلوگیری از حذف اشتراکی در storage حفظ شده است؛ پاک‌سازی خودکار انجام نمی‌شود.'
-                : '';
-            $_SESSION['_admin_notice'] = ($newImagePath !== null
+            if ($oldImagePath !== null && ($newImagePath !== null || $imageAction === 'delete')) {
+                // False also means the file remains referenced; both are safe.
+                ProductImageStorage::deleteManagedIfUnreferenced($pdo, $oldImagePath);
+            }
+            ProductImageStorage::unlockReferences($pdo); $imageLockHeld = false;
+            $_SESSION['_admin_notice'] = $newImagePath !== null
                 ? 'محصول ذخیره و تصویر اصلی با بازکدگذاری امن جایگزین شد.'
-                : ($imageAction === 'delete' ? 'محصول ذخیره شد و پیوند تصویر اصلی حذف شد؛ تصاویر دیگر دست‌نخورده‌اند.' : 'محصول ذخیره شد.'))
-                . $retainedOldImageNotice;
+                : ($imageAction === 'delete' ? 'محصول ذخیره شد و پیوند تصویر اصلی حذف شد؛ تصاویر دیگر دست‌نخورده‌اند.' : 'محصول ذخیره شد.');
             redirect('/admin/products');
         } catch (DomainException $exception) {
             $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
+            if ($imageLockHeld && $pdo instanceof PDO) { ProductImageStorage::unlockReferences($pdo); $imageLockHeld = false; }
             $_SESSION['_admin_notice'] = $this->productWriteFailureMessage($outcome, $exception->getMessage());
             redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
         } catch (PDOException $exception) {
             $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
+            if ($imageLockHeld && $pdo instanceof PDO) { ProductImageStorage::unlockReferences($pdo); $imageLockHeld = false; }
             error_log('Admin product database save failed (' . $exception->getCode() . ').');
             $ordinaryMessage = (string) $exception->getCode() === '23000'
                 ? 'SKU تکراری است یا دستهٔ انتخاب‌شده معتبر نیست؛ تغییرات ذخیره نشد و تصویر قبلی حفظ شد.'
@@ -830,10 +833,12 @@ final class AdminController extends Controller
             redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
         } catch (RuntimeException $exception) {
             $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
+            if ($imageLockHeld && $pdo instanceof PDO) { ProductImageStorage::unlockReferences($pdo); $imageLockHeld = false; }
             $_SESSION['_admin_notice'] = $this->productWriteFailureMessage($outcome, $exception->getMessage());
             redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
         } catch (Throwable $exception) {
             $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
+            if ($imageLockHeld && $pdo instanceof PDO) { ProductImageStorage::unlockReferences($pdo); $imageLockHeld = false; }
             error_log('Admin product save failed (' . get_class($exception) . ').');
             $ordinaryMessage = (string) $exception->getCode() === '23000'
                 ? 'SKU تکراری است یا دستهٔ انتخاب‌شده معتبر نیست؛ تغییرات ذخیره نشد و تصویر قبلی حفظ شد.'
