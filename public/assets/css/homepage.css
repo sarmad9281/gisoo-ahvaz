@@ -539,3 +539,7 @@ body.storefront .home-section-heading h2::before { background: var(--accent); }
 }
 .site-footer .footer-map__art { display: block; width: 100%; height: auto; max-height: 76px; }
 .site-footer a.footer-map:hover, .site-footer a.footer-map:focus-visible { border-color: #E8D4B0; color: #fff; }
+
+/* Keep product photographs uncropped on a neutral white stage. */
+body.storefront .home-product-card__image, body.storefront .home-search-results .home-product-card__image { background:#fff; }
+body.storefront .home-product-card__image img { object-fit:contain; }

@@ -1549,3 +1549,9 @@ body.storefront .product-page .product-gallery__main .badge--discount {
     background: var(--accent-soft);
     color: #513B22;
 }
+
+/* Keep product photographs uncropped on a neutral white stage. */
+body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__media { background:#fff; }
+body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__media img { object-fit:contain; }
+body.storefront .product-page .product-gallery__main { background:#fff; }
+body.storefront .product-page .product-gallery__main > img { object-fit:contain; }

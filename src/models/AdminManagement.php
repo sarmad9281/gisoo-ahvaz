@@ -113,7 +113,10 @@ final class AdminManagement
     public static function addGallery(PDO $pdo, int $productId, string $path): void
     {
         $transaction = new ProductImageWriteTransaction();
+        $locked = false;
         try {
+            ProductImageStorage::lockReferences($pdo); $locked = true;
+            ProductImageStorage::assertManagedExists($path);
             $pdo->beginTransaction();
             $stmt=$pdo->prepare('SELECT name FROM products WHERE id=:id FOR UPDATE'); $stmt->execute([':id'=>$productId]); $name=$stmt->fetchColumn();
             if ($name === false) throw new DomainException('محصول پیدا نشد.');
@@ -128,19 +131,27 @@ final class AdminManagement
             $outcome = $transaction->recoverAfterFailure($pdo, $path, $productId, $exception);
             if ($outcome === 'ambiguous') throw new GalleryCommitUncertainException(ProductImageWriteTransaction::failureNotice($outcome, ''), 0, $exception);
             throw $exception;
-        }
+        } finally { if ($locked) ProductImageStorage::unlockReferences($pdo); }
     }
 
     public static function deleteGallery(PDO $pdo, int $productId, int $imageId): bool
     {
-        $pdo->beginTransaction();
+        ProductImageStorage::lockReferences($pdo);
         try {
+            $pdo->beginTransaction();
             $stmt=$pdo->prepare('SELECT id FROM products WHERE id=:id FOR UPDATE'); $stmt->execute([':id'=>$productId]);
             if ($stmt->fetchColumn() === false) { $pdo->rollBack(); return false; }
             $images=self::gallery($pdo,$productId);
             if ($images === [] || (int)$images[0]['id'] === $imageId) throw new DomainException('تصویر اصلی را از فرم محصول مدیریت کنید.');
+            $path = null;
+            foreach ($images as $image) if ((int)$image['id'] === $imageId) $path = (string)$image['path'];
             $stmt=$pdo->prepare('DELETE FROM product_images WHERE id=:image AND product_id=:product'); $stmt->execute([':image'=>$imageId, ':product'=>$productId]);
-            $deleted=$stmt->rowCount() === 1; $pdo->commit(); return $deleted;
+            $deleted=$stmt->rowCount() === 1;
+            if (!$pdo->commit()) throw new RuntimeException('Gallery commit not confirmed.');
+            if ($deleted && $path !== null) ProductImageStorage::deleteManagedIfUnreferenced($pdo, $path);
+            return $deleted;
         } catch (Throwable $exception) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $exception; }
+        finally { ProductImageStorage::unlockReferences($pdo); }
     }
+
 }
