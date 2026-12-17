@@ -45,12 +45,12 @@ $hasMapUrl = Support::validMapUrl($mapCandidate) && $mapCandidate !== 'https://m
             <section>
                 <h2 class="footer-title">دسترسی سریع</h2>
                 <ul class="footer-links">
-                    <li><a href="<?= e(url('/about')) ?>"><span class="footer-links__icon" aria-hidden="true"><img src="<?= e(asset('icons/3d/about.svg')) ?>" alt="" width="22" height="22"></span>درباره ما</a></li>
+                    <li><a href="<?= e(url('/about')) ?>"><span class="footer-links__icon" aria-hidden="true"><svg class="footer-icon--line" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#E8D4B0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg></span>درباره ما</a></li>
                     <li><a href="<?= e(url('/contact')) ?>"><span class="footer-links__icon" aria-hidden="true"><img src="<?= e(asset('icons/3d/phone.svg')) ?>" alt="" width="22" height="22"></span>تماس با ما</a></li>
-                    <li><a href="<?= e(url('/faq')) ?>"><span class="footer-links__icon" aria-hidden="true"><img src="<?= e(asset('icons/3d/faq.svg')) ?>" alt="" width="22" height="22"></span>سوالات متداول</a></li>
-                    <li><a href="<?= e(url('/policy/shipping')) ?>"><span class="footer-links__icon" aria-hidden="true"><img src="<?= e(asset('icons/3d/truck.svg')) ?>" alt="" width="22" height="22"></span>راهنمای ارسال</a></li>
-                    <li><a href="<?= e(url('/policy/returns')) ?>"><span class="footer-links__icon" aria-hidden="true"><img src="<?= e(asset('icons/3d/return.svg')) ?>" alt="" width="22" height="22"></span>بازگشت کالا</a></li>
-                    <li><a href="<?= e(url('/policy/privacy')) ?>"><span class="footer-links__icon" aria-hidden="true"><img src="<?= e(asset('icons/3d/lock.svg')) ?>" alt="" width="22" height="22"></span>حریم خصوصی</a></li>
+                    <li><a href="<?= e(url('/faq')) ?>"><span class="footer-links__icon" aria-hidden="true"><svg class="footer-icon--line" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#E8D4B0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v13H11l-5 3v-3H4z"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2m0 3h.01"/></svg></span>سوالات متداول</a></li>
+                    <li><a href="<?= e(url('/policy/shipping')) ?>"><span class="footer-links__icon" aria-hidden="true"><svg class="footer-icon--line" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#E8D4B0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h12v10H3zM15 10h3l3 3v3h-6"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg></span>راهنمای ارسال</a></li>
+                    <li><a href="<?= e(url('/policy/returns')) ?>"><span class="footer-links__icon" aria-hidden="true"><svg class="footer-icon--line" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#E8D4B0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10a8 8 0 1 1 2 8M4 5v5h5"/><path d="M10 11h6v6h-6z"/></svg></span>بازگشت کالا</a></li>
+                    <li><a href="<?= e(url('/policy/privacy')) ?>"><span class="footer-links__icon" aria-hidden="true"><svg class="footer-icon--line" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#E8D4B0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg></span>حریم خصوصی</a></li>
                 </ul>
             </section>
 
@@ -70,20 +70,20 @@ $hasMapUrl = Support::validMapUrl($mapCandidate) && $mapCandidate !== 'https://m
                         </li>
                     <?php endif; ?>
                     <?php if (!isset($supportChannels['phone']) && !isset($supportChannels['whatsapp'])): ?>
-                        <li><span class="footer-contact__icon" aria-hidden="true"><img src="<?= e(asset('icons/3d/about.svg')) ?>" alt="" width="22" height="22"></span><a href="<?= e(url('/contact')) ?>">راه‌های ارتباط با ما</a></li>
-                    <?php endif; ?>
-                    <?php if ($address !== '' && $address !== $sampleAddress): ?>
-                        <li>
-                            <span class="footer-contact__icon" aria-hidden="true"><img src="<?= e(asset('icons/3d/support.svg')) ?>" alt="" width="22" height="22"></span>
-                            <span><?= e($address) ?></span>
-                        </li>
+                        <li><span class="footer-contact__icon" aria-hidden="true"><svg class="footer-icon--line" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#E8D4B0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg></span><a href="<?= e(url('/contact')) ?>">راه‌های ارتباط با ما</a></li>
                     <?php endif; ?>
                 </ul>
-                <?php if ($hasMapUrl): ?>
-                    <a class="map-link" href="<?= e($mapCandidate) ?>" target="_blank" rel="noopener noreferrer">
-                        مشاهده موقعیت روی نقشه
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>
-                    </a>
+                <?php if ($address !== '' && $address !== $sampleAddress): ?>
+                    <?php if ($hasMapUrl): ?><a class="footer-map map-link" href="<?= e($mapCandidate) ?>" target="_blank" rel="noopener noreferrer"><?php else: ?><div class="footer-map"><?php endif; ?>
+                        <svg class="footer-map__art" viewBox="0 0 160 76" role="img" aria-label="نقشه">
+                            <path d="M10 48 60 23l35 11 39-17 18 12v10l-56 29-38-12-34 15L10 58z" fill="#654A62"/>
+                            <path d="M10 48 60 23l35 11 39-17 18 12-56 29-38-12-34 15z" fill="#EDE1C9"/>
+                            <path d="m22 51 39-20 36 11 37-16M51 28l14 20m33-14 13 19M25 56l37-12 36 11 33-17" fill="none" stroke="#BEA6AC" stroke-width="3" stroke-linecap="round"/>
+                            <path d="M93 23c0 9-11 20-11 20S71 32 71 23a11 11 0 0 1 22 0z" fill="#C99352" stroke="#F3DAB4" stroke-width="2"/>
+                            <circle cx="82" cy="23" r="4" fill="#FFF4DD"/>
+                        </svg>
+                        <span class="footer-map__address"><?= e($address) ?></span>
+                    <?php if ($hasMapUrl): ?></a><?php else: ?></div><?php endif; ?>
                 <?php endif; ?>
             </section>
         </div>
