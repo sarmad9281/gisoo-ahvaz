@@ -24,7 +24,7 @@
 <main class="owner-wrap"><header class="admin-head"><div><div class="admin-brand">مدیریت امن فروشگاه</div><h1>مدیریت وضعیت سایت</h1></div></header>
 <div class="admin-kpi-grid"><div class="admin-kpi"><small>وضعیت سایت</small><strong><?= $locked ? 'قفل' : 'باز' ?></strong></div><div class="admin-kpi"><small>وضعیت فروش</small><strong><?= $snapshot['salesEnabled'] ? 'فعال' : 'بسته' ?></strong></div><div class="admin-kpi"><small>اتصال دیتابیس</small><strong><?= $snapshot['dbConnected'] ? 'متصل' : 'قطع' ?></strong><small>محصول فعال: <?= $snapshot['activeProducts'] === null ? '—' : e(fa_num($snapshot['activeProducts'])) ?></small></div><div class="admin-kpi"><small>رسیدهای منتظر بررسی</small><strong><?= $snapshot['pendingOrders'] === null ? '—' : e(fa_num($snapshot['pendingOrders'])) ?></strong><small><?= e($snapshot['serverTime']) ?></small></div></div>
     <?php if (!empty($notice)): ?><div class="notice" role="status"><?= e($notice) ?></div><?php endif; ?>
-    <div class="admin-two-col"><section class="owner-card">
+    <div class="admin-two-col"><section class="owner-card owner-lock-card <?= $locked ? 'is-locked' : 'is-open' ?>">
         <h2>قفل موقت فروشگاه</h2>
         <p>با فعال‌کردن قفل، بازدیدکنندگان صفحه نگهداری را می‌بینند. ورود شما به پنل مالک و فایل‌های استاتیک باز می‌ماند.</p>
         <p class="admin-alert">با فعال شدن قفل سایت، دسترسی به پنل مدیریت نیز مسدود می‌شود.</p><form method="post" action="<?= e(url('/malek/site-lock')) ?>">

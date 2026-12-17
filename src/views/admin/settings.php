@@ -5,7 +5,7 @@
 ?>
 <header class="admin-head">
     <div><div class="admin-brand"><a href="<?= e(url('/admin')) ?>">گیسو بیوتی · مدیریت فروشگاه</a></div><h1>تنظیمات پرداخت و ارسال</h1></div>
-    <nav class="admin-nav"><a href="<?= e(url('/admin')) ?>">پنل اصلی</a><a href="<?= e(url('/')) ?>">سایت</a></nav>
+    <nav class="admin-nav"><a class="admin-button admin-button--quiet" href="<?= e(url('/admin')) ?>">پنل اصلی</a><a class="admin-button admin-button--quiet" href="<?= e(url('/')) ?>">سایت</a></nav>
 </header>
 <?php if (is_string($notice) && $notice !== ''): ?><div class="admin-notice" role="status"><?= e($notice) ?></div><?php endif; ?>
 <?php if (isset($errors['_form'])): ?><div class="admin-alert" role="alert"><?= e($errors['_form']) ?></div><?php endif; ?>
@@ -23,7 +23,7 @@
 <section class="admin-card">
     <form class="admin-form" method="post" action="<?= e(url('/admin/settings')) ?>">
         <?= admin_csrf_field() ?>
-        <h2>تنظیمات فروش</h2>
+        <h2>تنظیمات فروش <span class="admin-badge <?= $salesEnabled ? 'admin-badge--success' : 'admin-badge--danger' ?>"><?= $salesEnabled ? 'فروش فعال' : 'فروش بسته' ?></span></h2>
         <label class="admin-radio"><input type="checkbox" name="sales_enabled" value="1" <?= !empty($salesEnabled) ? 'checked' : '' ?>> فعال‌بودن ثبت سفارش و فروش در فروشگاه</label>
         <?php if (isset($errors['sales_enabled'])): ?><div class="admin-error" role="alert"><?= e($errors['sales_enabled']) ?></div><?php endif; ?>
         <fieldset style="border:0;padding:0;margin:0">

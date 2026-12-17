@@ -25,9 +25,20 @@ $groups = [
  'کاتالوگ و فروشگاه'=>[['/admin/products','محصولات و انبار','products','low_stock'],['/admin/categories','دسته‌بندی‌ها','categories',null],['/admin/coupons','کدهای تخفیف','coupons',null],['/admin/homepage','صفحه اصلی','homepage',null]],
  'پیکربندی'=>[['/admin/settings','تنظیمات پرداخت و ارسال','settings',null]],
 ];
+$icons = [
+ 'dashboard'=>'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+ 'orders'=>'M5 8h14l1 12H4L5 8zM9 8V6a3 3 0 0 1 6 0v2',
+ 'users'=>'M16 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M10.5 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM17 5a3 3 0 0 1 0 6M18 15a4 4 0 0 1 2 3.5V21',
+ 'reviews'=>'M4 5h16v11H9l-5 4V5zM8 9h8M8 12h5',
+ 'products'=>'M12 3 3.5 7.5v9L12 21l8.5-4.5v-9L12 3zM3.5 7.5 12 12l8.5-4.5M12 12v9',
+ 'categories'=>'M3 6h7l2 2h9v11H3zM3 8h18',
+ 'coupons'=>'M3 12V4h8l10 10-7 7L3 12zM7.5 7.5h.01',
+ 'homepage'=>'M3 4h18v16H3zM3 8h18M8 8v12M11 11h7M11 15h7',
+ 'settings'=>'M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M6 15v4',
+];
 $currentPath = parse_url($_SERVER['REQUEST_URI'] ?? '/admin', PHP_URL_PATH) ?: '/admin';
 ?>
-<nav class="sidebar-nav"><?php foreach ($groups as $group=>$links): ?><div class="sidebar-group"><div class="sidebar-heading"><?= e($group) ?></div><?php foreach ($links as [$path,$label,$key,$badge]): $active = $path === '/admin' ? $currentPath === $path : ($currentPath === $path || str_starts_with($currentPath, $path . '/')); ?><a class="sidebar-link<?= $active ? ' is-active' : '' ?>" href="<?= e(url($path)) ?>"<?= $active ? ' aria-current="page"' : '' ?>><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 10h16M9 10v9"/></svg><span><?= e($label) ?></span><?php if ($badge && !empty($navBadges[$badge])): ?><b class="sidebar-count"><?= e(fa_num($navBadges[$badge])) ?></b><?php endif; ?></a><?php endforeach; ?></div><?php endforeach; ?></nav>
+<nav class="sidebar-nav"><?php foreach ($groups as $group=>$links): ?><div class="sidebar-group"><div class="sidebar-heading"><?= e($group) ?></div><?php foreach ($links as [$path,$label,$key,$badge]): $active = $path === '/admin' ? $currentPath === $path : ($currentPath === $path || str_starts_with($currentPath, $path . '/')); ?><a class="sidebar-link<?= $active ? ' is-active' : '' ?>" href="<?= e(url($path)) ?>"<?= $active ? ' aria-current="page"' : '' ?>><svg viewBox="0 0 24 24" aria-hidden="true"><path d="<?= e($icons[$key]) ?>"/></svg><span><?= e($label) ?></span><?php if ($badge && !empty($navBadges[$badge])): ?><b class="sidebar-count"><?= e(fa_num($navBadges[$badge])) ?></b><?php endif; ?></a><?php endforeach; ?></div><?php endforeach; ?></nav>
 <div class="sidebar-footer"><a href="<?= e(url('/')) ?>" target="_blank" rel="noopener">مشاهده فروشگاه ↗</a><small>نشست امن و مستقل</small></div></aside>
 <main class="admin-wrap"><?php require $file; ?></main></div><?php endif; ?>
 </body></html>

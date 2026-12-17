@@ -1,5 +1,8 @@
 <?php
 $statuses = ['pending' => 'در انتظار بررسی', 'awaiting_payment' => 'در انتظار پرداخت', 'processing' => 'در حال آماده‌سازی', 'shipped' => 'ارسال‌شده', 'completed' => 'تکمیل‌شده', 'cancelled' => 'لغوشده', 'refunded' => 'مرجوع‌شده'];
+$statusColors = ['pending'=>'warning','awaiting_payment'=>'info','processing'=>'plum','shipped'=>'info','completed'=>'success','cancelled'=>'danger','refunded'=>'danger'];
+$paymentColors = ['unpaid'=>'neutral','pending'=>'warning','paid'=>'success','rejected'=>'danger','refunded'=>'neutral'];
+$stockColors = ['none'=>'neutral','deducted'=>'warning','restored'=>'success'];
 $payments = ['unpaid' => 'در انتظار ارسال رسید', 'pending' => 'رسید ارسال‌شده · در انتظار بررسی', 'paid' => 'پرداخت‌شده', 'rejected' => 'رسید ردشده', 'refunded' => 'بازپرداخت‌شده'];
 $stock = ['none' => 'ثبت نشده', 'deducted' => 'کم شده از انبار', 'restored' => 'برگردانده شده به انبار'];
 $meta = json_decode((string) ($order['payment_meta_json'] ?? ''), true);
@@ -12,24 +15,26 @@ $id = (int) $order['id'];
 </header>
 <?php if (is_string($notice) && $notice !== ''): ?><div class="admin-notice" role="status"><?= e($notice) ?></div><?php endif; ?>
 <div class="admin-detail-grid"><div><section class="admin-card" style="overflow-wrap:anywhere">
-    <p><strong>تاریخ:</strong> <?= e(fa_datetime($order['created_at'], true, true)) ?></p>
-    <p><strong>وضعیت سفارش:</strong> <span class="admin-status"><?= e($statuses[$order['status']] ?? $order['status']) ?></span></p>
-    <p><strong>وضعیت پرداخت:</strong> <?= e($payments[$order['payment_status']] ?? $order['payment_status']) ?></p>
-    <p><strong>وضعیت موجودی:</strong> <?= e($stock[$order['stock_state']] ?? 'ثبت نشده') ?></p>
+    <div class="admin-meta-grid">
+        <div class="admin-meta-item"><strong>تاریخ</strong><br><?= e(fa_datetime($order['created_at'], true, true)) ?></div>
+        <div class="admin-meta-item"><strong>وضعیت سفارش</strong><br><span class="admin-badge admin-badge--<?= e($order['status'] === 'awaiting_payment' && $order['payment_status'] === 'pending' ? 'warning' : ($statusColors[$order['status']] ?? 'neutral')) ?>"><?= e($statuses[$order['status']] ?? $order['status']) ?></span></div>
+        <div class="admin-meta-item"><strong>وضعیت پرداخت</strong><br><span class="admin-badge admin-badge--<?= e($paymentColors[$order['payment_status']] ?? 'neutral') ?>"><?= e($payments[$order['payment_status']] ?? $order['payment_status']) ?></span></div>
+        <div class="admin-meta-item"><strong>وضعیت موجودی</strong><br><span class="admin-badge admin-badge--<?= e($stockColors[$order['stock_state']] ?? 'neutral') ?>"><?= e($stock[$order['stock_state']] ?? 'ثبت نشده') ?></span></div>
+    </div>
     <h2 style="margin-top:18px">گیرنده و ارسال</h2>
     <p><strong><?= e($order['recipient_name']) ?></strong> · <span dir="ltr"><?= e($order['recipient_mobile']) ?></span></p>
-    <p><?= e($order['province']) ?>، <?= e($order['city']) ?>، <?= e($order['address_line']) ?> <button type="button" class="admin-button admin-button--quiet admin-no-print" data-copy-text="<?= e($order['province'].'، '.$order['city'].'، '.$order['address_line']) ?>">کپی آدرس</button></p>
-    <p>کد پستی: <span dir="ltr"><?= e($order['postal_code'] ?? '—') ?></span> <?php if (!empty($order['postal_code'])): ?><button type="button" class="admin-button admin-button--quiet admin-no-print" data-copy-text="<?= e($order['postal_code']) ?>">کپی کد پستی</button><?php endif; ?> · روش ارسال: <?= e($order['shipping_method'] === 'ahvaz_courier' ? 'پیک اهواز' : 'پست') ?></p>
+    <p><?= e($order['province']) ?>، <?= e($order['city']) ?>، <?= e($order['address_line']) ?> <button type="button" class="admin-button admin-button--quiet admin-button--sm admin-no-print" data-copy-text="<?= e($order['province'].'، '.$order['city'].'، '.$order['address_line']) ?>">کپی آدرس</button></p>
+    <p>کد پستی: <span dir="ltr"><?= e($order['postal_code'] ?? '—') ?></span> <?php if (!empty($order['postal_code'])): ?><button type="button" class="admin-button admin-button--quiet admin-button--sm admin-no-print" data-copy-text="<?= e($order['postal_code']) ?>">کپی کد پستی</button><?php endif; ?> · روش ارسال: <?= e($order['shipping_method'] === 'ahvaz_courier' ? 'پیک اهواز' : 'پست') ?></p>
     <?php if (!empty($order['note'])): ?><p><strong>یادداشت مشتری:</strong> <?= e($order['note']) ?></p><?php endif; ?>
     <h2 style="margin-top:18px">اقلام سفارش</h2>
     <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>محصول</th><th>تعداد</th><th>قیمت واحد</th><th>جمع</th></tr></thead><tbody>
     <?php foreach ($order['items'] as $item): ?><tr><td><?= e($item['product_name']) ?><?php if (!empty($item['variant_label'])): ?> <small class="variant-label-pill"><?= e($item['variant_label']) ?></small><?php endif; ?></td><td><?= e(fa_num((int)$item['quantity'])) ?></td><td><?= e(toman((int)$item['unit_price_toman'])) ?></td><td><?= e(toman((int)$item['line_total_toman'])) ?></td></tr><?php endforeach; ?>
     </tbody></table></div>
-    <p style="margin-top:12px">جمع اقلام: <?= e(toman((int) $order['subtotal_toman'])) ?>
+    <div class="admin-totals">جمع اقلام: <?= e(toman((int) $order['subtotal_toman'])) ?>
         <?php if ((int) $order['discount_toman'] > 0): ?> · تخفیف: <?= e(toman((int) $order['discount_toman'])) ?><?php if (!empty($meta['coupon_code'])): ?> (کد: <span dir="ltr"><?= e($meta['coupon_code']) ?></span>)<?php endif; ?><?php endif; ?>
         · ارسال: <?= e(toman((int) $order['shipping_toman'])) ?>
         · <strong>مبلغ کل: <?= e(toman((int) $order['total_toman'])) ?></strong>
-    </p>
+    </div>
 </section></div><div>
 <section class="admin-card" style="overflow-wrap:anywhere">
     <h2>پرداخت و رسید</h2>
