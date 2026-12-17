@@ -4,9 +4,8 @@
 <section class="categories-directory container" aria-labelledby="categoriesTitle">
     <header class="categories-directory__heading">
         <nav class="breadcrumb" aria-label="مسیر صفحه"><a href="<?= e(url('/')) ?>">خانه</a><span aria-hidden="true">‹</span><span aria-current="page">دسته‌بندی‌ها</span></nav>
-        <span class="eyebrow">کشف دنیای گیسو</span>
         <h1 id="categoriesTitle">دسته‌بندی محصولات</h1>
-        <p>دسته‌ی دلخواهت را انتخاب کن و محصولات را ببین.</p>
+        <p>دسته‌بندی مورد نظر خود را برای مشاهدهٔ محصولات انتخاب کنید.</p>
     </header>
 
     <?php if ($categories === []): ?>
@@ -26,7 +25,7 @@
                 }
                 ?>
                 <a class="categories-directory__card" href="<?= e(url('/category/' . rawurlencode((string) $category['slug']))) ?>">
-                    <span class="categories-directory__art">
+                    <span class="categories-directory__art<?= strtolower(pathinfo($categoryImage, PATHINFO_EXTENSION)) === 'svg' ? '' : ' categories-directory__art--photo' ?>">
                         <img src="<?= e(asset($categoryImage)) ?>" alt="" aria-hidden="true" loading="lazy">
                     </span>
                     <span class="categories-directory__name"><?= e($category['name']) ?></span>

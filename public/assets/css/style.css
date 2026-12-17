@@ -176,7 +176,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 .announcement-bar {
     width: 100%;
-    height: 34px;
+    height: 30px;
     overflow: hidden;
     background: var(--grad-gold);
     color: var(--text);
@@ -187,7 +187,7 @@ ul { margin: 0; padding: 0; list-style: none; }
     width: max-content;
     height: 100%;
     align-items: center;
-    animation: announcement-marquee var(--announcement-duration, 20s) linear infinite;
+    animation: announcement-marquee var(--announcement-duration, 56s) linear infinite;
     will-change: transform;
 }
 .announcement-bar__half {
@@ -205,9 +205,9 @@ ul { margin: 0; padding: 0; list-style: none; }
     flex: none;
     align-items: center;
     color: inherit;
-    font-size: 13px;
+    font-size: 11.5px;
     font-weight: 700;
-    line-height: 34px;
+    line-height: 30px;
     white-space: nowrap;
 }
 .announcement-bar__item::after {
@@ -1525,3 +1525,16 @@ body.storefront .product-page .product-desc p { color:#4A4054; line-height:2; ma
   body.storefront .catalog-main .product-grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
 }
 @media (min-width:1080px) { body.storefront .catalog-main .product-grid { gap:18px; } }
+
+.announcement-bar:hover .announcement-bar__track { animation-play-state: paused; }
+
+/* Restrained storefront product cards */
+body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card { border-radius:12px; border:1px solid #E9E2F1; box-shadow:0 1px 4px rgba(31,24,38,.04); }
+body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__media { background:#FAF8FC; border-bottom:1px solid #F1ECF6; }
+body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__media img { object-fit:cover; padding:0; border-radius:0; }
+body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__media--svg img { object-fit:contain; padding:26%; }
+body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__body { padding:10px 10px 11px; gap:4px; }
+body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__name { min-height:2.9em; line-height:1.48; font-size:12.5px; }
+body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__brand { font-size:11px; }
+body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .cart-action--card .btn { border-radius:9px; min-height:36px; font-size:12px; box-shadow:none; }
+body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__badges .badge { font-size:11px; border-radius:6px; padding:2px 7px; }

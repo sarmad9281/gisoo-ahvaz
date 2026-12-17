@@ -61,10 +61,10 @@ foreach ($highlights as $highlight) {
             <section class="home-section container" aria-labelledby="homeCategoriesTitle">
                 <div class="home-section-heading">
                     <div>
-                        <span class="eyebrow">انتخاب کن، بدرخش</span>
-                        <h1 id="homeCategoriesTitle">دسته‌بندی‌های گیسو</h1>
+
+                        <h1 id="homeCategoriesTitle">دسته‌بندی‌ها</h1>
                     </div>
-                    <span class="section-hint">برای دیدن همه، افقی بکشید</span>
+                    <a class="text-link" href="<?= e(url('/categories')) ?>">مشاهده همه ←</a>
                 </div>
                 <div class="horizontal-rail category-rail" id="categoryRail" tabindex="0" aria-label="دسته‌بندی‌های محصولات">
                     <?php foreach ($categories as $category): ?>
@@ -83,12 +83,12 @@ foreach ($highlights as $highlight) {
                 <div class="container">
                     <div class="home-section-heading home-section-heading--deals">
                         <div>
-                            <span class="eyebrow eyebrow--light">فقط برای مدت محدود</span>
-                            <h2 id="dealsTitle">تخفیف‌های ویژه</h2>
+
+                            <h2 id="dealsTitle">پیشنهادهای ویژه</h2>
                         </div>
-                        <span class="deals-mark" aria-hidden="true">٪</span>
+                        <span class="deal-limited">مدت محدود</span>
                     </div>
-                    <div class="horizontal-rail deal-rail" aria-label="محصولات دارای تخفیف ویژه">
+                    <div class="horizontal-rail deal-rail<?= count($deals) === 1 ? ' deal-rail--single' : '' ?>" aria-label="محصولات دارای تخفیف ویژه">
                         <?php foreach ($deals as $dealProduct): ?>
                             <?php (static function (array $product, bool $isAuthenticated, bool $isDeal = true): void {
                                 require __DIR__ . '/../partials/home-product-card.php';
@@ -104,10 +104,10 @@ foreach ($highlights as $highlight) {
             <section class="home-section container" aria-labelledby="newestTitle">
                 <div class="home-section-heading">
                     <div>
-                        <span class="eyebrow">تازه از راه رسیده</span>
-                        <h2 id="newestTitle">جدیدترین‌های گیسو</h2>
+
+                        <h2 id="newestTitle">جدیدترین محصولات</h2>
                     </div>
-                    <a class="text-link" href="<?= e(url('/products')) ?>">دیدن محصولات <span aria-hidden="true">←</span></a>
+                    <a class="text-link" href="<?= e(url('/products')) ?>">مشاهده همه <span aria-hidden="true">←</span></a>
                 </div>
                 <div class="horizontal-rail newest-rail" aria-label="جدیدترین محصولات">
                     <?php foreach ($newest as $newProduct): ?>
@@ -122,20 +122,20 @@ foreach ($highlights as $highlight) {
 
     <section class="assurance-section container" aria-label="مزایای خرید از گیسو">
         <div class="assurance-card">
-            <span class="assurance-card__icon"><img src="<?= e(asset('icons/3d/shield.svg')) ?>" alt="" loading="lazy"></span>
-            <span><strong>ضمانت اصالت کالا</strong><small>با خیال راحت انتخاب کن</small></span>
+            <span class="assurance-card__icon"><svg viewBox="0 0 24 24" fill="none" stroke="#4E2278" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 20 5v6c0 5-3 8-8 11-5-3-8-6-8-11V5z"/><path d="m8 12 3 3 5-6" stroke="#C99352"/></svg></span>
+            <span><strong>ضمانت اصالت کالا</strong><small>کالاهای اصل و منتخب</small></span>
         </div>
         <div class="assurance-card">
-            <span class="assurance-card__icon"><img src="<?= e(asset('icons/3d/truck.svg')) ?>" alt="" loading="lazy"></span>
-            <span><strong>ارسال به سراسر کشور</strong><small>اهواز و همه‌ی شهرها</small></span>
+            <span class="assurance-card__icon"><svg viewBox="0 0 24 24" fill="none" stroke="#4E2278" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6h12v10H2zM14 10h4l4 4v2h-8M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/><path d="M5 9h6" stroke="#C99352"/></svg></span>
+            <span><strong>ارسال به سراسر کشور</strong><small>پیک اهواز و پست</small></span>
         </div>
         <div class="assurance-card">
-            <span class="assurance-card__icon"><img src="<?= e(asset('icons/3d/sparkle.svg')) ?>" alt="" loading="lazy"></span>
-            <span><strong>امکان بازگشت کالا</strong><small>طبق شرایط فروشگاه</small></span>
+            <span class="assurance-card__icon"><svg viewBox="0 0 24 24" fill="none" stroke="#4E2278" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10a7 7 0 1 1 1 7M5 5v5h5M9 11h7v7H9z"/><path d="M10 13h5" stroke="#C99352"/></svg></span>
+            <span><strong>امکان بازگشت کالا</strong><small>مطابق قوانین فروشگاه</small></span>
         </div>
         <div class="assurance-card">
-            <span class="assurance-card__icon"><img src="<?= e(asset('icons/3d/support.svg')) ?>" alt="" loading="lazy"></span>
-            <span><strong>مشاوره‌ی صمیمی</strong><small>برای انتخاب بهتر</small></span>
+            <span class="assurance-card__icon"><svg viewBox="0 0 24 24" fill="none" stroke="#4E2278" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11a8 8 0 0 1 16 0v5h-3v-5h3M4 11v5h3v-5H4M17 19h-5"/><path d="M11 19h2" stroke="#C99352"/></svg></span>
+            <span><strong>مشاورهٔ تخصصی</strong><small>راهنمایی پیش از خرید</small></span>
         </div>
     </section>
 

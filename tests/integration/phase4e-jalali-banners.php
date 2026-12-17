@@ -24,7 +24,8 @@ try {
     $deal=HomepageAdmin::saveDeal($pdo,['product_id'=>$product,'starts_at'=>'1405/09/25 22:47','ends_at'=>'1405/09/26 22:47','is_active'=>'1']);
     assert4e(HomepageAdmin::findDeal($pdo,$deal)['starts_at']==='2026-12-16 22:47:00','Deal persistence');
     $banner=['title'=>'Test','image'=>'icons/test.svg','link'=>'/products']; ob_start(); require $root.'/src/views/partials/home-banner.php'; $html=ob_get_clean();
-    assert4e(str_contains($html,'object-fit:contain') && !str_contains($html,'object-fit:cover'),'Banner crop');
+    $bannerCss = (string) file_get_contents($root.'/public/assets/css/homepage.css');
+    assert4e(!str_contains($html,'object-fit:contain') && (bool) preg_match('/\.home-banner__media img\s*\{[^}]*object-fit\s*:\s*cover\s*;/s', $bannerCss), 'Banner crop');
     echo "PASS: Jalali conversions, Tehran timezone, persistence and banners.\n";
 } finally {
     if ($coupon) $pdo->prepare('DELETE FROM coupons WHERE id=?')->execute([$coupon]);
