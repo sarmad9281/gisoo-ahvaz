@@ -174,6 +174,40 @@ function asset(string $path): string
     return $assetUrl;
 }
 
+/** Display-only generic catalog art; never writes image records or upload files. */
+function catalog_demo_image(?string $path, array $product): string
+{
+    $path = trim($path ?? '');
+    // Sparkle is an explicit placeholder, not a missing image.
+    if ($path === 'icons/3d/sparkle.svg') return $path;
+    $categoryIcons = ['icons/3d/perfume.svg', 'icons/3d/skincare.svg', 'icons/3d/haircare.svg', 'icons/3d/makeup.svg', 'icons/3d/accessories.svg'];
+    if ($path !== '' && !in_array($path, $categoryIcons, true)) return $path;
+    $slug = (string) ($product['category_slug'] ?? '');
+    $name = (string) ($product['name'] ?? '');
+    $file = match ($slug) {
+        'perfume' => 'p-perfume.jpg',
+        'skincare' => str_contains($name, 'سرم') ? 'p-serum.jpg' : 'p-cream.jpg',
+        'haircare' => str_contains($name, 'شامپو') ? 'p-shampoo.jpg' : 'p-serum.jpg',
+        'makeup' => str_contains($name, 'رژ') ? 'p-lipstick.jpg' : 'p-cream.jpg',
+        'accessories' => 'cat-accessories.jpg',
+        default => 'p-cream.jpg',
+    };
+    $demo = 'img/catalog/' . $file;
+    return public_asset_path($demo) !== null ? $demo : ($path !== '' ? $path : 'icons/3d/sparkle.svg');
+}
+
+/** Only substitute known category placeholders; preserve uploaded or custom images. */
+function catalog_category_image(?string $path, string $slug): string
+{
+    $path = trim($path ?? '');
+    if (($path === '' || preg_match('#^icons/3d/[^/]+\.svg$#iD', $path) === 1)
+        && in_array($slug, ['perfume', 'skincare', 'haircare', 'makeup', 'accessories'], true)) {
+        $demo = 'img/catalog/cat-' . $slug . '.jpg';
+        if (public_asset_path($demo) !== null) return $demo;
+    }
+    return $path !== '' ? $path : 'icons/3d/sparkle.svg';
+}
+
 /** درصد تخفیف محصول (اگر sale_price معتبر باشد) */
 function discount_percent(array $product): int
 {
