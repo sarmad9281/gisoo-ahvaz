@@ -2,7 +2,7 @@
 /** @var bool $configured */
 /** @var string|null $notice */
 ?>
-<section class="admin-card" style="max-width:480px;margin:8vh auto">
+<section class="admin-card panel-auth__card">
     <div class="admin-brand">گیسو بیوتی · مدیریت فروشگاه</div>
     <h1>ورود مدیر</h1>
     <p>این ورود مستقل از حساب مشتری و پنل مالک است.</p>

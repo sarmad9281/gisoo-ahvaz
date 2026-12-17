@@ -1,4 +1,4 @@
-<header class="admin-head"><h1>بنر صفحه اصلی</h1><a class="admin-button admin-button--quiet" href="<?= e(url('/admin/homepage?tab=banners')) ?>">بازگشت</a></header>
+<header class="admin-head"><div><div class="admin-brand">گیسو · مدیریت فروشگاه</div><h1>بنر صفحه اصلی</h1></div><a class="admin-button admin-button--quiet" href="<?= e(url('/admin/homepage?tab=banners')) ?>">بازگشت</a></header>
 <?php if (is_string($notice) && $notice!==''): ?><p class="admin-alert" role="alert"><?= e($notice) ?></p><?php endif; ?>
 <section class="admin-card"><form method="post" enctype="multipart/form-data" action="<?= e(url('/admin/homepage/banners/save')) ?>"><?= admin_csrf_field() ?><input type="hidden" name="id" value="<?= e((string)$item['id']) ?>">
 <label class="admin-label">عنوان</label><input class="admin-input" name="title" maxlength="220" required value="<?= e($item['title']) ?>">

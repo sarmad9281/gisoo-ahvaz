@@ -110,6 +110,7 @@ jobs:
           run_test tests/integration/phase6-reviews.php
           run_test tests/integration/phase7a-variants.php
           run_test tests/integration/phase7b-catalog-filters.php
+          run_test tests/integration/phase8-admin-owner.php
 
       - name: Create ephemeral admin configuration
         run: php tests/support/create-ci-config.php

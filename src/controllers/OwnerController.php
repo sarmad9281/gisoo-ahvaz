@@ -75,6 +75,8 @@ final class OwnerController
             'supportInstagram' => $this->settingText('support_instagram_url'),
             'supportEnabled' => $this->supportEnabledSetting(),
             'supportError' => null,
+            'snapshot' => $this->systemSnapshot(),
+            'ownerUsername' => (string) ($_SESSION['owner_username'] ?? 'مالک'),
         ]);
     }
 
@@ -174,6 +176,8 @@ final class OwnerController
                 'supportInstagram' => $instagram,
                 'supportEnabled' => $enabled,
                 'supportError' => implode(' ', $errors),
+                'snapshot' => $this->systemSnapshot(),
+                'ownerUsername' => (string) ($_SESSION['owner_username'] ?? 'مالک'),
             ], 422);
             return;
         }
@@ -210,9 +214,42 @@ final class OwnerController
     /** Render standalone owner HTML without the storefront layout. */
     private function renderOwnerPage(string $page, array $data, int $status = 200): void
     {
+        header('Cache-Control: private, no-store, max-age=0');
+        header('Pragma: no-cache');
+        header('X-Robots-Tag: noindex, nofollow');
+        header('X-Content-Type-Options: nosniff');
+        header('X-Frame-Options: DENY');
+        header('Referrer-Policy: same-origin');
         http_response_code($status);
         extract($data, EXTR_SKIP);
         require __DIR__ . '/../views/owner/' . $page . '.php';
+    }
+
+    /** Only non-sensitive, aggregate state is returned to the view. */
+    private function systemSnapshot(): array
+    {
+        $username = config('admin.username', '');
+        $hash = config('admin.password_hash', '');
+        $configured = is_string($username) && trim($username) !== '' && is_string($hash)
+            && (password_get_info($hash)['algoName'] ?? 'unknown') !== 'unknown';
+        $snapshot = [
+            'dbConnected' => false, 'salesEnabled' => false, 'activeProducts' => null,
+            'pendingOrders' => null, 'adminConfigured' => $configured,
+            'serverTime' => fa_datetime(gmdate('Y-m-d\TH:i:s\Z'), true, true),
+        ];
+        try {
+            $pdo = Database::connection();
+            if ($pdo !== null) {
+                $snapshot['dbConnected'] = true;
+                $snapshot['salesEnabled'] = Checkout::salesEnabled();
+                $stats = AdminManagement::stats($pdo);
+                $snapshot['activeProducts'] = $stats['activeProductsCount'];
+                $snapshot['pendingOrders'] = $stats['reviewCount'];
+            }
+        } catch (Throwable $exception) {
+            error_log('Owner system snapshot failed: ' . get_class($exception));
+        }
+        return $snapshot;
     }
 
     private function postedText(string $key): ?string

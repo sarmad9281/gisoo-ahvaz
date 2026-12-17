@@ -16,32 +16,21 @@
     <meta name="robots" content="noindex,nofollow">
     <title><?= e($title ?? 'پنل مالک') ?></title>
     <link rel="stylesheet" href="<?= e(asset('css/style.css')) ?>">
-    <style>
-        body{margin:0;background:#fbf9fc;color:#2a1d33;font-family:inherit;min-height:100vh}.owner-wrap{width:min(900px,calc(100% - 32px));margin:42px auto}
-        .owner-top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:22px}.owner-brand{color:#865cb3;font-weight:800}.owner-top h1{font-size:27px;margin:8px 0 0}
-        .owner-card{background:white;border:1px solid #e6dcf0;border-radius:22px;padding:24px;margin:16px 0;box-shadow:0 14px 44px #77479b10}.owner-card h2{font-size:19px;margin:0 0 12px}.owner-card p{color:#806e75;line-height:1.8}
-        .status{display:inline-flex;align-items:center;gap:9px;border-radius:999px;padding:9px 14px;font-weight:800}.status--on{background:#fdecec;color:#b23a3a}.status--off{background:#eaf8f1;color:#28784f}.dot{width:9px;height:9px;border-radius:50%;background:currentColor}
-        label{display:block;font-weight:700;margin:18px 0 8px}textarea{width:100%;box-sizing:border-box;min-height:130px;border:1px solid #ddd0ea;border-radius:13px;padding:13px;font:inherit;line-height:1.8;resize:vertical}
-        .support-input{width:100%;box-sizing:border-box;min-height:46px;border:1px solid #ddd0ea;border-radius:13px;padding:10px 13px;background:#fff;font:inherit;direction:ltr;text-align:left}
-        .check-row{display:flex;align-items:center;gap:10px;margin-top:16px;font-weight:700}.check-row input{width:19px;height:19px;accent-color:#936bbe}
-        .notice.notice--error{margin-top:12px;background:#fff0f0;color:#a33131;border:1px solid #f1caca}
-        .button{display:inline-block;border:0;border-radius:12px;padding:11px 18px;background:#936bbe;color:#fff;text-decoration:none;font:inherit;font-weight:800;cursor:pointer}.button--quiet{background:#f3edf9;color:#63408a}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}.notice{padding:12px 14px;border-radius:12px;background:#eaf8f1;color:#28784f;line-height:1.8}
-    </style>
+    <link rel="stylesheet" href="<?= e(asset('css/admin-panel.css')) ?>">
+    <script defer src="<?= e(asset('js/admin-panel.js')) ?>"></script>
 </head>
-<body>
-<main class="owner-wrap">
-    <header class="owner-top">
-        <div><div class="owner-brand">گیسو بیوتی · پنل مالک</div><h1>مدیریت وضعیت سایت</h1></div>
-        <span class="status <?= $locked ? 'status--on' : 'status--off' ?>"><span class="dot"></span><?= $locked ? 'قفل سایت فعال است' : 'فروشگاه در دسترس است' ?></span>
-    </header>
+<body class="owner-body">
+<header class="owner-topbar"><span class="owner-brand">Gisoo BEAUTY · پنل مالک</span><span class="status <?= $locked ? 'status--on' : 'status--off' ?>"><?= $locked ? 'قفل سایت فعال است' : 'فروشگاه در دسترس است' ?></span><span class="topbar-spacer"></span><a href="<?= e(url('/')) ?>" target="_blank" rel="noopener">مشاهده سایت</a><form method="post" action="<?= e(url('/malek/logout')) ?>"><?= csrf_field() ?><button class="button button--quiet" type="submit">خروج امن</button></form></header>
+<main class="owner-wrap"><header class="admin-head"><div><div class="admin-brand">مدیریت امن فروشگاه</div><h1>مدیریت وضعیت سایت</h1></div></header>
+<div class="admin-kpi-grid"><div class="admin-kpi"><small>وضعیت سایت</small><strong><?= $locked ? 'قفل' : 'باز' ?></strong></div><div class="admin-kpi"><small>وضعیت فروش</small><strong><?= $snapshot['salesEnabled'] ? 'فعال' : 'بسته' ?></strong></div><div class="admin-kpi"><small>اتصال دیتابیس</small><strong><?= $snapshot['dbConnected'] ? 'متصل' : 'قطع' ?></strong><small>محصول فعال: <?= $snapshot['activeProducts'] === null ? '—' : e(fa_num($snapshot['activeProducts'])) ?></small></div><div class="admin-kpi"><small>رسیدهای منتظر بررسی</small><strong><?= $snapshot['pendingOrders'] === null ? '—' : e(fa_num($snapshot['pendingOrders'])) ?></strong><small><?= e($snapshot['serverTime']) ?></small></div></div>
     <?php if (!empty($notice)): ?><div class="notice" role="status"><?= e($notice) ?></div><?php endif; ?>
-    <section class="owner-card">
+    <div class="admin-two-col"><section class="owner-card owner-lock-card <?= $locked ? 'is-locked' : 'is-open' ?>">
         <h2>قفل موقت فروشگاه</h2>
         <p>با فعال‌کردن قفل، بازدیدکنندگان صفحه نگهداری را می‌بینند. ورود شما به پنل مالک و فایل‌های استاتیک باز می‌ماند.</p>
-        <form method="post" action="<?= e(url('/malek/site-lock')) ?>">
+        <p class="admin-alert">با فعال شدن قفل سایت، دسترسی به پنل مدیریت نیز مسدود می‌شود.</p><form method="post" action="<?= e(url('/malek/site-lock')) ?>">
             <?= csrf_field() ?>
             <label for="site-lock-message">پیام قابل نمایش به مشتریان</label>
-            <textarea id="site-lock-message" name="site_lock_message" maxlength="1000" required><?= e($message) ?></textarea>
+            <textarea id="site-lock-message" name="site_lock_message" maxlength="1000" required><?= e($message) ?></textarea><p class="lock-preview" data-lock-preview></p>
             <label class="check-row" for="site-lock-enabled"><input id="site-lock-enabled" type="checkbox" name="site_lock_enabled" value="1" <?= $locked ? 'checked' : '' ?>> فعال‌کردن قفل سایت</label>
             <div class="actions"><button class="button" type="submit">ذخیره تنظیمات</button><a class="button button--quiet" href="<?= e(url('/')) ?>">مشاهده سایت</a></div>
         </form>
@@ -52,21 +41,20 @@
         <?php if (!empty($supportError)): ?><div class="notice notice--error" role="alert"><?= e($supportError) ?></div><?php endif; ?>
         <form method="post" action="<?= e(url('/malek/support')) ?>">
             <?= csrf_field() ?>
-            <label for="support-phone">شماره تلفن پشتیبانی</label>
+            <label for="support-phone">شماره تلفن پشتیبانی <span class="admin-badge <?= $supportPhone !== '' ? 'admin-badge--success' : 'admin-badge--neutral' ?>"><?= $supportPhone !== '' ? 'ثبت‌شده' : 'خالی' ?></span></label>
             <input class="support-input" id="support-phone" name="support_phone" type="text" maxlength="20" inputmode="tel" placeholder="۰۹۱۲۳۴۵۶۷۸۹" value="<?= e($supportPhone ?? '') ?>" autocomplete="tel">
-            <label for="support-whatsapp">شماره یا لینک واتساپ</label>
+            <label for="support-whatsapp">شماره یا لینک واتساپ <span class="admin-badge <?= $supportWhatsApp !== '' ? 'admin-badge--success' : 'admin-badge--neutral' ?>"><?= $supportWhatsApp !== '' ? 'ثبت‌شده' : 'خالی' ?></span></label>
             <input class="support-input" id="support-whatsapp" name="support_whatsapp" type="text" maxlength="200" placeholder="۰۹۱۲۳۴۵۶۷۸۹" value="<?= e($supportWhatsApp ?? '') ?>" autocomplete="off">
-            <label for="support-instagram">آیدی یا لینک اینستاگرام</label>
+            <label for="support-instagram">آیدی یا لینک اینستاگرام <span class="admin-badge <?= $supportInstagram !== '' ? 'admin-badge--success' : 'admin-badge--neutral' ?>"><?= $supportInstagram !== '' ? 'ثبت‌شده' : 'خالی' ?></span></label>
             <input class="support-input" id="support-instagram" name="support_instagram_url" type="text" maxlength="200" placeholder="gisooahvaz" value="<?= e($supportInstagram ?? '') ?>" autocomplete="off">
             <label class="check-row" for="support-fab-enabled"><input id="support-fab-enabled" type="checkbox" name="support_fab_enabled" value="1" <?= !empty($supportEnabled) ? 'checked' : '' ?>> نمایش دکمه‌ی شناور پشتیبانی در سایت</label>
             <div class="actions"><button class="button" type="submit">ذخیره تنظیمات</button></div>
         </form>
     </section>
-    <section class="owner-card">
-        <h2>نشست مالک</h2>
-        <p>دسترسی این پنل مستقل از نشست مشتری است.</p>
-        <form method="post" action="<?= e(url('/malek/logout')) ?>"><?= csrf_field() ?><button class="button button--quiet" type="submit">خروج امن</button></form>
-    </section>
+    </div><section class="owner-card"><h2>امنیت نشست و دسترسی‌ها</h2>
+<p>کاربر: <?= e($ownerUsername) ?> · پایان نشست پس از ۲ ساعت عدم فعالیت</p><p>این نشست از مدیریت و مشتریان مستقل است.</p>
+<p><span class="admin-badge <?= $snapshot['adminConfigured'] ? 'admin-badge--success' : 'admin-badge--warning' ?>">پنل مدیریت: <?= $snapshot['adminConfigured'] ? 'پیکربندی‌شده' : 'پیکربندی‌نشده' ?></span></p>
+<a class="button button--quiet" href="<?= e(url('/admin')) ?>">پنل مدیریت</a><?php if ($locked): ?><p>تا باز شدن قفل سایت، دسترسی به مدیریت مسدود است.</p><?php endif; ?></section>
 </main>
 </body>
 </html>

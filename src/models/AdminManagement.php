@@ -24,6 +24,58 @@ final class AdminManagement
         return $result;
     }
 
+    /** Read-only dashboard metrics; failures in one query do not hide the others. */
+    public static function dashboardInsights(PDO $pdo): array
+    {
+        $result = [
+            'paidRevenueTotal' => 0, 'paidRevenue30d' => 0, 'paidOrders30d' => 0,
+            'shippedCount' => 0, 'outOfStockCount' => 0, 'activeCouponsCount' => 0,
+            'recentOrders' => [], 'lowStockProducts' => [],
+        ];
+        $queries = [
+            'paidRevenueTotal' => "SELECT COALESCE(SUM(total_toman), 0) FROM orders WHERE payment_status='paid' AND status NOT IN ('cancelled','refunded')",
+            'paidRevenue30d' => "SELECT COALESCE(SUM(total_toman), 0) FROM orders WHERE payment_status='paid' AND status NOT IN ('cancelled','refunded') AND created_at >= (NOW() - INTERVAL 30 DAY)",
+            'paidOrders30d' => "SELECT COUNT(*) FROM orders WHERE payment_status='paid' AND status NOT IN ('cancelled','refunded') AND created_at >= (NOW() - INTERVAL 30 DAY)",
+            'shippedCount' => "SELECT COUNT(*) FROM orders WHERE status='shipped'",
+            'outOfStockCount' => 'SELECT COUNT(*) FROM products WHERE is_active=1 AND stock=0',
+            'activeCouponsCount' => 'SELECT COUNT(*) FROM coupons WHERE is_active=1 AND (starts_at IS NULL OR starts_at <= NOW()) AND (ends_at IS NULL OR ends_at >= NOW())',
+            'recentOrders' => "SELECT o.id,o.order_no,o.recipient_name,o.total_toman,o.status,o.payment_status,o.created_at, EXISTS (SELECT 1 FROM payments p WHERE p.order_id=o.id AND p.gateway='card_transfer' AND p.receipt_image IS NOT NULL AND p.receipt_image <> '') AS has_receipt FROM orders o ORDER BY o.created_at DESC,o.id DESC LIMIT 6",
+            'lowStockProducts' => 'SELECT id,name,sku,stock,price_toman,sale_price_toman FROM products WHERE is_active=1 AND stock<=5 ORDER BY stock ASC,id DESC LIMIT 6',
+        ];
+        foreach ($queries as $key => $sql) {
+            try {
+                $stmt = $pdo->prepare($sql);
+                $stmt->execute();
+                $result[$key] = in_array($key, ['recentOrders', 'lowStockProducts'], true)
+                    ? $stmt->fetchAll(PDO::FETCH_ASSOC) : (int) $stmt->fetchColumn();
+            } catch (Throwable $exception) {
+                error_log('Admin dashboard insight failed: ' . get_class($exception));
+            }
+        }
+        return $result;
+    }
+
+    /** Counts mirror the mutually exclusive filters in the admin orders listing. */
+    public static function orderFilterCounts(PDO $pdo): array
+    {
+        $counts = array_fill_keys(['all', 'review', 'awaiting_payment', 'processing', 'shipped', 'completed', 'cancelled'], 0);
+        try {
+            $stmt = $pdo->prepare('SELECT status,payment_status,COUNT(*) AS total FROM orders GROUP BY status,payment_status');
+            $stmt->execute();
+            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $status = $row['status']; $payment = $row['payment_status']; $total = (int) $row['total'];
+                $counts['all'] += $total;
+                if ($status === 'awaiting_payment' && $payment === 'pending') $counts['review'] += $total;
+                elseif ($status === 'awaiting_payment' && in_array($payment, ['unpaid', 'rejected'], true)) $counts['awaiting_payment'] += $total;
+                elseif (in_array($status, ['processing', 'shipped', 'completed'], true)) $counts[$status] += $total;
+                elseif (in_array($status, ['cancelled', 'refunded'], true)) $counts['cancelled'] += $total;
+            }
+        } catch (Throwable $exception) {
+            error_log('Admin order counts failed: ' . get_class($exception));
+        }
+        return $counts;
+    }
+
     public static function customers(PDO $pdo, string $q, int $page): array
     {
         $q = Checkout::normalizeDigits(trim($q));
