@@ -7,4 +7,4 @@
         <?php foreach ($sortOptions as $value=>$label): ?><option value="<?= e($value) ?>" <?= $sort === $value ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select>
     </form>
 </div>
-<?php if ($activeChips): ?><div class="catalog-chips"><?php foreach ($activeChips as $chip): ?><a class="catalog-chip" href="<?= e(url($chip['remove_url'])) ?>" aria-label="<?= e($chip['remove_aria']) ?>"><span><?= e($chip['label']) ?></span><span class="catalog-chip__x" aria-hidden="true">×</span></a><?php endforeach; ?><a class="catalog-chips__clear" href="<?= e(url($clearFilterUrl)) ?>">پاک کردن همه</a></div><?php endif; ?>
+<?php if ($activeChips): ?><div class="catalog-chips" aria-label="فیلترهای فعال"><?php foreach ($activeChips as $chip): ?><a class="catalog-chip" href="<?= e(url($chip['remove_url'])) ?>" aria-label="<?= e($chip['remove_aria']) ?>"><span><?= e($chip['label']) ?></span><span class="catalog-chip__x" aria-hidden="true">×</span></a><?php endforeach; ?><a class="catalog-chips__clear" href="<?= e(url($clearFilterUrl)) ?>">پاک کردن همه</a></div><?php endif; ?>
