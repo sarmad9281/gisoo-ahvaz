@@ -130,3 +130,5 @@ a.admin-kpi:hover {
 
 /* Product form discounted price labels. */
 .admin-label--sale { color: #A32929; }
+
+[data-variant-unit-row][hidden] { display: none; }
