@@ -17,18 +17,17 @@ final class CategoryController extends Controller
             return;
         }
 
-        $allowedSorts = ['newest', 'cheapest', 'expensive', 'popular'];
-        $sort = (string) ($_GET['sort'] ?? 'newest');
-        if (!in_array($sort, $allowedSorts, true)) {
-            $sort = 'newest';
-        }
+        $basePath = '/category/' . rawurlencode((string)$category['slug']);
+        $filterState = CatalogFilter::parse($_GET, false);
+        $result = CatalogFilter::search((int)$category['id'], $filterState);
+        $products = $result['products'];
+        $sort = $filterState['sort'];
 
         $categoryDescription = trim((string) ($category['description'] ?? ''));
         if ($categoryDescription === '') {
             $categoryDescription = 'محصولات دسته‌ی «' . (string) $category['name'] . '» در گیسو بیوتی.';
         }
 
-        $products = Product::byCategory((int) $category['id'], $sort);
         Review::primeSummaries(array_column($products, 'id'));
         ProductVariant::primeCardSummaries(array_column($products, 'id'));
         $this->render('pages/category', [
@@ -39,6 +38,10 @@ final class CategoryController extends Controller
             'category' => $category,
             'products' => $products,
             'sort' => $sort,
+            'filterState' => $filterState, 'filterFacets' => $result['facets'], 'baseTotal' => $result['base_total'],
+            'activeChips' => CatalogFilter::activeChips($basePath, $filterState, $result['facets']),
+            'clearFilterUrl' => CatalogFilter::clearUrl($basePath, $filterState), 'filterBasePath' => $basePath,
+            'metaRobots' => ($filterState['has_active'] || $sort !== 'newest') ? 'noindex, follow' : null,
         ]);
     }
 }

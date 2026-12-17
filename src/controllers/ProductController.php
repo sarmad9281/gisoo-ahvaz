@@ -9,13 +9,11 @@ final class ProductController extends Controller
 {
     public function index(): void
     {
-        $allowedSorts = ['newest', 'popular', 'cheapest', 'expensive'];
-        $sort = (string) ($_GET['sort'] ?? 'newest');
-        if (!in_array($sort, $allowedSorts, true)) {
-            $sort = 'newest';
-        }
-
-        $products = Product::allActive($sort);
+        $basePath = '/products';
+        $filterState = CatalogFilter::parse($_GET, true);
+        $result = CatalogFilter::search(null, $filterState);
+        $products = $result['products'];
+        $sort = $filterState['sort'];
         Review::primeSummaries(array_column($products, 'id'));
         ProductVariant::primeCardSummaries(array_column($products, 'id'));
         $this->render('pages/products', [
@@ -24,6 +22,10 @@ final class ProductController extends Controller
             'canonicalUrl' => url('/products'),
             'products' => $products,
             'sort' => $sort,
+            'filterState' => $filterState, 'filterFacets' => $result['facets'], 'baseTotal' => $result['base_total'],
+            'activeChips' => CatalogFilter::activeChips($basePath, $filterState, $result['facets']),
+            'clearFilterUrl' => CatalogFilter::clearUrl($basePath, $filterState), 'filterBasePath' => $basePath,
+            'metaRobots' => ($filterState['has_active'] || $sort !== 'newest') ? 'noindex, follow' : null,
         ]);
     }
 

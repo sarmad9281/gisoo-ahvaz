@@ -24,24 +24,16 @@ $catImage = (string) ($category['image'] ?? 'icons/3d/perfume.svg');
                 <a href="<?= e(url('/categories')) ?>">دسته‌بندی‌ها</a><span aria-hidden="true">‹</span>
                 <span aria-current="page"><?= e($category['name']) ?></span>
             </nav>
-            <div class="catalog-head__title"><h1><?= e($category['name']) ?></h1><span>(<?= e(fa_num(count($products))) ?> محصول)</span></div>
+            <div class="catalog-head__title"><h1><?= e($category['name']) ?></h1><span>(<?= e(fa_num(count($products))) ?><?= $filterState['has_active'] ? ' از ' . e(fa_num($baseTotal)) : '' ?> محصول)</span></div>
             <?php if (!empty($category['description'])): ?><p><?= e($category['description']) ?></p><?php endif; ?>
         </header>
 
-        <!-- نوار مرتب‌سازی -->
-        <div class="toolbar reveal">
-            <span class="toolbar__count"><?= fa_num(count($products)) ?> محصول</span>
-            <form class="toolbar__sort" method="get" action="<?= e(url('/category/' . $category['slug'])) ?>">
-                <label for="sort">مرتب‌سازی:</label>
-                <select name="sort" id="sort" onchange="this.form.submit()">
-                    <?php foreach ($sortOptions as $value => $label): ?>
-                        <option value="<?= e($value) ?>" <?= $sort === $value ? 'selected' : '' ?>><?= e($label) ?></option>
-                    <?php endforeach; ?>
-                </select>
-            </form>
-        </div>
+        <?php $showFilters = $baseTotal > 0 || !empty($filterState['has_active']); ?>
+        <div class="catalog-layout<?= $showFilters ? '' : ' catalog-layout--full' ?>">
+            <?php if ($showFilters) require __DIR__ . '/../partials/catalog-filters.php'; ?>
+            <div class="catalog-main">
+                <?php $sortId = 'sort'; require __DIR__ . '/../partials/catalog-toolbar.php'; ?>
 
-        <!-- گرید محصولات -->
         <?php if ($products !== []): ?>
             <div class="product-grid">
                 <?php foreach ($products as $categoryProduct): ?>
@@ -50,6 +42,8 @@ $catImage = (string) ($category['image'] ?? 'icons/3d/perfume.svg');
                     })($categoryProduct); ?>
                 <?php endforeach; ?>
             </div>
+        <?php elseif ($filterState['has_active']): ?>
+            <div class="empty-state"><h2>محصولی با این فیلترها پیدا نشد</h2><p>فیلترها را تغییر دهید و دوباره تلاش کنید.</p><a class="btn btn--primary" href="<?= e(url($clearFilterUrl)) ?>">پاک کردن همه فیلترها</a></div>
         <?php else: ?>
             <div class="empty-state reveal">
                 <img src="<?= e(asset($catImage)) ?>" alt="" aria-hidden="true">
@@ -58,5 +52,7 @@ $catImage = (string) ($category['image'] ?? 'icons/3d/perfume.svg');
                 <a class="btn btn--primary" href="<?= e(url('/')) ?>">بازگشت به خانه</a>
             </div>
         <?php endif; ?>
+            </div>
+        </div>
     </div>
 </div>

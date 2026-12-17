@@ -711,9 +711,41 @@
         revealItems.forEach((item) => observer.observe(item));
     } else revealItems.forEach((item) => item.classList.add('is-visible'));
 
+    const filterDrawer = $('#catalogFilterDrawer');
+    const filterOverlay = $('#catalogFilterOverlay');
+    const filterOpenBtn = $('[data-filter-open]');
+    const filterCloseBtn = $('[data-filter-close]', filterDrawer || document);
+    const filterDesktop = window.matchMedia('(min-width: 900px)');
+    const closeFilterDrawer = (restoreFocus = false) => {
+        const wasOpen = !!filterDrawer?.classList.contains('is-open');
+        filterDrawer?.classList.remove('is-open');
+        filterDrawer?.removeAttribute('role'); filterDrawer?.removeAttribute('aria-modal');
+        if (filterOverlay) filterOverlay.hidden = true;
+        document.body.classList.remove('filter-open');
+        filterOpenBtn?.setAttribute('aria-expanded', 'false');
+        if (restoreFocus && wasOpen) filterOpenBtn?.focus();
+    };
+    const openFilterDrawer = () => {
+        if (!filterDrawer || !filterOverlay || filterDesktop.matches) return;
+        filterDrawer.classList.add('is-open'); filterDrawer.setAttribute('role', 'dialog'); filterDrawer.setAttribute('aria-modal', 'true');
+        filterOverlay.hidden = false; document.body.classList.add('filter-open'); filterOpenBtn?.setAttribute('aria-expanded', 'true'); filterCloseBtn?.focus();
+    };
+    filterOpenBtn?.addEventListener('click', openFilterDrawer);
+    filterCloseBtn?.addEventListener('click', () => closeFilterDrawer(true));
+    filterOverlay?.addEventListener('click', () => closeFilterDrawer(true));
+    filterDesktop.addEventListener('change', () => { if (filterDesktop.matches) closeFilterDrawer(); });
+    const filterForm = $('[data-catalog-filter-form]');
+    const priceFields = filterForm ? $$('input[name="min_price"], input[name="max_price"]', filterForm) : [];
+    const enablePriceFields = () => priceFields.forEach((input) => { input.disabled = false; });
+    filterForm?.addEventListener('submit', () => {
+        priceFields.forEach((input) => { if (input.value.trim() === '') input.disabled = true; });
+        window.setTimeout(enablePriceFields, 0);
+    });
+    window.addEventListener('pageshow', enablePriceFields);
+
     document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') {
-            closeMenu(); closeSearch(); closeStory(); closeLoginModal();
+            closeMenu(); closeSearch(); closeStory(); closeLoginModal(); closeFilterDrawer(true);
         } else if (!storyViewer?.hidden && event.key === 'ArrowRight') nextStory();
         else if (!storyViewer?.hidden && event.key === 'ArrowLeft') previousStory();
     });
