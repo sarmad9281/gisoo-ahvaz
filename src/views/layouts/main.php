@@ -84,7 +84,7 @@ if ($requestedOgUrl === false) {
         <?php endif; ?>
     </div>
 
-    <main class="main">
+    <main class="main<?= str_ends_with((string)$file, '/pages/home.php') ? ' main--home' : '' ?>">
         <?php require $file; ?>
     </main>
 
