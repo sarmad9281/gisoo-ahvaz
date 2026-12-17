@@ -90,7 +90,7 @@ $cartCount = Cart::countForCurrentKey();
                 <a href="<?= e(url('/products')) ?>"><span class="mobile-menu__icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16l-1 13H5L4 7zM9 7V5a3 3 0 0 1 6 0v2"/></svg></span>همه محصولات</a>
             </div>
             <div class="mobile-menu__group"><span class="mobile-menu__label">دسته‌بندی‌ها</span>
-                <?php foreach ($navCategories as $category): $categoryIcon = (string) ($category['image'] ?? 'icons/3d/sparkle.svg'); $isSvg = strtolower(pathinfo($categoryIcon, PATHINFO_EXTENSION)) === 'svg'; ?>
+                <?php foreach ($navCategories as $category): $categoryIcon = trim((string) ($category['image'] ?? '')) ?: 'icons/3d/sparkle.svg'; $isSvg = strtolower(pathinfo($categoryIcon, PATHINFO_EXTENSION)) === 'svg'; ?>
                     <a href="<?= e(url('/category/' . rawurlencode((string)$category['slug']))) ?>"><span class="mobile-menu__icon"><img class="<?= $isSvg ? '' : 'mobile-menu__photo' ?>" src="<?= e(asset($categoryIcon)) ?>" alt="" aria-hidden="true"></span><?= e($category['name']) ?></a>
                 <?php endforeach; ?>
             </div>

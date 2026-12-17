@@ -413,7 +413,7 @@ body.storefront .home-product-card__image,body.storefront .home-search-results .
 .home-product-card__brand { font-size:11px; }
 body.storefront .home-product-card__discount { font-size:11px; border-radius:6px; padding:2px 7px; }
 .home-product-card .home-add-button,.home-product-card .cart-stepper--home { border-radius:9px; min-height:36px; font-size:12px; box-shadow:none; }
-.deal-countdown { padding:6px 10px; border-radius:8px; gap:6px; }
+.deal-countdown { padding:6px 10px; border-radius:8px; gap:6px; flex-wrap:wrap; row-gap:2px; }
 .deal-countdown__label { font-size:11px; color:#5C4E6B; }
 .deal-countdown__time { direction:rtl; unicode-bidi:isolate; font-size:12px; font-weight:800; color:#4E2278; white-space:nowrap; }
 .home-banner__card { border-radius:14px; border:1px solid #E8E0F0; box-shadow:none; }
@@ -470,7 +470,7 @@ body.storefront .footer-links a { font-size:12px; }
 @media (min-width:1080px) { .newest-rail { grid-template-columns:repeat(4,minmax(0,1fr)); } }
 .deal-rail--single { display:block; overflow:visible; padding:0; }
 .deal-rail--single .home-product-card--deal { display:grid; grid-template-columns:minmax(126px,38%) minmax(0,1fr); align-items:stretch; flex:none; width:100%; border-radius:14px; }
-body.storefront .deal-rail--single .home-product-card__image { aspect-ratio:auto; height:100%; min-height:184px; border-inline-end:1px solid #EFEAF5; }
+body.storefront .deal-rail--single .home-product-card__image { aspect-ratio:auto; height:100%; min-height:184px; border-inline-end:1px solid #EFEAF5; border-bottom:0; }
 .deal-rail--single .home-product-card__body { padding:14px; justify-content:center; gap:6px; }
 .deal-rail--single .home-product-card__brand,.deal-rail--single .home-product-card__name { padding-inline-end:40px; }
 body.storefront .deal-rail--single .home-product-card__discount { top:8px; inset-inline-start:8px; }
