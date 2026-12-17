@@ -171,18 +171,20 @@ final class OwnerController
         }
 
         foreach ($footerSettings as $key => $value) {
-            $limit = $key === 'footer_tagline' ? 160 : 200;
+            $limit = match ($key) { 'footer_slogan', 'footer_copyright' => 80, 'footer_trust' => 120, 'footer_tagline' => 160, 'shop_address' => 220, 'shop_map_url' => 300, 'shop_about' => 400, 'footer_enamad_visible' => 1, default => 200 };
             if ($value === null || preg_match('//u', $value) !== 1 || $this->characterLength($value) > $limit) {
                 $errors[] = 'متن یا نشانی تنظیمات فوتر معتبر نیست.';
                 continue;
             }
             $valid = match ($key) {
+                'shop_map_url' => $value === '' || Support::validMapUrl($value),
+                'footer_enamad_visible' => in_array($value, ['', '0', '1'], true),
                 'maker_telegram' => $value === '' || Support::normalizeTelegram($value) !== null,
                 'maker_whatsapp' => $value === '' || Support::normalizeWhatsApp($value) !== null,
                 'maker_instagram' => $value === '' || Support::normalizeInstagram($value) !== null,
                 default => true,
             };
-            if (!$valid) $errors[] = 'نشانی ارتباط با سازنده معتبر نیست.';
+            if (!$valid) $errors[] = 'نشانی یا مقدار تنظیمات فوتر معتبر نیست.';
         }
 
         if ($errors !== []) {
@@ -277,7 +279,7 @@ final class OwnerController
     private function footerSettings(): array
     {
         $result = [];
-        foreach (['footer_tagline', 'maker_telegram', 'maker_whatsapp', 'maker_instagram'] as $key) $result[$key] = $this->settingText($key);
+        foreach (['footer_slogan', 'shop_about', 'footer_trust', 'footer_tagline', 'footer_copyright', 'shop_address', 'shop_map_url', 'footer_enamad_visible', 'maker_telegram', 'maker_whatsapp', 'maker_instagram'] as $key) $result[$key] = $this->settingText($key);
         return $result;
     }
 
