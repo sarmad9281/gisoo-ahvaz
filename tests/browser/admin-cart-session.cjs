@@ -108,6 +108,51 @@ const { chromium } = require('playwright');
     assert.notEqual(adminSession, guestSession, 'Admin login did not rotate PHP session ID.');
 
     await page.setViewportSize({ width: 390, height: 844 });
+    // Phase 10: the closed sidebar is never visible or hit-testable, and review HTML remains a single document.
+    const reviewsResponse = await page.goto(`${base}/admin/reviews`, { waitUntil: 'networkidle' });
+    assert.equal(reviewsResponse.status(), 200, 'Reviews must render successfully rather than a partial 503.');
+    const reviewsHtml = await reviewsResponse.text();
+    assert.equal((reviewsHtml.match(/<!doctype\s+html/gi) || []).length, 1, 'A failed render must not append a second document.');
+    assert.doesNotMatch(reviewsHtml, /href\s*=\s*["']?\s*(?:<!doctype|%3c!doctype)/i, 'A link must never absorb the unavailable page.');
+    assert.equal(await page.locator('h1').count(), 1);
+    assert.equal(await page.locator('h1').innerText(), 'مدیریت دیدگاه‌ها');
+    assert.equal(await page.locator('.review-tabs a').count(), 4);
+    assert.equal(await page.locator('.review-tabs a.is-active').getAttribute('href'), '/admin/reviews?status=pending');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Review tabs and cards must fit mobile.');
+    const sidebar = page.locator('.panel-sidebar');
+    assert.equal(await sidebar.isVisible(), false, 'Closed mobile sidebar must be hidden.');
+    assert.equal(await sidebar.evaluate(el => getComputedStyle(el).pointerEvents), 'none', 'Closed sidebar cannot intercept taps.');
+    assert.equal(await sidebar.locator('a').count(), 10, 'All navigation links are confined to the sidebar.');
+    assert.ok(await sidebar.locator('a').evaluateAll(links => links.every(link => {
+      const rect = link.getBoundingClientRect();
+      return !rect.width || !rect.height || rect.right <= 0 || rect.left >= innerWidth;
+    })), 'Closed sidebar links have no hit targets inside the viewport.');
+    assert.ok(await page.locator('a').evaluateAll(links => links.every(link => {
+      const href = link.getAttribute('href');
+      return href && !/(?:<!doctype|%3c!doctype)/i.test(href);
+    })), 'Every rendered admin link has a non-empty, well-formed href.');
+    await page.locator('[data-panel-menu-open]').click();
+    assert.equal(await sidebar.isVisible(), true, 'Menu opens on mobile.');
+    assert.equal(await sidebar.evaluate(el => getComputedStyle(el).pointerEvents), 'auto');
+    await page.keyboard.press('Escape');
+    assert.equal(await sidebar.isVisible(), false, 'Escape closes the menu.');
+    await page.locator('[data-panel-menu-open]').click();
+    await page.locator('#panelOverlay').click({ position: { x: 5, y: 100 } });
+    assert.equal(await sidebar.isVisible(), false, 'The overlay closes the menu.');
+    await page.goto(`${base}/admin/reviews?status=approved&page=2`, { waitUntil: 'networkidle' });
+    assert.equal(await page.locator('.review-tabs a.is-active').getAttribute('href'), '/admin/reviews?status=approved', 'Filter state reaches the view.');
+    assert.equal(await page.locator('a[href="/admin/reviews?status=approved&page=1"]').count(), 1, 'Integer page number reaches pagination.');
+    assert.doesNotMatch(await page.locator('body').innerText(), /سرویس موقتاً در دسترس نیست/);
+    const noJsContext = await browser.newContext({ storageState: await context.storageState(), viewport: { width: 390, height: 844 }, javaScriptEnabled: false });
+    try {
+      const noJsPage = await noJsContext.newPage();
+      await noJsPage.goto(`${base}/admin/reviews`, { waitUntil: 'networkidle' });
+      assert.equal(await noJsPage.locator('.panel-sidebar').isVisible(), false, 'Sidebar remains hidden even before JS initializes.');
+      assert.equal(await noJsPage.locator('.panel-sidebar').evaluate(el => getComputedStyle(el).pointerEvents), 'none');
+    } finally { await noJsContext.close(); }
+    const unknownAdmin = await page.goto(`${base}/admin/phase10-route-does-not-exist`, { waitUntil: 'networkidle' });
+    assert.equal(unknownAdmin.status(), 404, 'Unknown admin paths retain the existing 404.');
+    assert.equal(((await unknownAdmin.text()).match(/<!doctype\s+html/gi) || []).length, 1);
     await page.goto(`${base}/admin/coupons/new`, { waitUntil: 'networkidle' });
     assert.equal(await page.locator('input[type="datetime-local"]').count(), 0, 'Gregorian native inputs must be absent.');
     await page.locator('[data-jwp-trigger]').first().click();

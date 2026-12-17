@@ -1202,10 +1202,10 @@ final class AdminController extends Controller
         redirect('/admin/reviews?status='.$status);
     }
 
-    private function renderPage(string $page, array $data, int $status = 200): void
+    private function renderPage(string $viewName, array $data, int $httpStatus = 200): void
     {
-        $data['adminPage'] = $page;
-        $data['useShell'] = !in_array($page, ['login', 'unavailable'], true);
+        $data['adminPage'] = $viewName;
+        $data['useShell'] = !in_array($viewName, ['login', 'unavailable'], true);
         if ($data['useShell']) {
             $stats = array_fill_keys(['reviewCount','processingCount','lowStockCount','activeProductsCount','customersCount'], 0);
             $pendingReviewsCount = 0;
@@ -1217,7 +1217,7 @@ final class AdminController extends Controller
                 if ($pdo) {
                     $stats = AdminManagement::stats($pdo);
                     try { $pendingReviewsCount = Review::pendingCount($pdo); } catch (Throwable) {}
-                    if ($page === 'dashboard') $data['insights'] = AdminManagement::dashboardInsights($pdo);
+                    if ($viewName === 'dashboard') $data['insights'] = AdminManagement::dashboardInsights($pdo);
                 }
             } catch (Throwable) {}
             $data += ['salesEnabled' => $shellSalesEnabled];
@@ -1227,9 +1227,9 @@ final class AdminController extends Controller
             $data['navBadges'] = ['review'=>$stats['reviewCount'], 'reviews'=>$pendingReviewsCount, 'low_stock'=>$stats['lowStockCount']];
             $data['currentJalaliDate'] = fa_date(gmdate('Y-m-d\TH:i:s\Z'), true);
         }
-        http_response_code($status);
+        http_response_code($httpStatus);
         extract($data, EXTR_SKIP);
-        $file = __DIR__ . '/../views/admin/' . $page . '.php';
+        $file = __DIR__ . '/../views/admin/' . $viewName . '.php';
         if (!is_file($file)) {
             http_response_code(500);
             echo 'خطای داخلی سرور';

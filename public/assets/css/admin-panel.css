@@ -88,3 +88,42 @@ a.admin-kpi:hover {
 .admin-alert-strip a:hover { background: #ffebc2; }
 .review-reject-button { margin-top: 8px; }
 .homepage-add { margin-bottom: 12px; }
+
+/* Phase 10: contain mobile navigation and keep review moderation legible. */
+.panel-sidebar { overflow: hidden; }
+.panel-sidebar .sidebar-link svg { width:20px; height:20px; flex:none; overflow:visible; }
+.panel-auth__card h1 { overflow-wrap:normal; word-break:normal; }
+.review-badge { display:inline-flex; padding:3px 9px; border-radius:99px; font-size:11px; font-weight:800; }
+.review-badge--buyer { background:#E6F7EE; color:#16653B; border:1px solid #9ADBB8; }
+.review-badge--nonbuyer { background:#FFF3DC; color:#8A4B00; border:1px solid #F2C57C; }
+.review-stars { color:#D99B26; }
+.review-actions { display:flex; flex-direction:column; align-items:stretch; gap:10px; margin-top:16px; }
+.review-actions form { width:100%; margin:0; }
+.review-actions .admin-button { width:100%; }
+.review-reject-form { display:flex; flex-direction:column; align-items:stretch; gap:8px; }
+.review-reject-form label { display:block; }
+.review-reject-form .admin-input { width:100%; }
+@media (max-width:959px) {
+  .panel-sidebar {
+    position:fixed;
+    inset-block:0;
+    inset-inline-start:0;
+    width:min(280px,86vw);
+    z-index:400;
+    visibility:hidden;
+    pointer-events:none;
+    transform:translateX(110%);
+  }
+  html[dir="rtl"] .panel-sidebar { transform:translateX(-110%); }
+  .panel-sidebar:not(.is-open) { display:none !important; }
+  .panel-sidebar.is-open {
+    display:flex !important;
+    visibility:visible;
+    pointer-events:auto;
+    transform:none !important;
+  }
+}
+@media (max-width:599px) {
+  .review-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .review-tabs a { display:flex; align-items:center; justify-content:center; text-align:center; min-width:0; }
+}
