@@ -5,14 +5,14 @@
 <?php foreach ($coupons as $coupon):
 $status = (int)$coupon['is_active'] !== 1 ? 'غیرفعال' : ((int)$coupon['not_started'] ? 'شروع نشده' : ((int)$coupon['is_expired'] ? 'منقضی شده' : ($coupon['max_uses'] !== null && (int)$coupon['used_count'] >= (int)$coupon['max_uses'] ? 'تکمیل ظرفیت' : 'فعال')));
 $id=(int)$coupon['id']; ?>
-<section class="admin-card" style="overflow-wrap:anywhere">
+<section class="admin-card">
     <h2 dir="ltr"><?= e($coupon['code']) ?></h2>
-    <p>تخفیف: <?= e($coupon['type'] === 'percent' ? fa_num((int)$coupon['value']) . '٪' : toman((int)$coupon['value'])) ?> · وضعیت: <?= e($status) ?></p>
+    <p><span class="admin-badge <?= $status === 'فعال' ? 'admin-badge--success' : 'admin-badge--neutral' ?>"><?= e($status) ?></span> تخفیف: <?= e($coupon['type'] === 'percent' ? fa_num((int)$coupon['value']) . '٪' : toman((int)$coupon['value'])) ?> · وضعیت: <?= e($status) ?></p>
     <p>حداقل خرید: <?= e((int)$coupon['min_order_toman'] > 0 ? toman((int)$coupon['min_order_toman']) : 'ندارد') ?></p>
     <p>مصرف: <?= e(fa_num((int)$coupon['used_count'])) ?> از <?= e($coupon['max_uses'] === null ? 'نامحدود' : fa_num((int)$coupon['max_uses'])) ?></p>
     <p>شروع: <?= e($coupon['starts_at'] ? fa_datetime($coupon['starts_at']) : 'بدون محدودیت') ?> · پایان: <?= e($coupon['ends_at'] ? fa_datetime($coupon['ends_at']) : 'بدون محدودیت') ?></p>
     <div class="admin-actions"><a class="admin-button admin-button--quiet" href="<?= e(url('/admin/coupons/' . $id)) ?>">ویرایش</a>
         <form method="post" action="<?= e(url('/admin/coupons/' . $id . '/toggle')) ?>"><?= admin_csrf_field() ?><button class="admin-button"><?= (int)$coupon['is_active'] ? 'غیرفعال‌کردن' : 'فعال‌کردن' ?></button></form>
-        <?php if ((int)$coupon['used_count'] === 0): ?><form method="post" action="<?= e(url('/admin/coupons/' . $id . '/delete')) ?>" onsubmit="return confirm('کد تخفیف حذف شود؟')"><?= admin_csrf_field() ?><button class="admin-button admin-button--quiet">حذف</button></form><?php endif; ?>
+        <?php if ((int)$coupon['used_count'] === 0): ?><form method="post" action="<?= e(url('/admin/coupons/' . $id . '/delete')) ?>" onsubmit="return confirm('کد تخفیف حذف شود؟')"><?= admin_csrf_field() ?><button class="admin-button admin-button--danger">حذف</button></form><?php endif; ?>
     </div>
 </section><?php endforeach; ?>

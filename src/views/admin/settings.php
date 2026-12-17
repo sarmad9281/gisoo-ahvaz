@@ -11,7 +11,7 @@
 <?php if (isset($errors['_form'])): ?><div class="admin-alert" role="alert"><?= e($errors['_form']) ?></div><?php endif; ?>
 <section class="admin-card">
     <h2>اطلاعات کارت</h2>
-    <p>وضعیت فعلی: <strong class="admin-value"><?= $cardConfigured ? 'کارت و نام ثبت شده' : e($cardMasked) ?></strong></p>
+    <p>وضعیت فعلی: <strong class="admin-badge <?= $cardConfigured ? 'admin-badge--success' : 'admin-badge--warning' ?>"><?= $cardConfigured ? 'کارت و نام ثبت شده' : e($cardMasked) ?></strong></p>
     <?php if ($cardConfigured): ?>
         <p>شمارهٔ ذخیره‌شده: <strong class="admin-value" dir="ltr"><?= e($cardMasked) ?></strong></p>
         <p>نام صاحب کارت فعلی: <strong class="admin-value"><?= e($currentCardOwner) ?></strong></p>
@@ -55,4 +55,3 @@
         <div class="admin-actions"><button class="admin-button" type="submit">ذخیره تنظیمات</button><a class="admin-button admin-button--quiet" href="<?= e(url('/admin')) ?>">بازگشت</a></div>
     </form>
 </section>
-<section class="admin-card"><form method="post" action="<?= e(url('/admin/logout')) ?>"><?= admin_csrf_field() ?><button class="admin-button admin-button--quiet" type="submit">خروج امن</button></form></section>

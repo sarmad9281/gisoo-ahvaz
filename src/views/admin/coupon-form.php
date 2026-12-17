@@ -1,5 +1,5 @@
 <?php $editing=(int)$coupon['id'] > 0; ?>
-<header class="admin-head"><h1><?= $editing ? 'ویرایش کد تخفیف' : 'کد تخفیف جدید' ?></h1><a class="admin-button admin-button--quiet" href="<?= e(url('/admin/coupons')) ?>">بازگشت</a></header>
+<header class="admin-head"><div><div class="admin-brand">گیسو · مدیریت فروشگاه</div><h1><?= $editing ? 'ویرایش کد تخفیف' : 'کد تخفیف جدید' ?></h1></div><a class="admin-button admin-button--quiet" href="<?= e(url('/admin/coupons')) ?>">بازگشت</a></header>
 <?php if (is_string($notice) && $notice !== ''): ?><p class="admin-alert" role="alert"><?= e($notice) ?></p><?php endif; ?>
 <section class="admin-card"><form method="post" action="<?= e(url('/admin/coupons/save')) ?>">
     <?= admin_csrf_field() ?><input type="hidden" name="id" value="<?= e((string)$coupon['id']) ?>">

@@ -127,7 +127,9 @@ final class AdminController extends Controller
             if (!in_array($filter, ['all','review','awaiting_payment','processing','shipped','completed','cancelled'], true)) $filter = 'all';
             $q = is_string($_GET['q'] ?? null) ? trim(Checkout::normalizeDigits(substr($_GET['q'], 0, 480))) : '';
             $page = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]) ?: 1;
-            $this->renderPage('orders-list', ['title'=>'مدیریت سفارش‌ها', 'orderPage'=>Order::pageForAdmin($filter, $q, (int)$page), 'filter'=>$filter, 'query'=>$q]);
+            $filterCounts = [];
+            try { $pdo = Database::connection(); if ($pdo) $filterCounts = AdminManagement::orderFilterCounts($pdo); } catch (Throwable) {}
+            $this->renderPage('orders-list', ['title'=>'مدیریت سفارش‌ها', 'orderPage'=>Order::pageForAdmin($filter, $q, (int)$page), 'filter'=>$filter, 'query'=>$q, 'filterCounts'=>$filterCounts]);
         } catch (Throwable $e) { $this->unavailable($e, 'Orders lookup failed'); }
     }
 
@@ -546,15 +548,19 @@ final class AdminController extends Controller
         try {
             $pdo = Database::connection(); if ($pdo === null) throw new RuntimeException('DB unavailable');
             $q = trim(substr(is_string($_GET['q'] ?? null) ? $_GET['q'] : '', 0, 100));
-            $lowStock = ($_GET['low_stock'] ?? null) === '1';
+            $filter = is_string($_GET['filter'] ?? null) ? $_GET['filter'] : 'all';
+            if (!in_array($filter, ['all', 'low_stock', 'out_of_stock', 'inactive'], true)) $filter = 'all';
+            if ($filter === 'all' && ($_GET['low_stock'] ?? null) === '1') $filter = 'low_stock';
+            $lowStock = $filter === 'low_stock';
             $page = max(1, min(100000, (int)($_GET['page'] ?? 1))); $size = 20; $like = '%' . $q . '%';
-            $where = '(p.name LIKE :name_q OR p.sku LIKE :sku_q OR p.brand LIKE :brand_q)' . ($lowStock ? ' AND p.is_active=1 AND p.stock<=5' : '');
+            $filterWhere = ['all'=>'', 'low_stock'=>' AND p.is_active=1 AND p.stock<=5', 'out_of_stock'=>' AND p.is_active=1 AND p.stock=0', 'inactive'=>' AND p.is_active=0'];
+            $where = '(p.name LIKE :name_q OR p.sku LIKE :sku_q OR p.brand LIKE :brand_q)' . $filterWhere[$filter];
             $count = $pdo->prepare('SELECT COUNT(*) FROM products p JOIN categories c ON c.id=p.category_id WHERE ' . $where);
             $count->execute([':name_q'=>$like,':sku_q'=>$like,':brand_q'=>$like]); $total=(int)$count->fetchColumn();
             $pages=max(1,(int)ceil($total/$size)); $page=min($page,$pages);
-            $stmt=$pdo->prepare('SELECT p.id,p.name,p.sku,p.slug,p.stock,p.is_active,p.is_featured,p.price_toman,p.inventory_version,c.name category_name FROM products p JOIN categories c ON c.id=p.category_id WHERE ' . $where . ' ORDER BY p.id DESC LIMIT :lim OFFSET :off');
+            $stmt=$pdo->prepare('SELECT p.id,p.name,p.sku,p.slug,p.stock,p.is_active,p.is_featured,p.price_toman,p.sale_price_toman,p.inventory_version,c.name category_name FROM products p JOIN categories c ON c.id=p.category_id WHERE ' . $where . ' ORDER BY p.id DESC LIMIT :lim OFFSET :off');
             $stmt->bindValue(':name_q',$like);$stmt->bindValue(':sku_q',$like);$stmt->bindValue(':brand_q',$like); $stmt->bindValue(':lim',$size,PDO::PARAM_INT); $stmt->bindValue(':off',($page-1)*$size,PDO::PARAM_INT); $stmt->execute();
-            $this->renderPage('catalog-list',['title'=>'محصولات | پنل مدیریت','rows'=>$stmt->fetchAll(),'kind'=>'products','q'=>$q,'lowStock'=>$lowStock,'page'=>$page,'pages'=>$pages]);
+            $this->renderPage('catalog-list',['title'=>'محصولات | پنل مدیریت','rows'=>$stmt->fetchAll(),'kind'=>'products','q'=>$q,'lowStock'=>$lowStock,'productFilter'=>$filter,'total'=>$total,'page'=>$page,'pages'=>$pages]);
         } catch(Throwable $e){$this->unavailable($e,'Admin product listing unavailable');}
     }
 
@@ -1198,10 +1204,28 @@ final class AdminController extends Controller
 
     private function renderPage(string $page, array $data, int $status = 200): void
     {
-        if ($page === 'dashboard') {
-            $data += array_fill_keys(['reviewCount','pendingReviewsCount','processingCount','lowStockCount','activeProductsCount','customersCount'], 0);
-            try { $data['salesEnabled'] = Checkout::salesEnabled(); } catch (Throwable) { $data['salesEnabled'] = false; }
-            try { $pdo = Database::connection(); if ($pdo) { $data = array_merge($data, AdminManagement::stats($pdo)); $data['pendingReviewsCount'] = Review::pendingCount($pdo); } } catch (Throwable) {}
+        $data['adminPage'] = $page;
+        $data['useShell'] = !in_array($page, ['login', 'unavailable'], true);
+        if ($data['useShell']) {
+            $stats = array_fill_keys(['reviewCount','processingCount','lowStockCount','activeProductsCount','customersCount'], 0);
+            $pendingReviewsCount = 0;
+            $shellSalesEnabled = false;
+            $data['insights'] = ['paidRevenueTotal'=>0, 'paidRevenue30d'=>0, 'paidOrders30d'=>0, 'shippedCount'=>0, 'outOfStockCount'=>0, 'activeCouponsCount'=>0, 'recentOrders'=>[], 'lowStockProducts'=>[]];
+            try { $shellSalesEnabled = Checkout::salesEnabled(); } catch (Throwable) {}
+            try {
+                $pdo = Database::connection();
+                if ($pdo) {
+                    $stats = AdminManagement::stats($pdo);
+                    try { $pendingReviewsCount = Review::pendingCount($pdo); } catch (Throwable) {}
+                    if ($page === 'dashboard') $data['insights'] = AdminManagement::dashboardInsights($pdo);
+                }
+            } catch (Throwable) {}
+            $data += ['salesEnabled' => $shellSalesEnabled];
+            $data['shellSalesEnabled'] = $shellSalesEnabled;
+            $data = array_merge($stats, $data);
+            $data['pendingReviewsCount'] = $pendingReviewsCount;
+            $data['navBadges'] = ['review'=>$stats['reviewCount'], 'reviews'=>$pendingReviewsCount, 'low_stock'=>$stats['lowStockCount']];
+            $data['currentJalaliDate'] = fa_date(gmdate('Y-m-d\TH:i:s\Z'), true);
         }
         http_response_code($status);
         extract($data, EXTR_SKIP);

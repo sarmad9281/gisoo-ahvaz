@@ -21,11 +21,11 @@
                 </option>
             <?php endforeach; ?>
         </select>
-        <label class="admin-label">SKU یکتا</label>
+        <div class="admin-grid"><div><label class="admin-label">SKU یکتا</label>
         <input required maxlength="80" class="admin-input admin-input--ltr" name="sku" value="<?= e($row['sku']) ?>">
-        <label class="admin-label">برند</label>
+        </div><div><label class="admin-label">برند</label>
         <input maxlength="160" class="admin-input" name="brand" value="<?= e($row['brand'] ?? '') ?>">
-        <label class="admin-label">توضیح کوتاه</label>
+        </div></div><label class="admin-label">توضیح کوتاه</label>
         <textarea class="admin-input" name="short_description" rows="3" maxlength="500"><?= e($row['short_description'] ?? '') ?></textarea>
         <label class="admin-label">توضیحات</label>
         <textarea class="admin-input" name="description" rows="5" maxlength="20000"><?= e($row['description'] ?? '') ?></textarea>
@@ -46,7 +46,7 @@
             <input id="main_image" class="admin-input" type="file" name="main_image" accept="image/jpeg,image/png,image/webp">
             <p class="admin-hint">فایل با بررسی MIME واقعی و decode/بازکدگذاری GD به JPEG پاک‌سازی می‌شود. اگر GD، حافظه، تنظیمات PHP یا ذخیره‌سازی در دسترس نباشد، ذخیره fail-closed می‌شود و تصویر قبلی باقی می‌ماند. فایل‌های گالری دیگر تغییر نمی‌کنند.</p>
             <?php if ($editing && is_string($row['main_image'] ?? null) && $row['main_image'] !== ''): ?>
-                <button class="admin-button admin-button--quiet" type="submit" name="image_action" value="delete" formnovalidate onclick="return confirm('فقط تصویر اصلی حذف شود؟ سایر تصاویر گالری حفظ می‌شوند.')">حذف تصویر اصلی</button>
+                <button class="admin-button admin-button--danger" type="submit" name="image_action" value="delete" formnovalidate onclick="return confirm('فقط تصویر اصلی حذف شود؟ سایر تصاویر گالری حفظ می‌شوند.')">حذف تصویر اصلی</button>
             <?php endif; ?>
         </div>
         <p class="admin-hint">Slug به‌طور خودکار از SKU ساخته می‌شود و سمت سرور در ویرایش تغییر نمی‌کند. ذخیرهٔ موجودی با نسخهٔ ردیف انجام می‌شود.</p>
@@ -59,10 +59,10 @@
     <?php if (!$editing): ?>
         <p>برای افزودن عکس‌های بیشتر به گالری، ابتدا محصول را ذخیره کنید.</p>
     <?php else: ?>
-        <div class="admin-grid">
+        <div class="admin-gallery-grid">
             <?php foreach ($galleryImages as $img): ?>
                 <div style="min-width:0"><img src="<?= e(asset((string)$img['path'])) ?>" alt="<?= e($row['name']) ?>" style="max-width:100%;max-height:160px;object-fit:contain">
-                    <form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/gallery/' . (int)$img['id'] . '/delete')) ?>" onsubmit="return confirm('تصویر از گالری حذف شود؟')"><?= admin_csrf_field() ?><button class="admin-button admin-button--quiet">حذف تصویر</button></form>
+                    <form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/gallery/' . (int)$img['id'] . '/delete')) ?>" onsubmit="return confirm('تصویر از گالری حذف شود؟')"><?= admin_csrf_field() ?><button class="admin-button admin-button--danger">حذف تصویر</button></form>
                 </div>
             <?php endforeach; ?>
         </div>
@@ -100,26 +100,26 @@ $variantFields = static function (array $variant): void {
     <h2>تنوع‌های محصول (رنگ، سایز، حجم و...)</h2>
     <?php if (!$editing): ?><p>ابتدا محصول را ذخیره کنید.</p><?php else: ?>
         <?php foreach ($variants as $variant): ?>
-            <div style="min-width:0;overflow-wrap:anywhere;border-bottom:1px solid #ddd;padding:12px 0">
+            <div class="admin-variant-row">
                 <p><?php if (preg_match('/^#[0-9A-Fa-f]{6}$/D', (string)($variant['color_hex'] ?? ''))): ?><span aria-hidden="true" style="display:inline-block;width:16px;height:16px;border:1px solid #888;border-radius:50%;background:<?= e($variant['color_hex']) ?>"></span> <?php endif; ?>
                     <strong><?= e($variant['option_name']) ?>: <?= e($variant['label']) ?></strong> · SKU: <?= e($variant['sku'] ?? '—') ?> · قیمت: <?= e(toman((int)$variant['price_toman'])) ?> · قیمت فروش: <?= $variant['sale_price_toman'] === null ? '—' : e(toman((int)$variant['sale_price_toman'])) ?> · موجودی: <?= e(fa_num((int)$variant['stock'])) ?> · <?= (int)$variant['is_active'] ? 'فعال' : 'غیرفعال' ?>
                 </p>
-                <details><summary>ویرایش</summary><form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/variants/save')) ?>"><?= admin_csrf_field() ?><?php $variantFields($variant); ?><button class="admin-button" type="submit">ذخیره تنوع</button></form></details>
+                <details class="admin-accordion"><summary>ویرایش</summary><form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/variants/save')) ?>"><?= admin_csrf_field() ?><?php $variantFields($variant); ?><button class="admin-button" type="submit">ذخیره تنوع</button></form></details>
                 <div class="admin-actions">
                     <form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/variants/' . (int)$variant['id'] . '/toggle')) ?>"><?= admin_csrf_field() ?><button class="admin-button admin-button--quiet"><?= (int)$variant['is_active'] ? 'غیرفعال' : 'فعال' ?></button></form>
-                    <form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/variants/' . (int)$variant['id'] . '/delete')) ?>" onsubmit="return confirm('این تنوع حذف شود؟')"><?= admin_csrf_field() ?><button class="admin-button admin-button--quiet">حذف</button></form>
+                    <form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/variants/' . (int)$variant['id'] . '/delete')) ?>" onsubmit="return confirm('این تنوع حذف شود؟')"><?= admin_csrf_field() ?><button class="admin-button admin-button--danger">حذف</button></form>
                 </div>
             </div>
         <?php endforeach; ?>
-        <details><summary>افزودن تنوع جدید</summary><form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/variants/save')) ?>"><?= admin_csrf_field() ?><?php $variantFields([]); ?><button class="admin-button" type="submit">افزودن تنوع</button></form></details>
+        <details class="admin-accordion"><summary>افزودن تنوع جدید</summary><form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/variants/save')) ?>"><?= admin_csrf_field() ?><?php $variantFields([]); ?><button class="admin-button" type="submit">افزودن تنوع</button></form></details>
     <?php endif; ?>
 </section>
 <section class="admin-card">
     <h2>مشخصات محصول</h2>
     <?php if (!$editing): ?><p>ابتدا محصول را ذخیره کنید.</p><?php else: ?>
         <?php foreach ($attributes as $attribute): ?>
-            <div class="admin-actions"><span><?= e($attribute['name']) ?>: <?= e($attribute['value']) ?></span>
-                <form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/attributes/' . (int)$attribute['id'] . '/delete')) ?>" onsubmit="return confirm('این مشخصه حذف شود؟')"><?= admin_csrf_field() ?><button class="admin-button admin-button--quiet">حذف</button></form>
+            <div class="admin-actions admin-attr-list"><span><?= e($attribute['name']) ?>: <?= e($attribute['value']) ?></span>
+                <form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/attributes/' . (int)$attribute['id'] . '/delete')) ?>" onsubmit="return confirm('این مشخصه حذف شود؟')"><?= admin_csrf_field() ?><button class="admin-button admin-button--danger">حذف</button></form>
             </div>
         <?php endforeach; ?>
         <form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/attributes/add')) ?>">

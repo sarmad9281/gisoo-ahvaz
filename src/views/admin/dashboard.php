@@ -1,28 +1,9 @@
-<?php
-/** @var string|null $notice */
-?>
-<header class="admin-head">
-    <div><div class="admin-brand">گیسو بیوتی · مدیریت فروشگاه</div><h1>پنل مدیریت</h1></div>
-    <form method="post" action="<?= e(url('/admin/logout')) ?>"><?= admin_csrf_field() ?><button class="admin-button admin-button--quiet" type="submit">خروج امن</button></form>
-</header>
+<header class="admin-head"><div><div class="admin-brand">گیسو بیوتی · نمای کلی</div><h1>پنل مدیریت</h1></div><nav class="admin-nav"><a class="admin-button" href="<?= e(url('/admin/products/new')) ?>">افزودن محصول</a><a class="admin-button admin-button--quiet" href="<?= e(url('/admin/settings')) ?>">تنظیمات فروش</a></nav></header>
 <?php if (is_string($notice) && $notice !== ''): ?><div class="admin-notice" role="status"><?= e($notice) ?></div><?php endif; ?>
-<section class="admin-card">
-    <h2>وضعیت فروش</h2>
-    <p><span class="admin-status"><?= !empty($salesEnabled) ? 'فروش فعال است' : 'فروش فعلاً بسته است' ?></span></p>
-    <p>وضعیت فروش را می‌توانید در تنظیمات تغییر دهید.</p>
-</section>
-<section class="admin-card">
-    <h2>خلاصه وضعیت</h2>
-    <div class="admin-grid">
-        <p><a href="<?= e(url('/admin/reviews?status=pending')) ?>">دیدگاه‌های منتظر تأیید: <?= e(fa_num($pendingReviewsCount)) ?></a></p>
-        <p><a href="<?= e(url('/admin/orders?filter=review')) ?>">منتظر بررسی رسید: <?= e(fa_num($reviewCount)) ?></a></p>
-        <p><a href="<?= e(url('/admin/orders?filter=processing')) ?>">در حال آماده‌سازی: <?= e(fa_num($processingCount)) ?></a></p>
-        <p><a href="<?= e(url('/admin/products?low_stock=1')) ?>">محصولات کم‌موجودی: <?= e(fa_num($lowStockCount)) ?></a></p>
-        <p>محصولات فعال: <?= e(fa_num($activeProductsCount)) ?></p><p>مشتریان: <?= e(fa_num($customersCount)) ?></p>
-    </div>
-</section>
-<section class="admin-card">
-    <h2>بخش‌های مدیریت فروشگاه</h2>
-    <p>از این بخش می‌توانید سفارش‌ها، محصولات، دسته‌بندی‌ها و تنظیمات پرداخت و ارسال را مدیریت کنید.</p>
-    <nav class="admin-nav"><a class="admin-button" href="<?= e(url('/admin/reviews')) ?>">مدیریت دیدگاه‌ها<?= !empty($pendingReviewsCount) ? e(' (' . fa_num($pendingReviewsCount) . ' منتظر تأیید)') : '' ?></a><a class="admin-button" href="<?= e(url('/admin/homepage')) ?>">محتوای صفحه اصلی</a><a class="admin-button" href="<?= e(url('/admin/coupons')) ?>">مدیریت کدهای تخفیف</a><a class="admin-button" href="<?= e(url('/admin/users')) ?>">مدیریت مشتریان</a><a class="admin-button" href="<?= e(url('/admin/orders')) ?>">مدیریت سفارش‌ها<?= !empty($reviewCount) ? e(' (' . fa_num($reviewCount) . ' منتظر بررسی)') : '' ?></a><a class="admin-button" href="<?= e(url('/admin/products')) ?>">مدیریت محصولات و انبار</a><a class="admin-button" href="<?= e(url('/admin/categories')) ?>">مدیریت دسته‌ها</a><a class="admin-button admin-button--quiet" href="<?= e(url('/admin/settings')) ?>">تنظیمات پرداخت و ارسال</a><a class="admin-button admin-button--quiet" href="<?= e(url('/')) ?>">مشاهده سایت</a></nav>
-</section>
+<section class="admin-card"><div class="admin-head"><div><span class="admin-badge <?= $salesEnabled ? 'admin-badge--success' : 'admin-badge--danger' ?>"><?= $salesEnabled ? 'فروش فعال است' : 'فروش فعلاً بسته است' ?></span><p>کنترل وضعیت فروش و بررسی سفارش‌ها</p></div><nav class="admin-nav"><a class="admin-button admin-button--quiet" href="<?= e(url('/admin/settings')) ?>">تنظیمات فروش</a><a class="admin-button" href="<?= e(url('/admin/orders')) ?>">مدیریت سفارش‌ها</a></nav></div></section>
+<?php $attention = [['رسیدهای منتظر بررسی',$reviewCount,'/admin/orders?filter=review'],['دیدگاه‌های منتظر تأیید',$pendingReviewsCount,'/admin/reviews?status=pending'],['سفارش‌های در حال آماده‌سازی',$processingCount,'/admin/orders?filter=processing'],['کالاهای ناموجود',$insights['outOfStockCount'],'/admin/products?filter=out_of_stock']]; ?>
+<div class="admin-notice" role="status"><?php $hasAttention=false; foreach ($attention as [$label,$count,$path]): if (!$count) continue; $hasAttention=true; ?><a href="<?= e(url($path)) ?>"><?= e($label) ?>: <?= e(fa_num($count)) ?></a> &nbsp; <?php endforeach; if (!$hasAttention): ?>همه چیز آرام است؛ مورد فوری وجود ندارد.<?php endif; ?></div>
+<div class="admin-kpi-grid">
+<?php foreach ([['منتظر بررسی رسید',fa_num($reviewCount),'/admin/orders?filter=review',''],['در حال آماده‌سازی',fa_num($processingCount),'/admin/orders?filter=processing',''],['دیدگاه‌های منتظر تأیید',fa_num($pendingReviewsCount),'/admin/reviews?status=pending',''],['کم‌موجودی',fa_num($lowStockCount),'/admin/products?filter=low_stock',fa_num($insights['outOfStockCount']).' ناموجود'],['فروش ۳۰ روز اخیر',toman($insights['paidRevenue30d']),'/admin/orders',fa_num($insights['paidOrders30d']).' سفارش'],['کل فروش تأییدشده',toman($insights['paidRevenueTotal']),'/admin/orders',''],['محصولات فعال',fa_num($activeProductsCount),'/admin/products',''],['مشتریان',fa_num($customersCount),'/admin/users','']] as [$label,$value,$path,$detail]): ?><a class="admin-kpi" href="<?= e(url($path)) ?>"><small><?= e($label) ?></small><strong><?= e($value) ?></strong><small><?= e($detail) ?></small></a><?php endforeach; ?></div>
+<div class="admin-two-col"><section class="admin-card"><div class="admin-head"><h2>آخرین سفارش‌ها</h2><a href="<?= e(url('/admin/orders')) ?>">همه سفارش‌ها ←</a></div><?php if (!$insights['recentOrders']): ?><p>سفارشی ثبت نشده است.</p><?php else: ?><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>سفارش</th><th>گیرنده</th><th>مبلغ</th><th>وضعیت</th><th>تاریخ</th><th></th></tr></thead><tbody><?php foreach ($insights['recentOrders'] as $order): ?><tr><td><?= e($order['order_no']) ?></td><td><?= e($order['recipient_name']) ?></td><td><?= e(toman((int)$order['total_toman'])) ?></td><td><span class="admin-badge"><?= e($order['status']) ?></span> <?php if ($order['has_receipt']): ?><span class="admin-badge admin-badge--info">رسید</span><?php endif; ?></td><td><?= e(fa_date($order['created_at'])) ?></td><td><a href="<?= e(url('/admin/orders/'.$order['id'])) ?>">مشاهده</a></td></tr><?php endforeach; ?></tbody></table></div><?php endif; ?></section>
+<section class="admin-card"><div class="admin-head"><h2>هشدار انبار</h2><a href="<?= e(url('/admin/products?filter=low_stock')) ?>">همه کم‌موجودی‌ها ←</a></div><?php if (!$insights['lowStockProducts']): ?><p>هشداری وجود ندارد.</p><?php else: ?><div class="admin-table-wrap"><table class="admin-table"><tbody><?php foreach ($insights['lowStockProducts'] as $product): ?><tr><td><?= e($product['name']) ?><br><small><?= e($product['sku']) ?></small></td><td><span class="admin-badge <?= (int)$product['stock'] === 0 ? 'admin-badge--danger' : 'admin-badge--warning' ?>"><?= (int)$product['stock'] === 0 ? 'ناموجود' : e(fa_num($product['stock'])) ?></span></td><td><a href="<?= e(url('/admin/products/'.$product['id'])) ?>">ویرایش</a></td></tr><?php endforeach; ?></tbody></table></div><?php endif; ?></section></div>
