@@ -478,3 +478,21 @@ body.storefront .deal-rail--single .home-product-card__discount { top:8px; inset
 body.storefront .deal-rail--single .home-product-card--deal { border-radius:14px; }
 .category-rail .home-category-card:hover,.deal-rail .home-product-card:hover,.newest-rail .home-product-card:hover { transform:none!important; }
 body.storefront .deals-section { background:#F4EFFA; }
+
+/* Phase 9B: warm surfaces around white cards, with lilac actions retained. */
+body.storefront .site-header { background: #fff; }
+body.storefront .home-section[aria-labelledby="homeCategoriesTitle"],
+body.storefront .home-section[aria-labelledby="newestTitle"],
+body.storefront .assurance-section { background: var(--grad-soft); }
+body.storefront .home-product-card--deal { border-color: var(--accent-soft); }
+body.storefront .home-product-card__discount {
+    background: var(--accent-soft);
+    color: #513B22;
+}
+body.storefront .deal-countdown {
+    background: var(--bg);
+    border: 1px solid var(--accent-soft);
+}
+body.storefront .deal-countdown__time { color: #755526; }
+body.storefront .home-section-heading h1::before,
+body.storefront .home-section-heading h2::before { background: var(--accent); }

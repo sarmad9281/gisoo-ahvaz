@@ -14,23 +14,23 @@
 
 /* ---------- متغیرها ---------- */
 :root {
-    --bg: #FAF8FC;
-    --bg-tint: #F2ECF8;
+    --bg: #FBF6F0;
+    --bg-tint: #F4EBE3;
     --card: #FFFFFF;
     --primary: #7E4FB8;
     --primary-dark: #633599;
     --primary-deep: #4E2278;
-    --accent: #D9A46A;
-    --accent-soft: #F2C6A0;
+    --accent: #C9A36A;
+    --accent-soft: #E8D4B0;
     --text: #1F1826;
     --text-soft: #685D73;
-    --border: #E8E0F0;
+    --border: #E8DFD4;
     --success: #2FA36B;
     --danger: #E05252;
 
     --grad-primary: linear-gradient(135deg, #8B5FC4 0%, #7344AD 100%);
-    --grad-soft: linear-gradient(135deg, #F6F2FA 0%, #EEE7F6 100%);
-    --grad-gold: linear-gradient(135deg, #F2C6A0 0%, #D9A46A 100%);
+    --grad-soft: linear-gradient(135deg, #FBF6F0 0%, #F4EBE3 100%);
+    --grad-gold: linear-gradient(135deg, #E8D4B0 0%, #C9A36A 100%);
 
     --shadow-sm: 0 1px 4px rgba(31, 24, 38, .05);
     --shadow-md: 0 6px 20px rgba(31, 24, 38, .07);
@@ -1538,3 +1538,14 @@ body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) 
 body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__brand { font-size:11px; }
 body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .cart-action--card .btn { border-radius:9px; min-height:36px; font-size:12px; box-shadow:none; }
 body.storefront :is(.category-page,.products-page,.wishlist-page,.product-page) .product-card__badges .badge { font-size:11px; border-radius:6px; padding:2px 7px; }
+
+/* Phase 9B: cream canvas and small champagne discount accents. */
+body.storefront { background: var(--bg); }
+body.storefront .badge--discount {
+    background: var(--accent-soft);
+    color: #513B22;
+}
+body.storefront .product-page .product-gallery__main .badge--discount {
+    background: var(--accent-soft);
+    color: #513B22;
+}
