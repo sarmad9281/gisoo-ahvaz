@@ -19,7 +19,10 @@ if ($variants !== []) {
 }
 
 $isNew = isset($product['created_at']) && strtotime((string) $product['created_at']) > time() - 30 * 86400;
-$mainImage = $images[0] ?? ['path' => 'icons/3d/perfume.svg', 'alt' => (string) $product['name']];
+// Resolve every gallery image consistently so thumbnails and the main view agree.
+foreach ($images as &$image) $image['path'] = catalog_demo_image(isset($image['path']) ? (string)$image['path'] : null, $product);
+unset($image);
+$mainImage = $images[0] ?? ['path' => catalog_demo_image(null, $product), 'alt' => (string) $product['name']];
 $wishlistUserId = (int) ($_SESSION['user_id'] ?? 0);
 $wishlistAuthenticated = $wishlistUserId > 0;
 $wishlistSaved = $wishlistAuthenticated && Wishlist::contains($wishlistUserId, (int) $product['id']);

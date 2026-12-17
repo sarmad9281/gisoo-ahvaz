@@ -8,7 +8,7 @@ $price = final_price($product);
 $stock = (int) ($product['stock'] ?? 0);
 $variantSummary = class_exists(ProductVariant::class, false) ? ProductVariant::cardSummary((int)$product['id']) : ['has_variants' => false];
 $isNew = isset($product['created_at']) && strtotime((string) $product['created_at']) > time() - 30 * 86400;
-$image = (string) ($product['image'] ?? 'icons/3d/perfume.svg');
+$image = catalog_demo_image(isset($product['image']) ? (string)$product['image'] : null, $product);
 $wishlistUserId = (int) ($_SESSION['user_id'] ?? 0);
 $wishlistAuthenticated = $wishlistUserId > 0;
 $wishlistSaved = $wishlistAuthenticated && Wishlist::contains($wishlistUserId, (int) $product['id']);

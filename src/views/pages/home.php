@@ -67,9 +67,9 @@ foreach ($highlights as $highlight) {
                     <a class="text-link" href="<?= e(url('/categories')) ?>">مشاهده همه ←</a>
                 </div>
                 <div class="horizontal-rail category-rail" id="categoryRail" tabindex="0" aria-label="دسته‌بندی‌های محصولات">
-                    <?php foreach ($categories as $category): ?>
+                    <?php foreach ($categories as $category): $categoryImage = catalog_category_image(isset($category['image']) ? (string)$category['image'] : null, (string)($category['slug'] ?? '')); ?>
                         <a class="home-category-card" href="<?= e(url('/category/' . $category['slug'])) ?>" data-depth-card>
-                            <span class="home-category-card__art"><img src="<?= e(asset((string) ($category['image'] ?? 'icons/3d/perfume.svg'))) ?>" alt="" loading="lazy"></span>
+                            <span class="home-category-card__art<?= strtolower(pathinfo($categoryImage, PATHINFO_EXTENSION)) === 'svg' ? '' : ' home-category-card__art--photo' ?>"><img src="<?= e(asset($categoryImage)) ?>" alt="" loading="lazy"></span>
                             <span class="home-category-card__name"><?= e($category['name']) ?></span>
                             <span class="home-category-card__arrow" aria-hidden="true">←</span>
                         </a>

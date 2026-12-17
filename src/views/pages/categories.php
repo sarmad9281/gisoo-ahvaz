@@ -19,7 +19,7 @@
         <div class="categories-directory__grid">
             <?php foreach ($categories as $category): ?>
                 <?php
-                $categoryImage = trim((string) ($category['image'] ?? ''));
+                $categoryImage = catalog_category_image(isset($category['image']) ? (string)$category['image'] : null, (string)($category['slug'] ?? ''));
                 if ($categoryImage === '' || str_contains($categoryImage, '..') || str_contains($categoryImage, '\\') || public_asset_path($categoryImage) === null) {
                     $categoryImage = 'icons/3d/sparkle.svg';
                 }
