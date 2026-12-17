@@ -4,6 +4,15 @@ $supportChannels = [];
 foreach (Support::channels() as $channel) {
     $supportChannels[$channel['key']] = $channel;
 }
+$taglineValue = setting('footer_tagline', '');
+$tagline = is_string($taglineValue) ? trim($taglineValue) : '';
+if ($tagline === '') $tagline = 'ساخته‌شده با عشق در اهواز';
+$makerChannels = [];
+foreach (['maker_telegram' => ['تلگرام', 'normalizeTelegram'], 'maker_whatsapp' => ['واتساپ', 'normalizeWhatsApp'], 'maker_instagram' => ['اینستاگرام', 'normalizeInstagram']] as $key => [$label, $normalizer]) {
+    $value = setting($key, '');
+    $href = is_string($value) ? Support::$normalizer($value) : null;
+    if ($href !== null) $makerChannels[$label] = $href;
+}
 $address = trim((string) setting('shop_address', ''));
 $sampleAddress = 'اهواز، خیابان نادری، مجتمع تجاری گیسو، طبقه همکف';
 $mapCandidate = trim((string) setting('shop_map_url', ''));
@@ -76,10 +85,24 @@ $hasMapUrl = preg_match('#^https?://#i', $mapCandidate) === 1 && $mapCandidate !
 
         <div class="footer-trust-row">
             <p>خرید مطمئن همراه با پشتیبانی گیسو بیوتی</p>
+            <div class="footer-enamad" aria-label="نماد اعتماد"></div>
         </div>
         <div class="footer-bottom">
             <span>© <?= e(fa_year()) ?> گیسو بیوتی — تمامی حقوق محفوظ است.</span>
-            <span>ساخته‌شده با عشق در اهواز</span>
+            <span class="footer-tagline"><?= e($tagline) ?></span>
+            <button type="button" class="footer-maker" data-maker-open aria-haspopup="dialog" aria-controls="maker-dialog" aria-expanded="false">ساخته‌شده توسط SARMAD</button>
         </div>
     </div>
 </footer>
+
+<div class="maker-overlay" data-maker-overlay hidden>
+    <section class="maker-dialog" id="maker-dialog" role="dialog" aria-modal="true" aria-labelledby="maker-title" tabindex="-1">
+        <h2 id="maker-title">ارتباط با سازنده</h2>
+        <?php if ($makerChannels === []): ?>
+            <p>راه‌های ارتباطی به‌زودی اینجا قرار می‌گیرد.</p>
+        <?php else: ?>
+            <ul><?php foreach ($makerChannels as $label => $href): ?><li><a href="<?= e($href) ?>" target="_blank" rel="noopener noreferrer"><?= e($label) ?></a></li><?php endforeach; ?></ul>
+        <?php endif; ?>
+        <button type="button" data-maker-close>بستن</button>
+    </section>
+</div>

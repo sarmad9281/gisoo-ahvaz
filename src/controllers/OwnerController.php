@@ -74,6 +74,7 @@ final class OwnerController
             'supportWhatsApp' => $this->settingText('support_whatsapp'),
             'supportInstagram' => $this->settingText('support_instagram_url'),
             'supportEnabled' => $this->supportEnabledSetting(),
+            'footerSettings' => $this->footerSettings(),
             'supportError' => null,
             'snapshot' => $this->systemSnapshot(),
             'ownerUsername' => (string) ($_SESSION['owner_username'] ?? 'مالک'),
@@ -134,6 +135,10 @@ final class OwnerController
         $phone = $this->postedText('support_phone');
         $whatsapp = $this->postedText('support_whatsapp');
         $instagram = $this->postedText('support_instagram_url');
+        $footerSettings = $this->footerSettings();
+        foreach ($footerSettings as $key => $previous) {
+            if (array_key_exists($key, $_POST)) $footerSettings[$key] = $this->postedText($key);
+        }
         $enabledValue = $_POST['support_fab_enabled'] ?? null;
         $enabled = is_scalar($enabledValue) && (string) $enabledValue === '1';
         $errors = [];
@@ -165,6 +170,21 @@ final class OwnerController
             $errors[] = 'آدرس اینستاگرام معتبر نیست.';
         }
 
+        foreach ($footerSettings as $key => $value) {
+            $limit = $key === 'footer_tagline' ? 160 : 200;
+            if ($value === null || preg_match('//u', $value) !== 1 || $this->characterLength($value) > $limit) {
+                $errors[] = 'متن یا نشانی تنظیمات فوتر معتبر نیست.';
+                continue;
+            }
+            $valid = match ($key) {
+                'maker_telegram' => $value === '' || Support::normalizeTelegram($value) !== null,
+                'maker_whatsapp' => $value === '' || Support::normalizeWhatsApp($value) !== null,
+                'maker_instagram' => $value === '' || Support::normalizeInstagram($value) !== null,
+                default => true,
+            };
+            if (!$valid) $errors[] = 'نشانی ارتباط با سازنده معتبر نیست.';
+        }
+
         if ($errors !== []) {
             $this->renderOwnerPage('dashboard', [
                 'title' => 'پنل مالک | گیسو بیوتی',
@@ -175,6 +195,7 @@ final class OwnerController
                 'supportWhatsApp' => $whatsapp,
                 'supportInstagram' => $instagram,
                 'supportEnabled' => $enabled,
+                'footerSettings' => $footerSettings,
                 'supportError' => implode(' ', $errors),
                 'snapshot' => $this->systemSnapshot(),
                 'ownerUsername' => (string) ($_SESSION['owner_username'] ?? 'مالک'),
@@ -193,6 +214,7 @@ final class OwnerController
                 Setting::set('support_whatsapp', $whatsapp);
                 Setting::set('support_instagram_url', $instagram);
                 Setting::set('support_fab_enabled', $enabled);
+                foreach ($footerSettings as $key => $value) Setting::set($key, $value);
                 $pdo->commit();
             } catch (Throwable $exception) {
                 if ($pdo->inTransaction()) {
@@ -250,6 +272,13 @@ final class OwnerController
             error_log('Owner system snapshot failed: ' . get_class($exception));
         }
         return $snapshot;
+    }
+
+    private function footerSettings(): array
+    {
+        $result = [];
+        foreach (['footer_tagline', 'maker_telegram', 'maker_whatsapp', 'maker_instagram'] as $key) $result[$key] = $this->settingText($key);
+        return $result;
     }
 
     private function postedText(string $key): ?string

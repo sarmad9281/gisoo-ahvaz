@@ -102,6 +102,22 @@ final class Support
         return self::whatsAppUrlFromNumber($value);
     }
 
+    /** Only Telegram profile usernames are accepted; return a canonical HTTPS URL. */
+    public static function normalizeTelegram(string $value): ?string
+    {
+        $value = trim($value);
+        if ($value === '' || strlen($value) > 200) return null;
+        if (preg_match('#^https?://#i', $value) === 1) {
+            $parts = parse_url($value);
+            if (!is_array($parts) || isset($parts['user']) || isset($parts['pass']) || isset($parts['port']) || isset($parts['query']) || isset($parts['fragment']) || strtolower((string)($parts['host'] ?? '')) !== 't.me') return null;
+            $value = trim((string)($parts['path'] ?? ''), '/');
+        } elseif (str_starts_with($value, '@')) {
+            $value = substr($value, 1);
+        }
+        if (preg_match('/^[A-Za-z0-9_]{5,32}$/D', $value) !== 1) return null;
+        return 'https://t.me/' . $value;
+    }
+
     /** Return a canonical Instagram profile URL. */
     public static function normalizeInstagram(string $value): ?string
     {

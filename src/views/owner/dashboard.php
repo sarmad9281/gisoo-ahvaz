@@ -48,6 +48,16 @@
             <label for="support-instagram">آیدی یا لینک اینستاگرام <span class="admin-badge <?= $supportInstagram !== '' ? 'admin-badge--success' : 'admin-badge--neutral' ?>"><?= $supportInstagram !== '' ? 'ثبت‌شده' : 'خالی' ?></span></label>
             <input class="support-input" id="support-instagram" name="support_instagram_url" type="text" maxlength="200" placeholder="gisooahvaz" value="<?= e($supportInstagram ?? '') ?>" autocomplete="off">
             <label class="check-row" for="support-fab-enabled"><input id="support-fab-enabled" type="checkbox" name="support_fab_enabled" value="1" <?= !empty($supportEnabled) ? 'checked' : '' ?>> نمایش دکمه‌ی شناور پشتیبانی در سایت</label>
+            <h3>فوتر و ارتباط با سازنده</h3>
+            <p>این نشانی‌ها مستقل از پشتیبانی فروشگاه هستند.</p>
+            <label for="footer-tagline">متن وسط فوتر</label>
+            <input class="support-input" id="footer-tagline" name="footer_tagline" type="text" maxlength="160" placeholder="ساخته‌شده با عشق در اهواز" value="<?= e($footerSettings['footer_tagline'] ?? '') ?>">
+            <label for="maker-telegram">تلگرام سازنده</label>
+            <input class="support-input" id="maker-telegram" name="maker_telegram" type="text" maxlength="200" placeholder="@username" value="<?= e($footerSettings['maker_telegram'] ?? '') ?>">
+            <label for="maker-whatsapp">واتساپ سازنده</label>
+            <input class="support-input" id="maker-whatsapp" name="maker_whatsapp" type="text" maxlength="200" placeholder="شماره یا لینک واتساپ" value="<?= e($footerSettings['maker_whatsapp'] ?? '') ?>">
+            <label for="maker-instagram">اینستاگرام سازنده</label>
+            <input class="support-input" id="maker-instagram" name="maker_instagram" type="text" maxlength="200" placeholder="@username" value="<?= e($footerSettings['maker_instagram'] ?? '') ?>">
             <div class="actions"><button class="button" type="submit">ذخیره تنظیمات</button></div>
         </form>
     </section>

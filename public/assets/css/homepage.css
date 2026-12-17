@@ -79,7 +79,8 @@ body.menu-open, body.viewer-open { overflow: hidden; }
 .story-viewer__nav--next { inset-inline-end: 8px; }
 
 /* Shared headings / horizontal scroll rails */
-.homepage { padding-bottom: 20px; }
+.homepage { padding-bottom: 0; }
+.main--home { padding-bottom: 0; }
 .home-section, .home-search-results { padding-block: 25px 34px; }
 .home-section-heading { display: flex; align-items: end; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
 .home-section-heading h1, .home-section-heading h2, .home-section-heading h3, .home-search-results h1 { margin: 4px 0 0; color: #292130; font-size: clamp(21px, 4vw, 28px); font-weight: 900; line-height: 1.35; }
@@ -162,7 +163,7 @@ body.menu-open, body.viewer-open { overflow: hidden; }
 .home-cta--soft { margin-top: 8px; background: #EDE3F7; color: #63408A; box-shadow: none; }
 
 /* Trust cards */
-.assurance-section { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; padding-block: 28px 42px; }
+.assurance-section { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; padding-block: 18px 12px; }
 .assurance-card { min-height: 112px; display: flex; align-items: center; gap: 10px; padding: 13px 11px; border: 1px solid #E5DBF0; border-radius: 20px; background: linear-gradient(145deg, #fff, #F8F4FC); box-shadow: 0 8px 22px rgba(62, 39, 86, .06); }
 .assurance-card__icon { flex: 0 0 46px; width: 46px; height: 46px; display: grid; place-items: center; border-radius: 15px; background: #F0E8F8; }
 .assurance-card__icon img { width: 40px; height: 40px; object-fit: contain; }
@@ -240,7 +241,7 @@ body.menu-open, body.viewer-open { overflow: hidden; }
     .home-product-card__name { font-size: 13px; }
     .home-product-card__prices strong { font-size: 14px; }
     .home-search-results__grid { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 18px; }
-    .assurance-section { padding-block: 38px 54px; }
+    .assurance-section { padding-block: 30px 24px; }
     .assurance-card { min-height: 160px; padding: 19px; }
     .footer-grid { grid-template-columns: 1.4fr .8fr 1fr; gap: 50px; padding-block: 17px 38px; }
     .footer-about-block { grid-column: auto; }
@@ -496,3 +497,23 @@ body.storefront .deal-countdown {
 body.storefront .deal-countdown__time { color: #755526; }
 body.storefront .home-section-heading h1::before,
 body.storefront .home-section-heading h2::before { background: var(--accent); }
+
+/* Compact footer and maker credit; body retains its mobile navigation clearance. */
+@media (max-width: 767px) {
+    .site-footer { padding-top: 18px; }
+    .footer-grid { gap: 10px 14px; padding-bottom: 14px; }
+    .footer-about { margin-top: 4px; }
+    .footer-title { margin: 4px 0 6px; }
+    .footer-trust-row { flex-direction: row; align-items: center; justify-content: space-between; padding-block: 8px; }
+}
+.footer-enamad { width: 64px; min-width: 64px; min-height: 64px; border: 1px dashed rgba(255,255,255,.2); border-radius: 8px; }
+.footer-bottom { flex-direction: column; justify-content: center; text-align: center; gap: 4px; }
+.footer-tagline { color: #f2c6a0; font-weight: 700; overflow-wrap: anywhere; }
+.footer-maker { border: 0; padding: 4px 8px; background: transparent; color: #74aaff; text-decoration: underline; font: inherit; font-weight: 800; cursor: pointer; }
+.maker-overlay[hidden] { display: none; }
+.maker-overlay { position: fixed; inset: 0; z-index: 500; display: flex; align-items: flex-end; justify-content: center; padding: 16px; background: rgba(0,0,0,.55); }
+.maker-dialog { width: min(100%, 400px); max-height: calc(100vh - 32px); overflow: auto; padding: 20px; border-radius: 18px; background: #fff; color: #24132c; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+.maker-dialog h2 { margin: 0 0 12px; font-size: 16px; }
+.maker-dialog ul { list-style: none; margin: 0 0 16px; padding: 0; }
+.maker-dialog a { display: block; padding: 8px 0; color: #1755bd; text-decoration: underline; }
+.maker-dialog button { margin-top: 12px; padding: 8px 18px; border: 0; border-radius: 8px; background: #2f6bff; color: white; font: inherit; cursor: pointer; }

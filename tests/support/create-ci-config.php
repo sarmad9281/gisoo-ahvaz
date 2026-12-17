@@ -13,6 +13,9 @@ $config['db']['pass'] = (string) getenv('CI_MYSQL_PASSWORD');
 $config['admin']['username'] = 'phase4a-ci-admin';
 $adminPassword = bin2hex(random_bytes(32));
 $config['admin']['password_hash'] = password_hash($adminPassword, PASSWORD_DEFAULT);
+$config['owner']['username'] = 'phase4a-ci-owner';
+$ownerPassword = bin2hex(random_bytes(32));
+$config['owner']['password_hash'] = password_hash($ownerPassword, PASSWORD_DEFAULT);
 
 $localConfig = $basePath . '/config/config.local.php';
 if (file_put_contents($localConfig, "<?php\n\ndeclare(strict_types=1);\n\nreturn " . var_export($config, true) . ";\n") === false) {
@@ -41,6 +44,8 @@ $insertCustomer->execute([
 
 $line = 'PHASE4A_ADMIN_USERNAME=' . $config['admin']['username'] . "\n"
     . 'PHASE4A_ADMIN_PASSWORD=' . $adminPassword . "\n"
+    . 'PHASE4A_OWNER_USERNAME=' . $config['owner']['username'] . "\n"
+    . 'PHASE4A_OWNER_PASSWORD=' . $ownerPassword . "\n"
     . 'PHASE4A_CUSTOMER_MOBILE=' . $customerMobile . "\n"
     . 'PHASE4A_CUSTOMER_PASSWORD=' . $customerPassword . "\n";
 if (file_put_contents($githubEnv, $line, FILE_APPEND | LOCK_EX) === false) {
