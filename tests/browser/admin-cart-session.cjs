@@ -18,6 +18,22 @@ const { chromium } = require('playwright');
     const context = await browser.newContext();
     const page = await context.newPage();
     const productUrl = `${base}/product/lancome-la-vie-est-belle`;
+    // Phase 9B: keep the storefront cream/white with lilac actions at mobile and desktop sizes.
+    const palettePage = await context.newPage();
+    for (const width of [390, 1280]) {
+      await palettePage.setViewportSize({ width, height: 844 });
+      await palettePage.goto(`${base}/`, { waitUntil: 'networkidle' });
+      assert.equal(await palettePage.locator('body').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(251, 246, 240)', 'Storefront canvas must remain cream.');
+      assert.ok(await palettePage.locator('body').evaluate(el => parseFloat(getComputedStyle(el).fontSize) <= 14.5), 'Storefront font remains compact.');
+      assert.equal(await palettePage.locator('.site-header').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)', 'Header must remain white.');
+      assert.match(await palettePage.locator('.announcement-bar').evaluate(el => getComputedStyle(el).backgroundImage), /rgb\(232, 212, 176\).*rgb\(201, 163, 106\)/, 'Announcement remains champagne gold.');
+      const card = palettePage.locator('.home-product-card').first();
+      if (await card.count()) assert.equal(await card.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)', 'Product cards must remain white.');
+      await palettePage.goto(productUrl, { waitUntil: 'networkidle' });
+      assert.equal(await palettePage.locator('form.add-to-cart button[type="submit"]').first().evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(126, 79, 184)', 'Add-to-cart stays lilac.');
+      assert.ok(await palettePage.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Storefront must not overflow horizontally.');
+    }
+    await palettePage.close();
     await page.goto(productUrl, { waitUntil: 'networkidle' });
     await page.locator('form.add-to-cart button[type="submit"]').first().waitFor();
     const originalCustomerToken = await page.locator('form.add-to-cart input[name="_token"]').first().inputValue();
