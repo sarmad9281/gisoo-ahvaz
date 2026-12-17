@@ -102,6 +102,15 @@ final class Support
         return self::whatsAppUrlFromNumber($value);
     }
 
+    /** Validate externally supplied map links before rendering or saving. */
+    public static function validMapUrl(string $value): bool
+    {
+        if ($value === '' || preg_match('/[\x00-\x20\x7f]/', $value) || filter_var($value, FILTER_VALIDATE_URL) === false) return false;
+        $parts = parse_url($value);
+        return is_array($parts) && in_array(strtolower((string)($parts['scheme'] ?? '')), ['http', 'https'], true)
+            && !empty($parts['host']) && !isset($parts['user']) && !isset($parts['pass']);
+    }
+
     /** Only Telegram profile usernames are accepted; return a canonical HTTPS URL. */
     public static function normalizeTelegram(string $value): ?string
     {

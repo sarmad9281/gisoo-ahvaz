@@ -48,10 +48,24 @@
             <label for="support-instagram">آیدی یا لینک اینستاگرام <span class="admin-badge <?= $supportInstagram !== '' ? 'admin-badge--success' : 'admin-badge--neutral' ?>"><?= $supportInstagram !== '' ? 'ثبت‌شده' : 'خالی' ?></span></label>
             <input class="support-input" id="support-instagram" name="support_instagram_url" type="text" maxlength="200" placeholder="gisooahvaz" value="<?= e($supportInstagram ?? '') ?>" autocomplete="off">
             <label class="check-row" for="support-fab-enabled"><input id="support-fab-enabled" type="checkbox" name="support_fab_enabled" value="1" <?= !empty($supportEnabled) ? 'checked' : '' ?>> نمایش دکمه‌ی شناور پشتیبانی در سایت</label>
-            <h3>فوتر و ارتباط با سازنده</h3>
-            <p>این نشانی‌ها مستقل از پشتیبانی فروشگاه هستند.</p>
+            <h3>متن و آدرس فوتر</h3>
+            <label for="footer-slogan">شعار زیر نام فروشگاه</label>
+            <input class="support-input" id="footer-slogan" name="footer_slogan" maxlength="80" value="<?= e($footerSettings['footer_slogan'] ?? '') ?>">
+            <label for="shop-about">معرفی فروشگاه</label>
+            <textarea class="support-input" id="shop-about" name="shop_about" maxlength="400"><?= e($footerSettings['shop_about'] ?? '') ?></textarea>
+            <label for="footer-trust">جمله اعتماد</label>
+            <input class="support-input" id="footer-trust" name="footer_trust" maxlength="120" value="<?= e($footerSettings['footer_trust'] ?? '') ?>">
             <label for="footer-tagline">متن وسط فوتر</label>
             <input class="support-input" id="footer-tagline" name="footer_tagline" type="text" maxlength="160" placeholder="ساخته‌شده با عشق در اهواز" value="<?= e($footerSettings['footer_tagline'] ?? '') ?>">
+            <label for="footer-copyright">متن حقوق</label>
+            <input class="support-input" id="footer-copyright" name="footer_copyright" maxlength="80" placeholder="تمامی حقوق محفوظ است." value="<?= e($footerSettings['footer_copyright'] ?? '') ?>">
+            <label for="shop-address">آدرس مغازه</label>
+            <input class="support-input" id="shop-address" name="shop_address" maxlength="220" value="<?= e($footerSettings['shop_address'] ?? '') ?>">
+            <label for="shop-map-url">لینک نقشه</label>
+            <input class="support-input" id="shop-map-url" name="shop_map_url" type="text" maxlength="300" placeholder="https://..." value="<?= e($footerSettings['shop_map_url'] ?? '') ?>">
+            <input type="hidden" name="footer_enamad_visible" value="0">
+            <label class="check-row" for="footer-enamad-visible"><input id="footer-enamad-visible" type="checkbox" name="footer_enamad_visible" value="1" <?= ($footerSettings['footer_enamad_visible'] ?? '') === '1' ? 'checked' : '' ?>> نمایش جای اینماد</label>
+            <h3>ارتباط با سازنده</h3><p>این نشانی‌ها مستقل از پشتیبانی فروشگاه هستند.</p>
             <label for="maker-telegram">تلگرام سازنده</label>
             <input class="support-input" id="maker-telegram" name="maker_telegram" type="text" maxlength="200" placeholder="@username" value="<?= e($footerSettings['maker_telegram'] ?? '') ?>">
             <label for="maker-whatsapp">واتساپ سازنده</label>
