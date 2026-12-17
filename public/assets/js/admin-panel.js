@@ -31,6 +31,18 @@
     catch (_) { delete button.dataset.copyBusy; return; }
     setTimeout(() => { button.textContent = original; delete button.dataset.copyBusy; }, 1800);
   }));
+  document.querySelectorAll('[data-variant-guide]').forEach(guide => {
+    const type = guide.querySelector('[data-variant-type]');
+    const row = guide.querySelector('[data-variant-unit-row]');
+    const unit = guide.querySelector('[data-variant-unit]');
+    const sync = () => {
+      const choices = type.value === 'حجم' ? ['میلی‌لیتر', 'لیتر', ...(unit.querySelector('option[value="__original"]') ? ['__original'] : [])] : type.value === 'سایز' ? ['بدون واحد', 'سانتی‌متر', 'عدد'] : [];
+      row.hidden = choices.length === 0;
+      Array.from(unit.options).forEach(option => { option.hidden = choices.length > 0 && !choices.includes(option.value); });
+      if (choices.length && !choices.includes(unit.value)) unit.value = choices[0];
+    };
+    type.addEventListener('change', sync); sync();
+  });
   document.querySelectorAll('[data-print-page]').forEach(button => button.addEventListener('click', () => window.print()));
   const message = document.getElementById('site-lock-message'); const preview = document.querySelector('[data-lock-preview]');
   if (message && preview) { const sync = () => { preview.textContent = message.value.trim() || 'فروشگاه گیسو بیوتی در حال به‌روزرسانی است. به‌زودی بازمی‌گردیم.'; }; message.addEventListener('input', sync); sync(); }

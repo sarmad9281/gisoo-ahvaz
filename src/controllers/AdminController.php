@@ -465,6 +465,26 @@ final class AdminController extends Controller
             foreach (['option_name', 'label', 'color_hex', 'sku', 'price_toman', 'sale_price_toman', 'stock', 'sort_order', 'is_active'] as $field) {
                 if (array_key_exists('variant_' . $field, $input)) $input[$field] = $input['variant_' . $field];
             }
+            $type = $input['option_name'] ?? null;
+            $value = $input['label'] ?? null;
+            $variantId = filter_var($input['variant_id'] ?? 0, FILTER_VALIDATE_INT, ['options'=>['min_range'=>0]]);
+            $types = ['حجم', 'سایز', 'رنگ', 'رایحه', 'نوع پوست'];
+            $existing = $variantId ? ProductVariant::findById($pdo, (int)$variantId) : null;
+            $legacy = is_array($existing) && (int)$existing['product_id'] === (int)$id && !in_array($existing['option_name'], $types, true) && $type === $existing['option_name'];
+            if (!is_string($type) || (!in_array($type, $types, true) && !$legacy) || !is_string($value) || preg_match('//u', $value) !== 1 || trim($value) === '' || (self::utf8Length(trim($value)) > 40 && !(is_array($existing) && (int)$existing['product_id'] === (int)$id && $type === $existing['option_name'] && trim($value) === $existing['label']))) {
+                $_SESSION['_admin_notice'] = 'نوع یا مقدار تنوع معتبر نیست.'; redirect('/admin/products/' . $id); return;
+            }
+            $value = trim($value);
+            $unit = $input['variant_unit'] ?? ($type === 'حجم' ? 'میلی‌لیتر' : 'بدون واحد');
+            if ($type === 'حجم' || $type === 'سایز') {
+                $units = $type === 'حجم' ? ['میلی‌لیتر', 'لیتر'] : ['بدون واحد', 'سانتی‌متر', 'عدد'];
+                $unchangedLegacyLabel = $unit === '__original' && is_array($existing) && (int)$existing['product_id'] === (int)$id && $type === $existing['option_name'] && $value === $existing['label'];
+                if (!is_string($unit) || (!in_array($unit, $units, true) && !$unchangedLegacyLabel)) {
+                    $_SESSION['_admin_notice'] = 'واحد تنوع معتبر نیست.'; redirect('/admin/products/' . $id); return;
+                }
+                if ($unit !== 'بدون واحد' && !$unchangedLegacyLabel) $value .= ' ' . $unit;
+            }
+            $input['label'] = $value;
             if (($input['use_color_picker'] ?? null) === '1') $input['color_hex'] = $input['picker_color'] ?? '';
             $result = ProductVariant::save($pdo, (int)$id, $input);
             $_SESSION[!empty($result['ok']) ? '_admin_success_notice' : '_admin_notice'] = !empty($result['ok']) ? 'تنوع ذخیره شد.' : ($result['message'] ?? 'ذخیره تنوع ممکن نشد.');
@@ -637,6 +657,8 @@ final class AdminController extends Controller
         }
         $name = trim((string) ($_POST['name'] ?? ''));
         $sku = trim((string) ($_POST['sku'] ?? ''));
+        $autoSku = $id === 0 && $sku === '';
+        if ($autoSku) $sku = 'GS' . strtoupper(bin2hex(random_bytes(4)));
         $brand = trim((string) ($_POST['brand'] ?? ''));
         $description = (string) ($_POST['description'] ?? '');
         $shortDescription = trim((string) ($_POST['short_description'] ?? ''));
@@ -707,17 +729,26 @@ final class AdminController extends Controller
             if ($pdo === null) throw new RuntimeException('DB unavailable');
             if (!$pdo->beginTransaction()) throw new RuntimeException('شروع تراکنش پایگاه داده تأیید نشد؛ تصویر قبلی حفظ شد.');
             if ($id === 0) {
-                $slugBase = strtolower(preg_replace('/[^a-z0-9]+/', '-', iconv('UTF-8', 'ASCII//TRANSLIT', $sku) ?: $sku) ?? '');
-                $slug = trim($slugBase, '-') ?: 'item-' . bin2hex(random_bytes(5));
                 $insert = $pdo->prepare(
                     'INSERT INTO products(category_id,name,slug,sku,brand,description,short_description,is_featured,price_toman,sale_price_toman,stock,is_active)
                      VALUES(:category,:name,:slug,:sku,:brand,:description,:short_description,:featured,:price,:sale,:stock,:active)'
                 );
-                $insert->execute([
-                    ':category'=>$categoryId, ':name'=>$name, ':slug'=>substr($slug,0,220), ':sku'=>$sku,
-                    ':brand'=>$brand, ':description'=>$description, ':short_description'=>$shortDescription === '' ? null : $shortDescription, ':featured'=>$featured, ':price'=>$price,
-                    ':sale'=>$saleRaw === '' ? null : (int) $saleRaw, ':stock'=>$stock, ':active'=>$active,
-                ]);
+                for ($attempt = 0; ; $attempt++) {
+                    $slugBase = strtolower(preg_replace('/[^a-z0-9]+/', '-', iconv('UTF-8', 'ASCII//TRANSLIT', $sku) ?: $sku) ?? '');
+                    $slug = trim($slugBase, '-') ?: 'item-' . bin2hex(random_bytes(5));
+                    try {
+                        $insert->execute([
+                            ':category'=>$categoryId, ':name'=>$name, ':slug'=>substr($slug,0,220), ':sku'=>$sku,
+                            ':brand'=>$brand, ':description'=>$description, ':short_description'=>$shortDescription === '' ? null : $shortDescription, ':featured'=>$featured, ':price'=>$price,
+                            ':sale'=>$saleRaw === '' ? null : (int) $saleRaw, ':stock'=>$stock, ':active'=>$active,
+                        ]);
+                        break;
+                    } catch (PDOException $e) {
+                        if (!$autoSku || ($e->errorInfo[1] ?? null) !== 1062) throw $e;
+                        if ($attempt >= 7) throw new DomainException('ساخت SKU یکتا پس از چند تلاش ممکن نشد؛ دوباره تلاش کنید.');
+                        $sku = 'GS' . strtoupper(bin2hex(random_bytes(4)));
+                    }
+                }
                 $id = (int) $pdo->lastInsertId();
             } else {
                 $lock = $pdo->prepare('SELECT inventory_version FROM products WHERE id=:id FOR UPDATE');
