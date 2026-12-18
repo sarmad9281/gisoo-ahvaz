@@ -208,6 +208,30 @@ function catalog_category_image(?string $path, string $slug): string
     return $path !== '' ? $path : 'icons/3d/sparkle.svg';
 }
 
+/** Short, customer-facing next step; payment review differs from unpaid orders. */
+function order_tracking_hint(array $order): string
+{
+    $status = (string)($order['status'] ?? '');
+    $payment = (string)($order['payment_status'] ?? '');
+    if ($status === 'awaiting_payment') {
+        return match ($payment) {
+            'pending' => 'در حال بررسی رسید',
+            'rejected' => 'رسید رد شد؛ دوباره ارسال کنید',
+            'paid' => 'پرداخت تأیید شده؛ جزئیات را ببینید',
+            default => 'رسید را بفرستید',
+        };
+    }
+    return match ($status) {
+        'pending' => 'در حال بررسی سفارش',
+        'processing' => 'در حال آماده‌سازی',
+        'shipped' => 'ارسال شده؛ جزئیات را ببینید',
+        'completed' => 'تحویل شده',
+        'cancelled' => 'سفارش لغو شده',
+        'refunded' => 'سفارش مرجوع شده',
+        default => 'جزئیات سفارش را ببینید',
+    };
+}
+
 /** درصد تخفیف محصول (اگر sale_price معتبر باشد) */
 function discount_percent(array $product): int
 {

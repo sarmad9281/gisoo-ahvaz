@@ -97,6 +97,7 @@ jobs:
             fi
           }
           run_test tests/unit/catalog-demo-image.php
+          run_test tests/unit/order-tracking.php
           run_test tests/integration/phase4a-lock.php
           run_test tests/integration/phase4a-cart-session.php
           run_test tests/integration/phase4b-migration.php

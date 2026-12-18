@@ -42,6 +42,12 @@ $insertCustomer->execute([
     ':password_hash' => password_hash($customerPassword, PASSWORD_DEFAULT),
 ]);
 
+// Isolated tracking fixtures for the synthetic customer in the disposable CI database.
+$customerId = (int) $pdo->lastInsertId();
+$order = $pdo->prepare("INSERT INTO orders (order_no,user_id,status,payment_status,recipient_name,recipient_mobile,province,city,address_line,total_toman) VALUES (?,?,?,?,?,?,?,?,?,?)");
+$order->execute(['CI-TRACK-REVIEW', $customerId, 'awaiting_payment', 'pending', 'CI Customer', $customerMobile, 'خوزستان', 'اهواز', 'نشانی آزمون', 1000]);
+$order->execute(['CI-TRACK-PROCESS', $customerId, 'processing', 'paid', 'CI Customer', $customerMobile, 'خوزستان', 'اهواز', 'نشانی آزمون', 2000]);
+
 $line = 'PHASE4A_ADMIN_USERNAME=' . $config['admin']['username'] . "\n"
     . 'PHASE4A_ADMIN_PASSWORD=' . $adminPassword . "\n"
     . 'PHASE4A_OWNER_USERNAME=' . $config['owner']['username'] . "\n"

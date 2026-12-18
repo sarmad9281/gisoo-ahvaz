@@ -37,6 +37,7 @@ $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/');
                 <del><?= e(toman($origPrice)) ?></del>
             <?php endif; ?>
             <strong><?php if (!empty($variantSummary['has_variants']) && $variantSummary['min_price'] < $variantSummary['max_price']): ?>از <?php endif; ?><?= e(toman($salePrice)) ?></strong>
+            <?php if ($stock > 0 && $stock <= 5): ?><span class="product-card__lowstock">فقط <?= e(fa_num($stock)) ?> عدد</span><?php endif; ?>
         </div>
         <?php if ($isDeal && !empty($product['deal_ends_at_ts'])): ?>
             <div class="deal-countdown" data-countdown data-ends="<?= (int) $product['deal_ends_at_ts'] ?>" aria-label="زمان باقی‌مانده تخفیف">
@@ -44,7 +45,6 @@ $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/');
                 <span class="deal-countdown__time" data-countdown-output>--:--:--</span>
             </div>
         <?php endif; ?>
-        <?php if ($stock > 0 && $stock <= 3): ?><p class="home-product-card__stock">فقط <?= fa_num($stock) ?> عدد موجود</p><?php endif; ?>
         <?php if ($stock > 0 && !empty($variantSummary['has_variants'])): ?>
             <a class="home-add-button" href="<?= e(url('/product/' . $product['slug'])) ?>">انتخاب گزینه</a>
         <?php elseif ($stock > 0): ?>
