@@ -9,7 +9,7 @@ foreach (['Checkout','ProductImageStorage','ProductImageWriteTransaction','Homep
 function checkHome(bool $ok,string $message): void { if (!$ok) throw new RuntimeException($message); }
 function rejectHome(callable $fn): void { try { $fn(); } catch (DomainException) { return; } throw new RuntimeException('Expected DomainException'); }
 $pdo=new PDO($dsn,$user,$password,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]); Database::$connection=$pdo;
-$tag=bin2hex(random_bytes(6)); $banner=$highlight=$category=$product=0;
+$tag=bin2hex(random_bytes(6)); $banner=$highlight=$category=$product=0; $railBannerIds=[];
 try {
     foreach (['/products','/category/perfume?sort=new'] as $link) checkHome(HomepageAdmin::normalizeInternalLink($link)===$link,'Valid link rejected');
     foreach (['//evil.com','https://evil.com','javascript:alert(1)','/a\\b',"/products\n"] as $link) rejectHome(fn()=>HomepageAdmin::normalizeInternalLink($link));
@@ -24,6 +24,18 @@ try {
     $pdo->prepare('UPDATE banners SET starts_at=NULL,ends_at=NOW()-INTERVAL 1 DAY WHERE id=?')->execute([$banner]); $found=Banner::byPosition('hero'); checkHome(!$found || (int)$found['id']!==$banner,'Expired banner visible');
     checkHome(HomepageAdmin::toggleBanner($pdo,$banner)===false && HomepageAdmin::toggleBanner($pdo,$banner)===true,'Banner toggle');
     checkHome(HomepageAdmin::deleteBanner($pdo,$banner),'Banner delete'); $banner=0;
+    $insertRail=$pdo->prepare('INSERT INTO banners(title,image,position,is_active,sort_order,starts_at,ends_at) VALUES(?,?,?,?,?,?,?)');
+    for ($i=0;$i<14;$i++) {
+        $insertRail->execute(['Rail '.$tag.' '.$i,'test.jpg',$i%2 ? 'promo' : 'hero',1,-1000+intdiv($i,2),null,null]);
+        $railBannerIds[]=(int)$pdo->lastInsertId();
+    }
+    foreach ([[1,'2099-01-01 00:00:00',null],[1,null,'2000-01-01 00:00:00'],[0,null,null]] as [$active,$start,$end]) {
+        $insertRail->execute(['Hidden '.$tag,'test.jpg','promo',$active,-2000,$start,$end]);
+        $railBannerIds[]=(int)$pdo->lastInsertId();
+    }
+    $activeRail=Banner::activeAll(); $ids=array_map(static fn($row)=>(int)$row['id'],$activeRail);
+    checkHome($ids===array_slice($railBannerIds,0,12),'Active banners must mix positions, exclude scheduled/inactive entries, order by sort/id and cap at 12.');
+    foreach ($railBannerIds as $railId) $pdo->prepare('DELETE FROM banners WHERE id=?')->execute([$railId]); $railBannerIds=[];
     $highlight=HomepageAdmin::saveHighlight($pdo,['title'=>'Test '.$tag,'is_active'=>'1'],'cover.jpg');
     for ($i=0;$i<10;$i++) HomepageAdmin::addStory($pdo,$highlight,'story'.$i.'.jpg',null,$i);
     rejectHome(fn()=>HomepageAdmin::addStory($pdo,$highlight,'extra.jpg',null,0));
@@ -43,6 +55,7 @@ try {
     checkHome(str_contains($html,e(toman(700))) && !str_contains($html,e(toman(490))),'Double discount');
     echo "PASS: homepage management, scheduling, stories and pricing.\n";
 } finally {
+    foreach ($railBannerIds as $railId) $pdo->prepare('DELETE FROM banners WHERE id=?')->execute([$railId]);
     if ($banner) $pdo->prepare('DELETE FROM banners WHERE id=?')->execute([$banner]);
     if ($highlight) $pdo->prepare('DELETE FROM homepage_highlights WHERE id=?')->execute([$highlight]);
     if (is_int($product) && $product) $pdo->prepare('DELETE FROM products WHERE id=?')->execute([$product]);
