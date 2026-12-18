@@ -53,9 +53,9 @@ $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/wishlist');
                 <del class="price-old"><?= toman((int) $product['price_toman']) ?></del>
             <?php endif; ?>
             <span class="price-now"><?php if (!empty($variantSummary['has_variants']) && $variantSummary['min_price'] < $variantSummary['max_price']): ?>از <?php endif; ?><?= toman($price) ?></span>
+            <?php if ($stock > 0 && $stock <= 5): ?><span class="product-card__lowstock">فقط <?= e(fa_num($stock)) ?> عدد</span><?php endif; ?>
         </div>
 
-        <?php if ($stock > 0 && $stock <= 3): ?><p class="product-card__stock">فقط <?= fa_num($stock) ?> عدد موجود</p><?php endif; ?>
         <?php if ($stock > 0 && !empty($variantSummary['has_variants'])): ?>
             <a class="btn btn--outline btn--block" href="<?= e(url('/product/' . $product['slug'])) ?>">انتخاب گزینه</a>
         <?php elseif ($stock > 0): ?>

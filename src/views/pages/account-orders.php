@@ -5,7 +5,7 @@ $paymentLabels = ['unpaid'=>'در انتظار ارسال رسید','pending'=>'
 $statusLabels = ['pending'=>'در انتظار بررسی','awaiting_payment'=>'در انتظار پرداخت','processing'=>'در حال آماده‌سازی','shipped'=>'ارسال‌شده','completed'=>'تکمیل‌شده','cancelled'=>'لغوشده','refunded'=>'مرجوع‌شده'];
 ?>
 <section class="account-page container">
-    <header class="account-heading"><span class="eyebrow">تاریخچه خرید</span><h1>سفارش‌های من</h1><p>سفارش‌ها و وضعیت فعلی هرکدام را ببین.</p></header>
+    <header class="account-heading"><span class="eyebrow">تاریخچه خرید</span><h1>پیگیری سفارش</h1><p>شماره سفارش و وضعیت ارسال اینجاست.</p></header>
     <?php require __DIR__ . '/../partials/account-nav.php'; ?>
     <?php if ($orderPage['items'] === []): ?>
         <div class="account-empty"><h2>هنوز سفارشی نداری</h2><p>پس از ثبت سفارش، کد و جزئیات سفارش‌ها در این صفحه نمایش داده می‌شود.</p><a class="account-button" href="<?= e(url('/products')) ?>">دیدن محصولات</a></div>
@@ -14,7 +14,7 @@ $statusLabels = ['pending'=>'در انتظار بررسی','awaiting_payment'=>'
             <?php foreach ($orderPage['items'] as $order): ?>
                 <article class="account-card account-order-card">
                     <div class="account-order-card__top"><div><span class="account-muted">کد سفارش</span><strong><?= e($order['order_no']) ?></strong></div><span class="account-badge"><?= e($statusLabels[$order['status']] ?? 'در حال بررسی') ?></span></div>
-                    <p><?= e($paymentLabels[$order['payment_status']] ?? '') ?></p><div class="account-order-card__facts"><span><?= e(fa_datetime($order['created_at'])) ?></span><span><?= (string) $order['shipping_method'] === 'ahvaz_courier' ? 'پیک اهواز' : 'پست' ?></span><strong><?= e(toman((int) $order['total_toman'])) ?></strong></div>
+                    <p class="account-order-next"><?= e(order_tracking_hint($order)) ?></p><p><?= e($paymentLabels[$order['payment_status']] ?? '') ?></p><div class="account-order-card__facts"><span><?= e(fa_datetime($order['created_at'])) ?></span><span><?= (string) $order['shipping_method'] === 'ahvaz_courier' ? 'پیک اهواز' : 'پست' ?></span><strong><?= e(toman((int) $order['total_toman'])) ?></strong></div>
                     <a class="account-button account-button--small account-button--light" href="<?= e(url('/account/orders/' . (int) $order['id'])) ?>">جزئیات و پیگیری</a>
                 </article>
             <?php endforeach; ?>

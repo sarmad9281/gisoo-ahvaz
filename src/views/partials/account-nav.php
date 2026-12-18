@@ -2,7 +2,7 @@
 $currentAccountSection = (string) ($currentAccountSection ?? 'home');
 $accountLinks = [
     'home' => ['/account', 'داشبورد حساب'],
-    'orders' => ['/account/orders', 'سفارش‌های من'],
+    'orders' => ['/account/orders', 'پیگیری سفارش'],
     'addresses' => ['/account/addresses', 'نشانی‌های من'],
     'profile' => ['/account/profile', 'پروفایل'],
 ];

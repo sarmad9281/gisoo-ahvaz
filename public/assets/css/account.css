@@ -159,3 +159,9 @@ body.storefront .account-card { background:#fff; border:1px solid #E8E0F0; borde
 @media (min-width:600px) { .account-grid { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } .account-grid .account-welcome { grid-column:auto; } }
 
 .account-order-row > span:first-child strong { justify-self: start; text-align: right; unicode-bidi: isolate; }
+
+.account-order-row .account-order-next, .account-order-card .account-order-next { color:#4E2278; font-size:12px; line-height:1.6; font-weight:700; }
+@media (min-width: 768px) {
+    .account-order-card > p { grid-column: 1; }
+    .account-order-card > .account-button { grid-row: 1 / span 4; }
+}
