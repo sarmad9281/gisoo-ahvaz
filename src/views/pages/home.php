@@ -56,7 +56,7 @@ foreach ($highlights as $highlight) {
             <?php endif; ?>
         </section>
     <?php else: ?>
-        <?php $banner = $heroBanner ?? null; require __DIR__ . '/../partials/home-banner.php'; ?>
+        <?php require __DIR__ . '/../partials/home-banner.php'; ?>
         <?php if ($categories !== []): ?>
             <section class="home-section container" aria-labelledby="homeCategoriesTitle">
                 <div class="home-section-heading">
@@ -99,7 +99,6 @@ foreach ($highlights as $highlight) {
             </section>
         <?php endif; ?>
 
-        <?php $banner = $promoBanner ?? null; require __DIR__ . '/../partials/home-banner.php'; ?>
         <?php if ($newest !== []): ?>
             <section class="home-section container" aria-labelledby="newestTitle">
                 <div class="home-section-heading">

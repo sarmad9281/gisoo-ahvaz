@@ -23,9 +23,15 @@ try {
     $pdo->prepare('INSERT INTO products(category_id,name,slug,sku,price_toman,sale_price_toman,stock,is_active) VALUES(?,?,?,?,1000,700,3,1)')->execute([$category,'Test','jalali-'.strtolower($tag),'P4E-'.$tag]); $product=(int)$pdo->lastInsertId();
     $deal=HomepageAdmin::saveDeal($pdo,['product_id'=>$product,'starts_at'=>'1405/09/25 22:47','ends_at'=>'1405/09/26 22:47','is_active'=>'1']);
     assert4e(HomepageAdmin::findDeal($pdo,$deal)['starts_at']==='2026-12-16 22:47:00','Deal persistence');
-    $banner=['title'=>'Test','image'=>'icons/test.svg','link'=>'/products']; ob_start(); require $root.'/src/views/partials/home-banner.php'; $html=ob_get_clean();
+    $homeBanners=[['title'=>'Test','image'=>'icons/test.svg','link'=>'/products'],['title'=>'Second','image'=>'icons/test2.svg','link'=>'javascript:alert(1)']];
+    ob_start(); require $root.'/src/views/partials/home-banner.php'; $html=ob_get_clean();
     $bannerCss = (string) file_get_contents($root.'/public/assets/css/homepage.css');
-    assert4e(!str_contains($html,'object-fit:contain') && (bool) preg_match('/\.home-banner__media img\s*\{[^}]*object-fit\s*:\s*cover\s*;/s', $bannerCss), 'Banner crop');
+    assert4e(substr_count($html,'home-banners__slide')===2 && substr_count($html,'fetchpriority="high"')===1 && substr_count($html,'loading="lazy"')===1, 'Banner slides and loading priorities');
+    assert4e(!str_contains($html,'javascript:') && !str_contains($html,'object-fit:contain') && (bool) preg_match('/\.home-banners__media img\s*\{[^}]*object-fit\s*:\s*cover\s*;/s', $bannerCss), 'Safe banner link and crop');
+    $homeBanners=[['title'=>'Only','image'=>'icons/test.svg','link'=>null]]; ob_start(); require $root.'/src/views/partials/home-banner.php'; $single=ob_get_clean();
+    assert4e(!str_contains($single,'data-banner-next') && str_contains($single,'fetchpriority="high"'), 'Single banner has no controls');
+    $homeBanners=[]; ob_start(); require $root.'/src/views/partials/home-banner.php'; $empty=ob_get_clean();
+    assert4e(trim($empty)==='', 'Empty banner rail must not render');
     echo "PASS: Jalali conversions, Tehran timezone, persistence and banners.\n";
 } finally {
     if ($coupon) $pdo->prepare('DELETE FROM coupons WHERE id=?')->execute([$coupon]);

@@ -12,6 +12,19 @@
     updateHeader();
     window.addEventListener('scroll', updateHeader, { passive: true });
 
+    // Native RTL/LTR scrolling keeps touch, keyboard and scroll snapping intact.
+    const bannerRail = $('[data-banner-rail]');
+    const moveBanner = (forward) => {
+        const slide = bannerRail?.querySelector('.home-banners__slide');
+        if (!slide) return;
+        const gap = parseFloat(getComputedStyle(bannerRail).columnGap) || 0;
+        const rtl = getComputedStyle(bannerRail).direction === 'rtl';
+        const distance = (slide.getBoundingClientRect().width + gap) * (rtl ? -1 : 1) * (forward ? 1 : -1);
+        bannerRail.scrollBy({ left: distance, behavior: 'smooth' });
+    };
+    $('[data-banner-prev]')?.addEventListener('click', () => moveBanner(false));
+    $('[data-banner-next]')?.addEventListener('click', () => moveBanner(true));
+
     // Category drawer
     const menu = $('#mobileMenu');
     const menuBtn = $('#menuBtn');
