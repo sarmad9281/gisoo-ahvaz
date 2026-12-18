@@ -474,7 +474,7 @@ const { chromium } = require('playwright');
 
     const staleEditor = await context.newPage();
     await staleEditor.goto(productEditUrl, { waitUntil: 'networkidle' });
-    for (const stock of [0, 1, 2, 3, 4]) {
+    for (const stock of [0, 1, 2, 3, 4, 5, 6]) {
       await page.goto(productEditUrl, { waitUntil: 'networkidle' });
       if (stock === 0) await page.locator('form[action="/admin/products/save"]').evaluate(form => {
         const forged = document.createElement('input'); forged.type = 'hidden'; forged.name = 'slug'; forged.value = 'attacker-forged-slug'; form.appendChild(forged);
@@ -491,13 +491,13 @@ const { chromium } = require('playwright');
       else assert.doesNotMatch(detail, /فقط [۰-۹]+ عدد موجود/);
       await page.goto(`${base}/products`, { waitUntil: 'networkidle' });
       const productCard = page.locator('.product-card').filter({ hasText: 'ادکلن زنانه لانکوم لا وی است بل' }).first();
-      if (stock > 0 && stock <= 3) assert.match(await productCard.innerText(), new RegExp(`فقط ${['','۱','۲','۳'][stock]} عدد موجود`));
-      else assert.doesNotMatch(await productCard.innerText(), /فقط [۰-۹]+ عدد موجود/);
+      if (stock > 0 && stock <= 5) assert.equal(await productCard.locator('.product-card__lowstock').innerText(), `فقط ${['','۱','۲','۳','۴','۵'][stock]} عدد`);
+      else assert.equal(await productCard.locator('.product-card__lowstock').count(), 0);
       if (stock === 0) assert.match(await productCard.innerText(), /ناموجود/);
       await page.goto(`${base}/`, { waitUntil: 'networkidle' });
       const homeCard = page.locator('.home-product-card').filter({ hasText: 'ادکلن زنانه لانکوم لا وی است بل' }).first();
-      if (stock > 0 && stock <= 3) assert.match(await homeCard.innerText(), new RegExp(`فقط ${['','۱','۲','۳'][stock]} عدد موجود`));
-      else assert.doesNotMatch(await homeCard.innerText(), /فقط [۰-۹]+ عدد موجود/);
+      if (stock > 0 && stock <= 5) assert.equal(await homeCard.locator('.product-card__lowstock').innerText(), `فقط ${['','۱','۲','۳','۴','۵'][stock]} عدد`);
+      else assert.equal(await homeCard.locator('.product-card__lowstock').count(), 0);
       if (stock === 0) {
         assert.match(await homeCard.innerText(), /ناموجود/);
         const forgedSlug = await page.goto(`${base}/product/attacker-forged-slug`, { waitUntil: 'networkidle' });
