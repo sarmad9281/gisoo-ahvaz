@@ -9,9 +9,6 @@ $footerText = static function (string $key, string $fallback): string {
     $value = is_string($value) ? trim($value) : '';
     return $value !== '' ? $value : $fallback;
 };
-$taglineValue = setting('footer_tagline', '');
-$tagline = is_string($taglineValue) ? trim($taglineValue) : '';
-if ($tagline === '') $tagline = 'ساخته‌شده با عشق در اهواز';
 $makerChannels = [];
 foreach ([
     'maker_telegram' => ['تلگرام', 'normalizeTelegram', 'icons/3d/telegram.svg'],
@@ -97,8 +94,7 @@ $hasMapUrl = Support::validMapUrl($mapCandidate) && $mapCandidate !== 'https://m
             <?php if ((string) setting('footer_enamad_visible', '0') === '1'): ?><div class="footer-enamad" aria-label="نماد اعتماد"></div><?php endif; ?>
         </div>
         <div class="footer-bottom">
-            <span>© <?= e(fa_year()) ?> گیسو بیوتی — <?= e($footerText('footer_copyright', 'تمامی حقوق محفوظ است.')) ?></span>
-            <span class="footer-tagline"><?= e($tagline) ?></span>
+            <span class="footer-copyright">© <?= e(fa_year()) ?> گیسو بیوتی — <?= e($footerText('footer_copyright', 'تمامی حقوق محفوظ است.')) ?></span>
             <button type="button" class="footer-maker" data-maker-open aria-haspopup="dialog" aria-controls="maker-dialog" aria-expanded="false">ساخته‌شده توسط SARMAD</button>
         </div>
     </div>
