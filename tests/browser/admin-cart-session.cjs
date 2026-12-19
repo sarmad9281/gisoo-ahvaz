@@ -106,7 +106,12 @@ const { chromium } = require('playwright');
     await makerButton.click();
     assert.equal(await palettePage.locator('[data-maker-overlay]').isVisible(), true);
     assert.equal(await palettePage.locator('#maker-dialog').evaluate(el => getComputedStyle(el).animationDuration), '0.28s');
-    assert.equal(await palettePage.locator('[data-maker-overlay]').evaluate(el => getComputedStyle(el).transformStyle), 'preserve-3d');
+    await palettePage.locator('#maker-dialog').evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+    assert.deepEqual(await palettePage.locator('#maker-dialog').evaluate(el => {
+      const style = getComputedStyle(el), matrix = new DOMMatrixReadOnly(style.transform);
+      return { overflow: style.overflowY, rotationY: matrix.m23, rotationZ: matrix.m32, scaleY: matrix.m22, scaleZ: matrix.m33 };
+    }), { overflow: 'visible', rotationY: 0, rotationZ: 0, scaleY: 1, scaleZ: 1 });
+    assert.equal(await palettePage.evaluate(() => document.documentElement.classList.contains('maker-open') && getComputedStyle(document.body).position === 'fixed'), true);
     assert.equal(await makerButton.getAttribute('aria-expanded'), 'true');
     assert.match(await palettePage.locator('#maker-dialog').innerText(), /راه‌های ارتباطی به‌زودی/);
     await palettePage.keyboard.press('Escape');
@@ -160,6 +165,22 @@ const { chromium } = require('playwright');
 
     await makerButton.click();
     assert.deepEqual(await palettePage.locator('#maker-dialog a').evaluateAll(links => links.map(a => a.href)), ['https://t.me/examplemaker', 'https://wa.me/989123456789', 'https://instagram.com/example_maker/']);
+    assert.deepEqual(await palettePage.locator('#maker-dialog a').evaluateAll(links => links.map(a => [getComputedStyle(a).backgroundColor, getComputedStyle(a).color])), Array(3).fill(['rgb(255, 255, 255)', 'rgb(42, 22, 51)']));
+    assert.equal(await palettePage.locator('#maker-dialog').evaluate(el => {
+      const rules = [...document.styleSheets].flatMap(sheet => { try { return [...sheet.cssRules]; } catch { return []; } });
+      return rules.some(rule => rule.selectorText === 'a.maker-dialog__channel:visited' && rule.style.color === 'rgb(42, 22, 51)' && rule.style.backgroundColor === 'rgb(255, 255, 255)');
+    }), true, 'Visited channels retain the same colors.');
+    await palettePage.locator('[data-maker-close]').click();
+    await palettePage.setViewportSize({ width: 390, height: 300 });
+    await makerButton.click();
+    await palettePage.locator('#maker-dialog').evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+    assert.equal(await palettePage.locator('.maker-dialog__list').evaluate(el => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === 'auto'), true);
+    assert.ok(await palettePage.locator('#maker-dialog').evaluate(el => { const r = el.getBoundingClientRect(); return Math.abs((r.top + r.bottom) / 2 - innerHeight / 2) < 1 && r.top >= 0 && r.bottom <= innerHeight; }), 'Short viewport keeps dialog centered and visible.');
+    await palettePage.locator('.maker-dialog__list').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    assert.ok(await palettePage.locator('.maker-dialog__list').evaluate(el => el.scrollTop > 0), 'Channel list scrolls internally.');
+    await palettePage.locator('[data-maker-close]').click();
+    await palettePage.setViewportSize({ width: 390, height: 844 });
+    await makerButton.click();
     await palettePage.locator('[data-maker-close]').click();
     await ownerForm.locator('[name="shop_address"]').fill('اهواز، آدرس واقعی آزمون');
     await ownerForm.locator('[name="shop_map_url"]').fill('javascript:alert(1)');
