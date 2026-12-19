@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="وب‌سایت">
+  <defs>
+    <linearGradient id="globeBody" x1="0" y1="0" x2=".85" y2="1">
+      <stop offset="0" stop-color="#9de7ff"/><stop offset=".48" stop-color="#3499d9"/><stop offset="1" stop-color="#2254a2"/>
+    </linearGradient>
+    <linearGradient id="globeShine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".56"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="globeShadow"><stop offset="0" stop-color="#183d7a" stop-opacity=".35"/><stop offset="1" stop-color="#183d7a" stop-opacity="0"/></radialGradient>
+  </defs>
+  <ellipse cx="32" cy="56" rx="22" ry="5" fill="url(#globeShadow)"/>
+  <circle cx="33" cy="34" r="22" fill="#183d7a" opacity=".22" transform="translate(1 2)"/>
+  <circle cx="32" cy="32" r="22" fill="url(#globeBody)" stroke="#fff" stroke-opacity=".6" stroke-width="1.4"/>
+  <path d="M10 32h44M13 23h38M13 41h38M32 10c-8 5-12 13-12 22s4 17 12 22M32 10c8 5 12 13 12 22s-4 17-12 22M32 10v44" fill="none" stroke="#e6faff" stroke-opacity=".85" stroke-width="1.8"/>
+  <ellipse cx="27" cy="22" rx="15" ry="8" fill="url(#globeShine)" transform="rotate(-20 27 22)"/>
+  <path d="M18 21c3-4 7-6 12-7" fill="none" stroke="#fff" stroke-opacity=".8" stroke-width="2" stroke-linecap="round"/>
+</svg>
