@@ -142,6 +142,7 @@ CREATE TABLE IF NOT EXISTS `product_variants` (
   `sale_price_toman` BIGINT UNSIGNED NULL DEFAULT NULL,
   `stock` INT UNSIGNED NOT NULL DEFAULT 0,
   `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+  `is_default` TINYINT(1) NOT NULL DEFAULT 0,
   `sort_order` INT NOT NULL DEFAULT 0,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -149,6 +150,7 @@ CREATE TABLE IF NOT EXISTS `product_variants` (
   UNIQUE KEY `uq_product_variants_sku` (`sku`),
   UNIQUE KEY `uq_product_variants_product_label` (`product_id`, `label`),
   KEY `idx_product_variants_product_active` (`product_id`, `is_active`, `sort_order`, `id`),
+  KEY `idx_product_variants_product_default` (`product_id`, `is_default`, `is_active`),
   CONSTRAINT `fk_product_variants_product` FOREIGN KEY (`product_id`) REFERENCES `products` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

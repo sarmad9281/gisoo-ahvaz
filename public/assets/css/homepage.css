@@ -144,7 +144,7 @@ body.menu-open, body.viewer-open { overflow: hidden; }
 .deal-countdown { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding: 6px 9px; border-radius: 10px; background: #F3EDF9; color: #5B3A7E; }
 .deal-countdown__label { font-size: 9px; font-weight: 700; }
 .deal-countdown__time { direction: ltr; font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 900; }
-.home-add-button { width: 100%; min-height: 37px; margin-top: 8px; border: 0; border-radius: 12px; background: linear-gradient(135deg, #B592D6, #8F67BC); color: #fff; font: inherit; font-size: 11px; font-weight: 900; cursor: pointer; box-shadow: 0 6px 14px rgba(134, 92, 179, .22); transition: transform .18s ease, filter .18s ease; }
+.home-add-button { display: inline-flex; align-items: center; justify-content: center; text-align: center; box-sizing: border-box; text-decoration: none; width: 100%; min-height: 37px; padding: 0 10px; margin-top: 8px; border: 0; border-radius: 12px; background: linear-gradient(135deg, #B592D6, #8F67BC); color: #fff; font: inherit; font-size: 11px; font-weight: 900; cursor: pointer; box-shadow: 0 6px 14px rgba(134, 92, 179, .22); transition: transform .18s ease, filter .18s ease; }
 .home-add-button:hover { transform: translateY(-2px); filter: saturate(1.12); }
 .home-add-button:disabled { background: #E6E0EC; color: #8E8099; cursor: not-allowed; box-shadow: none; }
 .home-product-card__action { margin-top: auto; }
