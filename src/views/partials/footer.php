@@ -14,6 +14,7 @@ foreach ([
     'maker_telegram' => ['تلگرام', 'normalizeTelegram', 'icons/3d/telegram.svg'],
     'maker_whatsapp' => ['واتساپ', 'normalizeWhatsApp', 'icons/3d/whatsapp.svg'],
     'maker_instagram' => ['اینستاگرام', 'normalizeInstagram', 'icons/3d/instagram.svg'],
+    'maker_website' => ['وب‌سایت', 'normalizeWebsite', 'icons/3d/globe.svg'],
 ] as $key => [$label, $normalizer, $icon]) {
     $value = setting($key, '');
     $href = is_string($value) ? Support::$normalizer($value) : null;

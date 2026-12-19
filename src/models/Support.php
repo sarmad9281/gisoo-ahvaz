@@ -111,6 +111,12 @@ final class Support
             && !empty($parts['host']) && !isset($parts['user']) && !isset($parts['pass']);
     }
 
+    /** Validate a maker website URL before saving or rendering it. */
+    public static function normalizeWebsite(string $value): ?string
+    {
+        return self::characterLength($value) <= 300 && self::validMapUrl($value) ? $value : null;
+    }
+
     /** Only Telegram profile usernames are accepted; return a canonical HTTPS URL. */
     public static function normalizeTelegram(string $value): ?string
     {
