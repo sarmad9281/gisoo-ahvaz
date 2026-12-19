@@ -511,12 +511,15 @@ body.storefront .home-section-heading h2::before { background: var(--accent); }
 .footer-tagline { color: #f2c6a0; font-weight: 700; overflow-wrap: anywhere; }
 .footer-maker { border: 0; padding: 4px 8px; background: transparent; color: #74aaff; text-decoration: underline; font: inherit; font-weight: 800; cursor: pointer; }
 .maker-overlay[hidden] { display: none; }
-.maker-overlay { position: fixed; inset: 0; z-index: 500; display: flex; align-items: flex-end; justify-content: center; padding: 16px; background: rgba(0,0,0,.55); }
-.maker-dialog { width: min(100%, 400px); max-height: calc(100vh - 32px); overflow: auto; padding: 20px; border-radius: 18px; background: #fff; color: #24132c; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
-.maker-dialog h2 { margin: 0 0 12px; font-size: 16px; }
-.maker-dialog ul { list-style: none; margin: 0 0 16px; padding: 0; }
-.maker-dialog a { display: block; padding: 8px 0; color: #1755bd; text-decoration: underline; }
-.maker-dialog button { margin-top: 12px; padding: 8px 18px; border: 0; border-radius: 8px; background: #2f6bff; color: white; font: inherit; cursor: pointer; }
+.maker-overlay { position: fixed; inset: 0; z-index: 500; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(20,12,28,.58); touch-action: none; overscroll-behavior: none; perspective: 900px; }
+.maker-dialog { width: min(100%, 380px); max-height: min(86dvh, calc(100vh - 32px)); overflow: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 22px 20px 18px; border-radius: 24px; color: #24132c; background: linear-gradient(180deg, #fff 0%, #f7f1fb 100%); border: 1px solid rgba(255,255,255,.85); box-shadow: 0 28px 50px rgba(20,10,30,.35), 0 8px 18px rgba(20,10,30,.18), inset 0 1px 0 rgba(255,255,255,.9); transform: rotateX(6deg) translateZ(0); animation: maker-dialog-in .22s ease; }
+@keyframes maker-dialog-in { from { opacity: 0; transform: rotateX(10deg) scale(.96); } to { opacity: 1; transform: rotateX(6deg) scale(1); } }
+.maker-dialog h2 { margin: 0 0 14px; font-size: 17px; text-align: center; }
+.maker-dialog__list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.maker-dialog__channel { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 16px; background: #fff; color: #2a1633; text-decoration: none; font-weight: 800; box-shadow: 0 6px 14px rgba(80,40,110,.08); }
+.maker-dialog__channel img { width: 40px; height: 40px; object-fit: contain; flex: none; filter: drop-shadow(0 4px 6px rgba(0,0,0,.18)); }
+.maker-dialog button { display: block; width: 100%; margin-top: 8px; padding: 10px 18px; border: 0; border-radius: 12px; background: #2f6bff; color: #fff; font: inherit; font-weight: 800; cursor: pointer; }
+html.maker-open, html.maker-open body { overflow: hidden; }
 
 /* Footer icon tiles remain legible on the dark footer. */
 .site-footer .footer-links__icon, .site-footer .footer-contact__icon {

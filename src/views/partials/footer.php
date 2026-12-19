@@ -13,10 +13,14 @@ $taglineValue = setting('footer_tagline', '');
 $tagline = is_string($taglineValue) ? trim($taglineValue) : '';
 if ($tagline === '') $tagline = 'ساخته‌شده با عشق در اهواز';
 $makerChannels = [];
-foreach (['maker_telegram' => ['تلگرام', 'normalizeTelegram'], 'maker_whatsapp' => ['واتساپ', 'normalizeWhatsApp'], 'maker_instagram' => ['اینستاگرام', 'normalizeInstagram']] as $key => [$label, $normalizer]) {
+foreach ([
+    'maker_telegram' => ['تلگرام', 'normalizeTelegram', 'icons/3d/telegram.svg'],
+    'maker_whatsapp' => ['واتساپ', 'normalizeWhatsApp', 'icons/3d/whatsapp.svg'],
+    'maker_instagram' => ['اینستاگرام', 'normalizeInstagram', 'icons/3d/instagram.svg'],
+] as $key => [$label, $normalizer, $icon]) {
     $value = setting($key, '');
     $href = is_string($value) ? Support::$normalizer($value) : null;
-    if ($href !== null) $makerChannels[$label] = $href;
+    if ($href !== null) $makerChannels[] = ['label' => $label, 'href' => $href, 'icon' => $icon];
 }
 $address = trim((string) setting('shop_address', ''));
 $sampleAddress = 'اهواز، خیابان نادری، مجتمع تجاری گیسو، طبقه همکف';
@@ -106,7 +110,7 @@ $hasMapUrl = Support::validMapUrl($mapCandidate) && $mapCandidate !== 'https://m
         <?php if ($makerChannels === []): ?>
             <p>راه‌های ارتباطی به‌زودی اینجا قرار می‌گیرد.</p>
         <?php else: ?>
-            <ul><?php foreach ($makerChannels as $label => $href): ?><li><a href="<?= e($href) ?>" target="_blank" rel="noopener noreferrer"><?= e($label) ?></a></li><?php endforeach; ?></ul>
+            <ul class="maker-dialog__list"><?php foreach ($makerChannels as $channel): ?><li><a class="maker-dialog__channel" href="<?= e($channel['href']) ?>" target="_blank" rel="noopener noreferrer"><img src="<?= e(asset($channel['icon'])) ?>" alt="" width="40" height="40"><span><?= e($channel['label']) ?></span></a></li><?php endforeach; ?></ul>
         <?php endif; ?>
         <button type="button" data-maker-close>بستن</button>
     </section>
