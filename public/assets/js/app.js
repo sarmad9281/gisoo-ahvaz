@@ -709,20 +709,35 @@
     const makerOpen = document.querySelector('[data-maker-open]');
     const makerOverlay = document.querySelector('[data-maker-overlay]');
     const makerClose = document.querySelector('[data-maker-close]');
+    let makerScrollY = 0;
+    const unlockMakerScroll = () => {
+        document.documentElement.classList.remove('maker-open');
+        document.body.style.position = '';
+        document.body.style.top = '';
+        document.body.style.width = '';
+        window.scrollTo(0, makerScrollY);
+    };
     const closeMaker = () => {
         if (!makerOverlay || makerOverlay.hidden) return;
         makerOverlay.hidden = true;
+        unlockMakerScroll();
         makerOpen?.setAttribute('aria-expanded', 'false');
         makerOpen?.focus();
     };
     makerOpen?.addEventListener('click', () => {
         if (!makerOverlay) return;
+        makerScrollY = window.scrollY;
+        document.documentElement.classList.add('maker-open');
+        document.body.style.position = 'fixed';
+        document.body.style.top = `-${makerScrollY}px`;
+        document.body.style.width = '100%';
         makerOverlay.hidden = false;
         makerOpen.setAttribute('aria-expanded', 'true');
         makerClose?.focus();
     });
     makerClose?.addEventListener('click', closeMaker);
     makerOverlay?.addEventListener('click', event => { if (event.target === makerOverlay) closeMaker(); });
+    makerOverlay?.addEventListener('touchmove', event => { if (event.target === makerOverlay) event.preventDefault(); }, { passive: false });
 
     document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') {
