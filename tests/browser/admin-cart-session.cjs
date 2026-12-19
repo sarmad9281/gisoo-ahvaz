@@ -179,7 +179,7 @@ const { chromium } = require('playwright');
     assert.equal(await websiteLink.getAttribute('href'), 'https://example.com/resume?lang=fa');
     assert.equal(await websiteLink.getAttribute('target'), '_blank');
     assert.equal(await websiteLink.getAttribute('rel'), 'noopener noreferrer');
-    assert.ok((await websiteLink.locator('img').getAttribute('src')).endsWith('/icons/3d/globe.svg'));
+    assert.ok(new URL(await websiteLink.locator('img').getAttribute('src'), base).pathname.endsWith('/icons/3d/globe.svg'));
     assert.deepEqual(await palettePage.locator('#maker-dialog a').evaluateAll(links => links.map(a => a.href)), ['https://t.me/examplemaker', 'https://wa.me/989123456789', 'https://instagram.com/example_maker/', 'https://example.com/resume?lang=fa']);
     assert.deepEqual(await palettePage.locator('#maker-dialog a').evaluateAll(links => links.map(a => [getComputedStyle(a).backgroundColor, getComputedStyle(a).color])), Array(4).fill(['rgb(255, 255, 255)', 'rgb(42, 22, 51)']));
     assert.equal(await palettePage.locator('#maker-dialog').evaluate(el => {
