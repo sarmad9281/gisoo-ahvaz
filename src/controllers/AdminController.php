@@ -462,7 +462,7 @@ final class AdminController extends Controller
         try {
             $pdo = Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
             $input = $_POST;
-            foreach (['option_name', 'label', 'color_hex', 'sku', 'price_toman', 'sale_price_toman', 'stock', 'sort_order', 'is_active'] as $field) {
+            foreach (['option_name', 'label', 'color_hex', 'sku', 'price_toman', 'sale_price_toman', 'stock', 'sort_order', 'is_active', 'is_default'] as $field) {
                 if (array_key_exists('variant_' . $field, $input)) $input[$field] = $input['variant_' . $field];
             }
             $type = $input['option_name'] ?? null;

@@ -63,7 +63,7 @@ final class ProductVariant
 
     private static function emptySummary(): array
     {
-        return ['count' => 0, 'has_variants' => false, 'min_price' => 0, 'max_price' => 0, 'swatch_total' => 0, 'swatches' => []];
+        return ['count' => 0, 'has_variants' => false, 'min_price' => 0, 'max_price' => 0, 'swatch_total' => 0, 'swatches' => [], 'default_variant_id' => 0, 'default_stock' => 0];
     }
 
     public static function primeCardSummaries(array $productIds): void
@@ -73,7 +73,7 @@ final class ProductVariant
         foreach ($ids as $id) self::$cardCache[$id] = self::emptySummary();
         $pdo = Database::connection();
         if ($pdo === null) return;
-        $stmt = $pdo->prepare('SELECT product_id, label, color_hex, price_toman, sale_price_toman FROM product_variants WHERE is_active = 1 AND product_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY sort_order ASC, id ASC');
+        $stmt = $pdo->prepare('SELECT id, product_id, label, color_hex, price_toman, sale_price_toman, stock, is_default FROM product_variants WHERE is_active = 1 AND product_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY sort_order ASC, id ASC');
         $stmt->execute($ids);
         $seenSwatches = [];
         foreach ($stmt->fetchAll() as $row) {
@@ -87,6 +87,10 @@ final class ProductVariant
             }
             $summary['count']++;
             $summary['has_variants'] = true;
+            if ((int) ($row['is_default'] ?? 0) === 1 && (int) $row['stock'] > 0 && (int) $summary['default_variant_id'] === 0) {
+                $summary['default_variant_id'] = (int) $row['id'];
+                $summary['default_stock'] = (int) $row['stock'];
+            }
             $hex = $row['color_hex'] === null ? null : strtoupper((string) $row['color_hex']);
             if ($hex !== null && preg_match('/^#[0-9A-F]{6}$/D', $hex) && !isset($seenSwatches[$id][$hex])) {
                 $seenSwatches[$id][$hex] = true;
@@ -157,8 +161,9 @@ final class ProductVariant
         $stock = self::integer($input['stock'] ?? null, 0, 4294967295);
         $sort = self::integer($input['sort_order'] ?? 0, -2147483648, 2147483647);
         $active = self::integer($input['is_active'] ?? 1, 0, 1);
+        $isDefault = self::integer($input['is_default'] ?? 0, 0, 1);
         if ($id === null || !self::validText($name, 1, 80) || !self::validText($label, 1, 120) || !self::validText($sku, 0, 80)
-            || ($color !== '' && !preg_match('/^#[0-9A-Fa-f]{6}$/D', $color)) || $price === null || $stock === null || $sort === null || $active === null
+            || ($color !== '' && !preg_match('/^#[0-9A-Fa-f]{6}$/D', $color)) || $price === null || $stock === null || $sort === null || $active === null || $isDefault === null
             || (($saleRaw !== '' && $saleRaw !== null) && ($sale === null || $sale >= $price))) {
             return ['ok' => false, 'message' => 'اطلاعات تنوع معتبر نیست.'];
         }
@@ -167,16 +172,21 @@ final class ProductVariant
             $lock = $pdo->prepare('SELECT id FROM products WHERE id = ? FOR UPDATE');
             $lock->execute([$productId]);
             if (!$lock->fetchColumn()) { $pdo->rollBack(); return ['ok' => false, 'message' => 'محصول یافت نشد.']; }
-            $values = [$name, $label, $color === '' ? null : strtoupper($color), $sku === '' ? null : $sku, $price, $sale, $stock, $active, $sort];
+            $values = [$name, $label, $color === '' ? null : strtoupper($color), $sku === '' ? null : $sku, $price, $sale, $stock, $active, $isDefault, $sort];
             if ($id > 0) {
                 $exists = $pdo->prepare('SELECT id FROM product_variants WHERE id = ? AND product_id = ? FOR UPDATE');
                 $exists->execute([$id, $productId]);
                 if (!$exists->fetchColumn()) { $pdo->rollBack(); return ['ok' => false, 'message' => 'تنوع یافت نشد.']; }
-                $stmt = $pdo->prepare('UPDATE product_variants SET option_name=?, label=?, color_hex=?, sku=?, price_toman=?, sale_price_toman=?, stock=?, is_active=?, sort_order=? WHERE id=? AND product_id=?');
+                $stmt = $pdo->prepare('UPDATE product_variants SET option_name=?, label=?, color_hex=?, sku=?, price_toman=?, sale_price_toman=?, stock=?, is_active=?, is_default=?, sort_order=? WHERE id=? AND product_id=?');
                 $stmt->execute(array_merge($values, [$id, $productId]));
             } else {
-                $stmt = $pdo->prepare('INSERT INTO product_variants (option_name, label, color_hex, sku, price_toman, sale_price_toman, stock, is_active, sort_order, product_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+                $stmt = $pdo->prepare('INSERT INTO product_variants (option_name, label, color_hex, sku, price_toman, sale_price_toman, stock, is_active, is_default, sort_order, product_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
                 $stmt->execute(array_merge($values, [$productId]));
+                $id = (int) $pdo->lastInsertId();
+            }
+            if ($isDefault === 1 && $id > 0) {
+                $clear = $pdo->prepare('UPDATE product_variants SET is_default = 0 WHERE product_id = ? AND id <> ?');
+                $clear->execute([$productId, $id]);
             }
             self::syncProductSummary($pdo, $productId);
             $pdo->commit();

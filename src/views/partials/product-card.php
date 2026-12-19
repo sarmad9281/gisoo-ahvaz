@@ -56,19 +56,26 @@ $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/wishlist');
             <?php if ($stock > 0 && $stock <= 5): ?><span class="product-card__lowstock">فقط <?= e(fa_num($stock)) ?> عدد</span><?php endif; ?>
         </div>
 
-        <?php if ($stock > 0 && !empty($variantSummary['has_variants'])): ?>
+        <?php
+        $cardDefaultVariantId = (int) ($variantSummary['default_variant_id'] ?? 0);
+        $cardHasVariants = !empty($variantSummary['has_variants']);
+        ?>
+        <?php if ($stock > 0 && $cardHasVariants && $cardDefaultVariantId < 1): ?>
             <a class="btn btn--outline btn--block" href="<?= e(url('/product/' . $product['slug'])) ?>">انتخاب گزینه</a>
         <?php elseif ($stock > 0): ?>
             <?php
             $cardProductId = (int) $product['id'];
-            $cardMaxQty = min(99, $stock);
-            $cardInCart = Cart::quantityForProduct($cardProductId);
+            $cardMaxQty = min(99, $cardDefaultVariantId > 0 ? (int) ($variantSummary['default_stock'] ?? $stock) : $stock);
+            $cardInCart = $cardDefaultVariantId > 0
+                ? Cart::quantityForProductVariant($cardProductId, $cardDefaultVariantId)
+                : Cart::quantityForProduct($cardProductId);
             $cardReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/');
             ?>
-            <div class="cart-action cart-action--card" data-cart-control data-product-id="<?= $cardProductId ?>" data-stock="<?= $cardMaxQty ?>" data-current-qty="<?= $cardInCart ?>">
+            <div class="cart-action cart-action--card" data-cart-control data-product-id="<?= $cardProductId ?>" data-variant-id="<?= $cardDefaultVariantId ?>" data-stock="<?= $cardMaxQty ?>" data-current-qty="<?= $cardInCart ?>">
                 <form class="add-to-cart" method="post" action="<?= e(url('/cart/add')) ?>" data-ajax-cart data-cart-add-form<?= $cardInCart > 0 ? ' hidden' : '' ?>>
                     <?= csrf_field() ?>
                     <input type="hidden" name="product_id" value="<?= $cardProductId ?>">
+                    <?php if ($cardDefaultVariantId > 0): ?><input type="hidden" name="variant_id" value="<?= $cardDefaultVariantId ?>"><?php endif; ?>
                     <input type="hidden" name="return_to" value="<?= e($cardReturnTo) ?>">
                     <button type="submit" class="btn btn--primary btn--block">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
@@ -80,7 +87,7 @@ $wishlistReturnTo = (string) ($_SERVER['REQUEST_URI'] ?? '/wishlist');
                 $stepperQty = $cardInCart;
                 $stepperMax = $cardMaxQty;
                 $stepperReturnTo = $cardReturnTo;
-                $stepperVariantId = null;
+                $stepperVariantId = $cardDefaultVariantId > 0 ? $cardDefaultVariantId : null;
                 $stepperVariant = 'card';
                 $stepperManagedByWrapper = false;
                 require __DIR__ . '/cart-stepper.php';

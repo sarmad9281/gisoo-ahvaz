@@ -113,6 +113,7 @@ $variantFields = static function (array $variant): void {
         <label class="admin-label">ترتیب نمایش<input class="admin-input" type="number" name="variant_sort_order" value="<?= e($variant['sort_order'] ?? 0) ?>"></label>
     </div>
     <input type="hidden" name="variant_is_active" value="0"><label class="admin-label"><input type="checkbox" name="variant_is_active" value="1" <?= (int)($variant['is_active'] ?? 1) === 1 ? 'checked' : '' ?>> فعال</label>
+    <input type="hidden" name="variant_is_default" value="0"><label class="admin-label"><input type="checkbox" name="variant_is_default" value="1" <?= (int)($variant['is_default'] ?? 0) === 1 ? 'checked' : '' ?>> پیش‌فرض روی کارت فروشگاه (افزودن به سبد)</label>
     <?php
 };
 ?>
@@ -122,7 +123,7 @@ $variantFields = static function (array $variant): void {
         <?php foreach ($variants as $variant): ?>
             <div class="admin-variant-row">
                 <p><?php if (preg_match('/^#[0-9A-Fa-f]{6}$/D', (string)($variant['color_hex'] ?? ''))): ?><span aria-hidden="true" style="display:inline-block;width:16px;height:16px;border:1px solid #888;border-radius:50%;background:<?= e($variant['color_hex']) ?>"></span> <?php endif; ?>
-                    <strong><?= e($variant['option_name']) ?>: <?= e($variant['label']) ?></strong> · SKU: <?= e($variant['sku'] ?? '—') ?> · قیمت: <?= e(toman((int)$variant['price_toman'])) ?> · تخفیف‌خورده: <?= $variant['sale_price_toman'] === null ? '—' : e(toman((int)$variant['sale_price_toman'])) ?> · موجودی: <?= e(fa_num((int)$variant['stock'])) ?> · <?= (int)$variant['is_active'] ? 'فعال' : 'غیرفعال' ?>
+                    <strong><?= e($variant['option_name']) ?>: <?= e($variant['label']) ?></strong> · SKU: <?= e($variant['sku'] ?? '—') ?> · قیمت: <?= e(toman((int)$variant['price_toman'])) ?> · تخفیف‌خورده: <?= $variant['sale_price_toman'] === null ? '—' : e(toman((int)$variant['sale_price_toman'])) ?> · موجودی: <?= e(fa_num((int)$variant['stock'])) ?> · <?= (int)$variant['is_active'] ? 'فعال' : 'غیرفعال' ?><?= (int)($variant['is_default'] ?? 0) === 1 ? ' · پیش‌فرض کارت' : '' ?>
                 </p>
                 <details class="admin-accordion"><summary>ویرایش</summary><form method="post" action="<?= e(url('/admin/products/' . (int)$row['id'] . '/variants/save')) ?>"><?= admin_csrf_field() ?><?php $variantFields($variant); ?><button class="admin-button" type="submit">ذخیره تنوع</button></form></details>
                 <div class="admin-actions">
