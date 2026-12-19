@@ -508,12 +508,17 @@ body.storefront .home-section-heading h2::before { background: var(--accent); }
 }
 .footer-enamad { width: 64px; min-width: 64px; min-height: 64px; border: 1px dashed rgba(255,255,255,.2); border-radius: 8px; }
 .footer-bottom { flex-direction: column; justify-content: center; text-align: center; gap: 4px; }
-.footer-tagline { color: #f2c6a0; font-weight: 700; overflow-wrap: anywhere; }
+.footer-copyright { color: #e8dced; font-size: 14px; font-weight: 700; line-height: 1.6; overflow-wrap: anywhere; }
+@media (min-width: 768px) { .footer-copyright { font-size: 15px; } }
 .footer-maker { border: 0; padding: 4px 8px; background: transparent; color: #74aaff; text-decoration: underline; font: inherit; font-weight: 800; cursor: pointer; }
 .maker-overlay[hidden] { display: none; }
-.maker-overlay { position: fixed; inset: 0; z-index: 500; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(20,12,28,.58); touch-action: none; overscroll-behavior: none; perspective: 900px; }
-.maker-dialog { width: min(100%, 380px); max-height: min(86dvh, calc(100vh - 32px)); overflow: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 22px 20px 18px; border-radius: 24px; color: #24132c; background: linear-gradient(180deg, #fff 0%, #f7f1fb 100%); border: 1px solid rgba(255,255,255,.85); box-shadow: 0 28px 50px rgba(20,10,30,.35), 0 8px 18px rgba(20,10,30,.18), inset 0 1px 0 rgba(255,255,255,.9); transform: rotateX(6deg) translateZ(0); animation: maker-dialog-in .22s ease; }
-@keyframes maker-dialog-in { from { opacity: 0; transform: rotateX(10deg) scale(.96); } to { opacity: 1; transform: rotateX(6deg) scale(1); } }
+.maker-overlay { position: fixed; inset: 0; z-index: 500; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(20,12,28,.58); touch-action: none; overscroll-behavior: none; perspective: 900px; transform-style: preserve-3d; }
+.maker-dialog { width: min(100%, 380px); max-height: min(86dvh, calc(100vh - 32px)); overflow: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 22px 20px 18px; border-radius: 24px; color: #24132c; background: linear-gradient(180deg, #fff 0%, #f7f1fb 100%); border: 1px solid rgba(255,255,255,.85); box-shadow: 0 28px 50px rgba(20,10,30,.35), 0 8px 18px rgba(20,10,30,.18), inset 0 1px 0 rgba(255,255,255,.9); transform: translateY(0) rotateX(8deg) scale(1); animation: maker-dialog-in .28s ease; }
+@keyframes maker-dialog-in {
+    from { opacity: 0; transform: translateY(28px) rotateX(18deg) scale(.92); box-shadow: 0 38px 65px rgba(20,10,30,.48), 0 12px 24px rgba(20,10,30,.25); }
+    to { opacity: 1; transform: translateY(0) rotateX(8deg) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) { .maker-dialog { animation: none; } }
 .maker-dialog h2 { margin: 0 0 14px; font-size: 17px; text-align: center; }
 .maker-dialog__list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
 .maker-dialog__channel { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 16px; background: #fff; color: #2a1633; text-decoration: none; font-weight: 800; box-shadow: 0 6px 14px rgba(80,40,110,.08); }
