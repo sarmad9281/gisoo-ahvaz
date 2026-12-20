@@ -561,6 +561,31 @@ final class AdminController extends Controller
         redirect('/admin/products/' . $id);
     }
 
+    private function productListReturn(array $source): string
+    {
+        $filter = is_string($source['return_filter'] ?? null) ? $source['return_filter'] : 'all';
+        if (!in_array($filter, ['all', 'low_stock', 'out_of_stock', 'inactive'], true)) $filter = 'all';
+        $query = is_string($source['return_q'] ?? null) ? substr(trim($source['return_q']), 0, 100) : '';
+        $page = filter_var($source['return_page'] ?? 1, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 100000]]) ?: 1;
+        return '/admin/products?' . http_build_query(['filter' => $filter, 'q' => $query, 'page' => $page]);
+    }
+
+    public function toggleProductActive(string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if (!$id) { http_response_code(404); return; }
+        try {
+            $pdo = Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $stmt = $pdo->prepare('UPDATE products SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE id = ?');
+            $stmt->execute([$id]);
+            if ($stmt->rowCount() !== 1) { http_response_code(404); return; }
+            $_SESSION['_admin_notice'] = 'وضعیت محصول تغییر کرد.';
+        } catch (Throwable $e) { $this->unavailable($e, 'Product status update failed'); return; }
+        redirect($this->productListReturn($_POST));
+    }
+
     /** Phase 4B catalogue entry points; all remain behind the existing admin session and CSRF boundary. */
     public function products(): void
     {
