@@ -643,7 +643,7 @@ final class AdminController extends Controller
             $count = $pdo->prepare('SELECT COUNT(*) FROM products p JOIN categories c ON c.id=p.category_id WHERE ' . $where);
             $count->execute([':name_q'=>$like,':sku_q'=>$like,':brand_q'=>$like]); $total=(int)$count->fetchColumn();
             $pages=max(1,(int)ceil($total/$size)); $page=min($page,$pages);
-            $stmt=$pdo->prepare('SELECT p.id,p.name,p.sku,p.slug,p.stock,p.is_active,p.is_featured,p.price_toman,p.sale_price_toman,p.inventory_version,c.name category_name FROM products p JOIN categories c ON c.id=p.category_id WHERE ' . $where . ' ORDER BY p.id DESC LIMIT :lim OFFSET :off');
+            $stmt=$pdo->prepare('SELECT p.id,p.name,p.sku,p.slug,p.stock,p.is_active,p.is_featured,p.price_toman,p.sale_price_toman,p.inventory_version,c.name category_name,c.slug category_slug, (SELECT pi.path FROM product_images pi WHERE pi.product_id=p.id ORDER BY pi.sort_order ASC, pi.id ASC LIMIT 1) AS cover_image FROM products p JOIN categories c ON c.id=p.category_id WHERE ' . $where . ' ORDER BY p.id DESC LIMIT :lim OFFSET :off');
             $stmt->bindValue(':name_q',$like);$stmt->bindValue(':sku_q',$like);$stmt->bindValue(':brand_q',$like); $stmt->bindValue(':lim',$size,PDO::PARAM_INT); $stmt->bindValue(':off',($page-1)*$size,PDO::PARAM_INT); $stmt->execute();
             $this->renderPage('catalog-list',['title'=>'محصولات | پنل مدیریت','rows'=>$stmt->fetchAll(),'kind'=>'products','q'=>$q,'lowStock'=>$lowStock,'productFilter'=>$filter,'total'=>$total,'page'=>$page,'pages'=>$pages]);
         } catch(Throwable $e){$this->unavailable($e,'Admin product listing unavailable');}

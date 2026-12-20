@@ -147,3 +147,12 @@ a.admin-kpi:hover {
   .product-list td:last-child { display: flex; flex-wrap: wrap; gap: 8px; }
   .product-list td:last-child form { margin: 0; }
 }
+
+/* Product cover sits alongside the name in the existing cell. */
+.product-list .admin-product-name { display:flex; align-items:center; gap:10px; min-width:0; }
+.product-list .admin-product-cover { display:block; flex:0 0 48px; width:48px; height:48px; border-radius:8px; overflow:hidden; background:#fff; }
+.product-list .admin-product-cover--empty { background:#e5e5e5; }
+.product-list .admin-product-cover img { display:block; width:100%; height:100%; object-fit:contain; }
+@media (max-width:719px) {
+  .product-list .admin-product-cover { flex-basis:56px; width:56px; height:56px; }
+}
