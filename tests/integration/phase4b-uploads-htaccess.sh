@@ -23,7 +23,7 @@ cleanup() {
 trap cleanup EXIT
 
 htdocs="$work/htdocs"
-mkdir -p "$htdocs/uploads/products"
+mkdir -p "$htdocs/uploads/products" "$htdocs/uploads/catalog/ormus"
 chmod -R 755 "$htdocs"
 cp "$repo_root/public/uploads/.htaccess" "$htdocs/uploads/.htaccess"
 printf 'plain text fixture\n' > "$htdocs/uploads/check.txt"
@@ -41,6 +41,8 @@ printf '%s' 'RVhFQ1VURUQtQ0dJ' | base64 -d
 printf '\n'
 CGI
 chmod 755 "$managed"
+cp "$managed" "$htdocs/uploads/catalog/ormus/fixture.jpg"
+cp "$managed" "$htdocs/uploads/catalog/ormus/a..b.jpg"
 
 pick_port() {
   python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
@@ -109,6 +111,10 @@ expect_status "$url/check.php.jpg" 403 'Intermediate executable suffix must be d
 for suffix in php7 phtml phar cgi pl py sh; do
   expect_status "$url/check.$suffix" 403 "Executable suffix .$suffix must be denied"
 done
+expect_status "$url/catalog/ormus/fixture.jpg" 200 'Catalog image must be served'
+if grep -q 'EXECUTED-CGI' "$work/response"; then echo 'Catalog image reached CGI handler.' >&2; exit 1; fi
+expect_status "$url/catalog/ormus/a..b.jpg" 403 'Double dot catalog name must be denied'
+expect_status "$url/catalog/unknown/fixture.jpg" 403 'Unknown catalog must be denied'
 expect_status "$url/products/$hash.jpg" 200 'Managed image path must be served'
 if grep -q 'EXECUTED-CGI' "$work/response"; then
   echo 'A managed JPEG reached the inherited CGI handler instead of static delivery.' >&2

@@ -465,6 +465,30 @@ const { chromium } = require('playwright');
     await page.goto(phase4dUrl, { waitUntil: 'networkidle' });
     assert.equal(await page.locator('img[alt="Phase 4D CI product"]').count(), 0);
 
+    // Disposable 45-row search ensures the tested row really is on page three.
+    const fixtures = mode => {
+      const result = spawnSync('php', ['tests/support/phase25-browser-fixtures.php', mode], { encoding: 'utf8', env: { ...process.env, PHASE4A_TEST_HTTP: 'YES' } });
+      assert.equal(result.status, 0, `Phase 25 fixtures ${mode}: ${result.stderr}`);
+    };
+    fixtures('create');
+    try {
+      await page.goto(`${base}/admin/products?q=Phase25+fixture&filter=all&page=3`, { waitUntil: 'networkidle' });
+      const lastPageRow = page.locator('tr').filter({ hasText: 'Phase25 fixture 00' });
+      assert.equal(await lastPageRow.count(), 1);
+      const contextMatches = url => { const p = new URL(url).searchParams; return p.get('page') === '3' && p.get('filter') === 'all' && p.get('q') === 'Phase25 fixture'; };
+      await Promise.all([page.waitForURL(contextMatches), lastPageRow.locator('form[action$="/toggle-active"] button').click()]);
+      assert.equal(await lastPageRow.locator('.admin-badge--neutral').innerText(), 'غیرفعال');
+      const dialog = page.waitForEvent('dialog').then(d => d.accept());
+      await Promise.all([page.waitForURL(contextMatches), lastPageRow.locator('form[action$="/purge-images"] button').click(), dialog]);
+      assert.equal(await lastPageRow.count(), 1);
+      assert.equal(await lastPageRow.locator('.admin-badge--neutral').innerText(), 'غیرفعال');
+      assert.equal(fs.existsSync(require('node:path').join(__dirname, '../../public/uploads/catalog/revival/phase25-fixture.jpg')), false);
+      await lastPageRow.locator('a').click();
+      assert.equal(await page.locator('[name="return_page"]').inputValue(), '3');
+      assert.equal(await page.locator('[name="return_q"]').inputValue(), 'Phase25 fixture');
+      await Promise.all([page.waitForURL(contextMatches), page.locator('button[name="image_action"][value="keep"]').click()]);
+    } finally { fixtures('cleanup'); }
+
     const productEditUrl = `${base}/admin/products/1`;
     const uploadFixture = key => {
       const filePath = process.env[key];
