@@ -382,6 +382,14 @@ const { chromium } = require('playwright');
     await page.goto(`${base}/admin/products`, { waitUntil: 'networkidle' });
     assert.match(await page.locator('h1').innerText(), /محصولات/);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Admin product list should fit a 390px mobile viewport without page-level horizontal overflow.');
+    const firstProduct = page.locator('.product-list tbody tr').first();
+    assert.equal(await firstProduct.evaluate(el => getComputedStyle(el).display), 'block');
+    for (const action of [firstProduct.locator('a'), firstProduct.locator('form button').first(), firstProduct.locator('form button').last()]) {
+      assert.ok(await action.evaluate(el => el.getBoundingClientRect().height >= 44));
+    }
+    for (const suffix of ['toggle-active', 'purge-images']) {
+      assert.equal(await page.evaluate(async suffix => (await fetch(`/admin/products/1/${suffix}`, { method: 'POST', credentials: 'same-origin' })).status, suffix), 419);
+    }
     await page.goto(`${base}/admin/categories`, { waitUntil: 'networkidle' });
     assert.match(await page.locator('h1').innerText(), /دسته/);
     await page.goto(`${base}/admin/products/new`, { waitUntil: 'networkidle' });
@@ -438,6 +446,24 @@ const { chromium } = require('playwright');
     await Promise.all([page.waitForURL(phase4dUrl), editVariant.getByRole('button', { name: 'ذخیره تنوع' }).click()]);
     assert.match(await page.locator('body').innerText(), /حجم: 50 میلی‌لیتر/);
 
+
+    // Purge on the disposable product without deleting the product or changing activation.
+    await page.goto(phase4dUrl, { waitUntil: 'networkidle' });
+    await page.locator('input[name="main_image"]').setInputFiles(process.env.PHASE4B_TEST_PNG);
+    await Promise.all([page.waitForURL(`${base}/admin/products`), page.locator('button[name="image_action"][value="keep"]').click()]);
+    await page.goto(phase4dUrl, { waitUntil: 'networkidle' });
+    const purgeImageUrl = await page.locator('img[alt="Phase 4D CI product"]').first().getAttribute('src');
+    const purgeDiskPath = require('node:path').join(__dirname, '../../public', new URL(purgeImageUrl, base).pathname);
+    assert.ok(fs.existsSync(purgeDiskPath));
+    await page.goto(`${base}/admin/products?q=Phase+4D+CI+product&filter=all&page=1`, { waitUntil: 'networkidle' });
+    const purgeRow = page.locator('tr').filter({ hasText: 'Phase 4D CI product' });
+    const purgeConfirm = page.waitForEvent('dialog').then(dialog => dialog.accept());
+    await Promise.all([page.waitForURL(/\/admin\/products\?filter=all&q=Phase/), purgeRow.locator('form[action$="/purge-images"] button').click(), purgeConfirm]);
+    assert.equal(await purgeRow.count(), 1);
+    assert.match(await purgeRow.innerText(), /فعال/);
+    assert.equal(fs.existsSync(purgeDiskPath), false);
+    await page.goto(phase4dUrl, { waitUntil: 'networkidle' });
+    assert.equal(await page.locator('img[alt="Phase 4D CI product"]').count(), 0);
 
     const productEditUrl = `${base}/admin/products/1`;
     const uploadFixture = key => {

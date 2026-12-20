@@ -1,13 +1,14 @@
 <?php $editing = (int) $row['id'] > 0; ?>
 <header class="admin-head">
     <div><div class="admin-brand"><a href="<?= e(url('/admin')) ?>">گیسو · مدیریت</a></div><h1><?= $editing ? 'ویرایش محصول' : 'محصول جدید' ?></h1></div>
-    <a class="admin-button admin-button--quiet" href="<?= e(url('/admin/products')) ?>">بازگشت</a>
+    <a class="admin-button admin-button--quiet" href="<?= e(url($returnList)) ?>">بازگشت</a>
 </header>
 <?php if (is_string($notice ?? null) && $notice !== ''): ?><div class="admin-alert" role="alert"><?= e($notice) ?></div><?php endif; ?>
 <?php if (is_string($successNotice ?? null) && $successNotice !== ''): ?><div class="admin-notice" role="status"><?= e($successNotice) ?></div><?php endif; ?>
 <section class="admin-card">
     <form method="post" enctype="multipart/form-data" action="<?= e(url('/admin/products/save')) ?>">
         <?= admin_csrf_field() ?>
+        <?php foreach (['return_page', 'return_filter', 'return_q'] as $key): ?><input type="hidden" name="<?= e($key) ?>" value="<?= e(is_string($returnContext[$key] ?? null) ? $returnContext[$key] : '') ?>"><?php endforeach; ?>
         <input type="hidden" name="id" value="<?= (int) $row['id'] ?>">
         <input type="hidden" name="inventory_version" value="<?= (int) $row['inventory_version'] ?>">
         <label class="admin-label">نام محصول</label>

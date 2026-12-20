@@ -224,6 +224,28 @@ final class ProductImageStorage
         } finally { if ($locked) self::unlockReferences($pdo); }
     }
 
+    /** Delete only a safe legacy catalog upload with no remaining image references. */
+    public static function deleteCatalogIfUnreferenced(PDO $pdo, string $path): bool
+    {
+        if ($pdo->inTransaction() || preg_match('#^uploads/catalog/(ormus|cyspersa|revival)/([a-z0-9.-]+\.jpg)$#D', $path, $matches) !== 1 || str_contains($matches[2], '..')) return false;
+        $locked = false;
+        try {
+            self::lockReferences($pdo); $locked = true;
+            foreach (['product_images'=>'path', 'categories'=>'image', 'banners'=>'image', 'homepage_highlights'=>'cover_image', 'homepage_stories'=>'image_path'] as $table => $column) {
+                $stmt = $pdo->prepare("SELECT 1 FROM `$table` WHERE `$column` = ? LIMIT 1"); $stmt->execute([$path]);
+                if ($stmt->fetchColumn() !== false) return false;
+            }
+            $root = defined('GISOO_SHARED_UPLOADS') ? (string) GISOO_SHARED_UPLOADS : rtrim((string)($_SERVER['DOCUMENT_ROOT'] ?? ''), '/') . '/uploads';
+            if ($root === '/uploads') $root = dirname(__DIR__, 2) . '/public/uploads';
+            $base = realpath($root); $dir = realpath($root . '/catalog/' . $matches[1]);
+            if ($base === false || $dir === false || $dir !== $base . '/catalog/' . $matches[1]) return false;
+            $file = $dir . '/' . $matches[2];
+            if (is_link($file)) return false;
+            return !file_exists($file) || (is_file($file) && @unlink($file));
+        } catch (Throwable $e) { error_log('Catalog image cleanup skipped: ' . get_class($e)); return false; }
+        finally { if ($locked) self::unlockReferences($pdo); }
+    }
+
     /** Only random, re-encoded files owned by this feature may be unlinked. */
     public static function deleteManaged(string $relativePath): bool
     {
