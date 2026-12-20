@@ -1,7 +1,9 @@
-# Fail closed: this tree serves only application-generated product JPEG paths.
+# Fail closed: serve only managed product JPEGs and migrated catalog JPEGs.
 # mod_rewrite is intentionally NOT optional; if parsed but unavailable or rejected,
 # Apache errors instead of serving uploads. The host must allow FileInfo overrides;
 # AllowOverride None ignores this file and requires equivalent vhost-level rules.
 RewriteEngine On
 RewriteRule ^products/[a-f0-9]{64}\.jpg$ - [H=default-handler,L]
+RewriteCond %{REQUEST_URI} !\.\.
+RewriteRule ^catalog/(ormus|cyspersa|revival)/[a-z0-9.-]+\.jpg$ - [H=default-handler,L]
 RewriteRule ^ - [F,NC,L]

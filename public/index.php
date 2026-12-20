@@ -64,6 +64,8 @@ $router->get('/admin/products', [AdminController::class, 'products']);
 $router->get('/admin/products/new', [AdminController::class, 'productForm']);
 $router->get('/admin/products/{id}', [AdminController::class, 'productForm']);
 $router->post('/admin/products/save', [AdminController::class, 'saveProduct']);
+$router->post('/admin/products/{id}/toggle-active', [AdminController::class, 'toggleProductActive']);
+$router->post('/admin/products/{id}/purge-images', [AdminController::class, 'purgeProductImages']);
 $router->get('/admin/categories', [AdminController::class, 'categories']);
 $router->get('/admin/categories/new', [AdminController::class, 'categoryForm']);
 $router->get('/admin/categories/{id}', [AdminController::class, 'categoryForm']);

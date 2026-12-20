@@ -200,6 +200,13 @@ try {
     if (is_file($privateConfig) && !is_string($privateConfigHash)) {
         throw new RuntimeException('Cannot verify private config before deploy; refusing to continue.');
     }
+    require_once $repoRoot . '/deploy/lib/SchemaContract.php';
+    require_once $repoRoot . '/deploy/lib/CatalogImageMigration.php';
+    if (\GisooRelease\CatalogImageMigration::hasSources($publicHtml . '/assets')) {
+        $pdo = \GisooRelease\SchemaContract::connectFromSharedConfig($privateConfig);
+        \GisooRelease\CatalogImageMigration::migrate($publicHtml . '/assets', $publicHtml . '/uploads', $pdo);
+        log_line('Legacy catalog images copied and verified before web-root replacement.');
+    }
     // Install and verify the fail-closed policy before any in-place app/webroot mutation.
     \GisooRelease\LegacyUploadProtection::install(
         $protectionSource,

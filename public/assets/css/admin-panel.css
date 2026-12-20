@@ -132,3 +132,18 @@ a.admin-kpi:hover {
 .admin-label--sale { color: #A32929; }
 
 [data-variant-unit-row][hidden] { display: none; }
+
+/* Compact product cards keep all actions visible on mobile. */
+.product-list td:last-child { min-width: 170px; }
+.product-list td:last-child form { margin-top: 6px; }
+.product-list .admin-button { min-height: 44px; font-size: 15px; }
+.product-list .admin-badge, .admin-body .admin-tabs a { font-size: 15px; }
+@media (max-width: 719px) {
+  .product-list { border: 0; overflow: visible; }
+  .product-list table, .product-list tbody, .product-list tr, .product-list td { display: block; width: 100%; }
+  .product-list thead { display: none; }
+  .product-list tr { border: 1px solid #e2dce9; border-radius: 14px; margin-bottom: 12px; padding: 10px; }
+  .product-list td { white-space: normal; overflow-wrap: anywhere; border: 0; padding: 4px; }
+  .product-list td:last-child { display: flex; flex-wrap: wrap; gap: 8px; }
+  .product-list td:last-child form { margin: 0; }
+}

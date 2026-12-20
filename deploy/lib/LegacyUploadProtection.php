@@ -26,6 +26,8 @@ final class LegacyUploadProtection
         foreach ([
             'RewriteEngine On',
             'RewriteRule ^products/[a-f0-9]{64}\\.jpg$ - [H=default-handler,L]',
+            'RewriteCond %{REQUEST_URI} !\\.\\.',
+            'RewriteRule ^catalog/(ormus|cyspersa|revival)/[a-z0-9.-]+\\.jpg$ - [H=default-handler,L]',
             'RewriteRule ^ - [F,NC,L]',
         ] as $required) {
             if (!str_contains($contents, $required)) {

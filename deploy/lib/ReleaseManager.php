@@ -345,6 +345,12 @@ final class ReleaseManager
                 testFailpointThrow('init_after_uploads');
                 testFailpointThrow('init_during_uploads');
 
+                // Catalog assets must survive before the legacy web root is removed.
+                if (CatalogImageMigration::hasSources($layout->publicHtml() . '/assets')) {
+                    $catalogPdo = SchemaContract::connectFromSharedConfig($layout->sharedConfig());
+                    CatalogImageMigration::migrate($layout->publicHtml() . '/assets', $layout->sharedUploads(), $catalogPdo);
+                }
+
                 // ---- Step 4: snapshot then remove legacy web-root leftovers --------
                 $state['stage'] = 'init_legacy_webroot';
                 State::save($layout, $state);

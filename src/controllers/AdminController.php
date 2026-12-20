@@ -561,6 +561,71 @@ final class AdminController extends Controller
         redirect('/admin/products/' . $id);
     }
 
+    private function productListReturn(array $source): string
+    {
+        if (!isset($source['return_page']) || $source['return_page'] === '') return '/admin/products';
+        $filter = is_string($source['return_filter'] ?? null) ? $source['return_filter'] : 'all';
+        if (!in_array($filter, ['all', 'low_stock', 'out_of_stock', 'inactive'], true)) $filter = 'all';
+        $query = is_string($source['return_q'] ?? null) ? substr(trim($source['return_q']), 0, 100) : '';
+        $page = filter_var($source['return_page'] ?? 1, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 100000]]) ?: 1;
+        if ($page === 1 && $filter === 'all' && $query === '') return '/admin/products';
+        return '/admin/products?' . http_build_query(['filter' => $filter, 'q' => $query, 'page' => $page]);
+    }
+
+    private function productFormReturn(int $id, array $source): string
+    {
+        $form = '/admin/products' . ($id > 0 ? '/' . $id : '/new');
+        $list = $this->productListReturn($source);
+        if (!str_contains($list, '?')) return $form;
+        parse_str((string) parse_url($list, PHP_URL_QUERY), $context);
+        return $form . '?' . http_build_query(['return_page' => $context['page'], 'return_filter' => $context['filter'], 'return_q' => $context['q']]);
+    }
+
+    public function toggleProductActive(string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if (!$id) { http_response_code(404); return; }
+        try {
+            $pdo = Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $stmt = $pdo->prepare('UPDATE products SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE id = ?');
+            $stmt->execute([$id]);
+            if ($stmt->rowCount() !== 1) { http_response_code(404); return; }
+            $_SESSION['_admin_notice'] = 'وضعیت محصول تغییر کرد.';
+        } catch (Throwable $e) { $this->unavailable($e, 'Product status update failed'); return; }
+        redirect($this->productListReturn($_POST));
+    }
+
+    public function purgeProductImages(string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); echo 'درخواست نامعتبر است.'; return; }
+        $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if (!$id) { http_response_code(404); return; }
+        $pdo = null; $locked = false; $paths = [];
+        try {
+            $pdo = Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            ProductImageStorage::lockReferences($pdo); $locked = true;
+            $pdo->beginTransaction();
+            $product = $pdo->prepare('SELECT id FROM products WHERE id=? FOR UPDATE'); $product->execute([$id]);
+            if ($product->fetchColumn() === false) { $pdo->rollBack(); http_response_code(404); return; }
+            $images = $pdo->prepare('SELECT path FROM product_images WHERE product_id=? FOR UPDATE'); $images->execute([$id]);
+            $paths = $images->fetchAll(PDO::FETCH_COLUMN);
+            $delete = $pdo->prepare('DELETE FROM product_images WHERE product_id=?'); $delete->execute([$id]);
+            if (!$pdo->commit()) throw new RuntimeException('Image removal commit was not confirmed');
+        } catch (Throwable $e) {
+            if ($pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
+            $this->unavailable($e, 'Product image purge failed'); return;
+        } finally { if ($locked && $pdo instanceof PDO) ProductImageStorage::unlockReferences($pdo); }
+        foreach (array_unique($paths) as $path) {
+            ProductImageStorage::deleteManagedIfUnreferenced($pdo, (string)$path);
+            ProductImageStorage::deleteCatalogIfUnreferenced($pdo, (string)$path);
+        }
+        $_SESSION['_admin_notice'] = 'عکس‌های کالا حذف شد؛ کالا باقی ماند.';
+        redirect($this->productListReturn($_POST));
+    }
+
     /** Phase 4B catalogue entry points; all remain behind the existing admin session and CSRF boundary. */
     public function products(): void
     {
@@ -622,6 +687,7 @@ final class AdminController extends Controller
                 'row' => $row, 'categories' => $categories, 'galleryImages' => $galleryImages, 'error' => null, 'notice' => $notice,
                 'attributes' => $attributes, 'attributeNameSuggestions' => $attributeNameSuggestions,
                 'variants' => $variants, 'hasVariants' => count($variants) > 0, 'successNotice' => $successNotice,
+                'returnList' => $this->productListReturn($_GET), 'returnContext' => $_GET,
             ]);
         } catch (Throwable $exception) {
             $this->unavailable($exception, 'Admin product form unavailable');
@@ -670,7 +736,7 @@ final class AdminController extends Controller
         $imageAction = (string) ($_POST['image_action'] ?? 'keep');
         if ($imageAction !== 'keep' && $imageAction !== 'delete') {
             $_SESSION['_admin_notice'] = 'عملیات تصویر نامعتبر است.';
-            redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
+            redirect($this->productFormReturn($id, $_POST));
         }
         if ($id === 0 && $imageAction === 'delete') {
             $_SESSION['_admin_notice'] = 'برای محصول جدید تصویری برای حذف وجود ندارد.';
@@ -684,7 +750,7 @@ final class AdminController extends Controller
             || $price === false || $price < 0 || $stock === false || $stock < 0
             || ($saleRaw !== '' && (!ctype_digit($saleRaw) || (int) $saleRaw < 0 || (int) $saleRaw > (int) $price))) {
             $_SESSION['_admin_notice'] = 'فیلدها نامعتبر یا بیش از حد بزرگ‌اند؛ موجودی و قیمت باید عدد نامنفی باشند.';
-            redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
+            redirect($this->productFormReturn($id, $_POST));
         }
 
         $newImagePath = null;
@@ -816,12 +882,12 @@ final class AdminController extends Controller
             $_SESSION['_admin_notice'] = $newImagePath !== null
                 ? 'محصول ذخیره و تصویر اصلی با بازکدگذاری امن جایگزین شد.'
                 : ($imageAction === 'delete' ? 'محصول ذخیره شد و پیوند تصویر اصلی حذف شد؛ تصاویر دیگر دست‌نخورده‌اند.' : 'محصول ذخیره شد.');
-            redirect('/admin/products');
+            redirect($this->productListReturn($_POST));
         } catch (DomainException $exception) {
             $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
             if ($imageLockHeld && $pdo instanceof PDO) { ProductImageStorage::unlockReferences($pdo); $imageLockHeld = false; }
             $_SESSION['_admin_notice'] = $this->productWriteFailureMessage($outcome, $exception->getMessage());
-            redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
+            redirect($this->productFormReturn($id, $_POST));
         } catch (PDOException $exception) {
             $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
             if ($imageLockHeld && $pdo instanceof PDO) { ProductImageStorage::unlockReferences($pdo); $imageLockHeld = false; }
@@ -830,12 +896,12 @@ final class AdminController extends Controller
                 ? 'SKU تکراری است یا دستهٔ انتخاب‌شده معتبر نیست؛ تغییرات ذخیره نشد و تصویر قبلی حفظ شد.'
                 : 'ذخیره انجام نشد؛ تغییرات قبلی و تصویر اصلی حفظ شدند.';
             $_SESSION['_admin_notice'] = $this->productWriteFailureMessage($outcome, $ordinaryMessage);
-            redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
+            redirect($this->productFormReturn($id, $_POST));
         } catch (RuntimeException $exception) {
             $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
             if ($imageLockHeld && $pdo instanceof PDO) { ProductImageStorage::unlockReferences($pdo); $imageLockHeld = false; }
             $_SESSION['_admin_notice'] = $this->productWriteFailureMessage($outcome, $exception->getMessage());
-            redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
+            redirect($this->productFormReturn($id, $_POST));
         } catch (Throwable $exception) {
             $outcome = $writeTransaction->recoverAfterFailure($pdo, $newImagePath, $id, $exception);
             if ($imageLockHeld && $pdo instanceof PDO) { ProductImageStorage::unlockReferences($pdo); $imageLockHeld = false; }
@@ -844,7 +910,7 @@ final class AdminController extends Controller
                 ? 'SKU تکراری است یا دستهٔ انتخاب‌شده معتبر نیست؛ تغییرات ذخیره نشد و تصویر قبلی حفظ شد.'
                 : 'ذخیره انجام نشد؛ تغییرات قبلی و تصویر اصلی حفظ شدند.';
             $_SESSION['_admin_notice'] = $this->productWriteFailureMessage($outcome, $ordinaryMessage);
-            redirect('/admin/products' . ($id > 0 ? '/' . $id : '/new'));
+            redirect($this->productFormReturn($id, $_POST));
         }
     }
 

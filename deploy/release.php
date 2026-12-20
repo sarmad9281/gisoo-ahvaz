@@ -45,6 +45,7 @@ require __DIR__ . '/lib/WebProbe.php';
 require __DIR__ . '/lib/State.php';
 require __DIR__ . '/lib/PhpProcess.php';
 require __DIR__ . '/lib/SchemaContract.php';
+require __DIR__ . '/lib/CatalogImageMigration.php';
 require __DIR__ . '/lib/HealthProbe.php';
 require __DIR__ . '/lib/Capabilities.php';
 require __DIR__ . '/lib/Provenance.php';

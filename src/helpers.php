@@ -151,17 +151,21 @@ function asset(string $path): string
         || preg_match('/[\x00-\x1f\x7f]/', $relativePath) === 1
         || preg_match('#(?:^|/)\.\.(?:/|$)#', $relativePath) === 1;
     $isProductUpload = str_starts_with($relativePath, 'uploads/products/');
-    if ($unsafePath || ($isProductUpload && preg_match('#\Auploads/products/[a-f0-9]{64}\.jpg\z#D', $relativePath) !== 1)) {
+    $isCatalogUpload = str_starts_with($relativePath, 'uploads/catalog/');
+    $validCatalogUpload = preg_match('#\Auploads/catalog/(?:ormus|cyspersa|revival)/([a-z0-9.-]+\.jpg)\z#D', $relativePath, $catalogParts) === 1 && !str_contains($catalogParts[1], '..');
+    if ($unsafePath || ($isProductUpload && preg_match('#\Auploads/products/[a-f0-9]{64}\.jpg\z#D', $relativePath) !== 1) || ($isCatalogUpload && !$validCatalogUpload)) {
         $relativePath = 'icons/3d/sparkle.svg';
         $isProductUpload = false;
+        $isCatalogUpload = false;
     }
+    $isUpload = $isProductUpload || $isCatalogUpload;
     // In the immutable release layout the gate serves assets from the release
     // pinned in the URL, so a page rendered by one release never mixes assets
     // from another release that becomes active while the page is loading.
     $assetPrefix = defined('GISOO_RELEASE_SHA') ? '/assets/' . (string) GISOO_RELEASE_SHA . '/' : '/assets/';
-    $assetUrl = $isProductUpload ? url('/' . $relativePath) : url($assetPrefix . $relativePath);
+    $assetUrl = $isUpload ? url('/' . $relativePath) : url($assetPrefix . $relativePath);
     if (!array_key_exists($relativePath, $versions)) {
-        $filePath = $isProductUpload
+        $filePath = $isUpload
             ? public_upload_path(substr($relativePath, strlen('uploads/')))
             : public_asset_path($relativePath);
         $modifiedAt = $filePath !== null ? @filemtime($filePath) : false;
