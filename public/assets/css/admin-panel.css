@@ -156,3 +156,14 @@ a.admin-kpi:hover {
 @media (max-width:719px) {
   .product-list .admin-product-cover { flex-basis:56px; width:56px; height:56px; }
 }
+
+/* Laptop catalog only: compact columns and a single row of actions. */
+@media (min-width:900px) {
+  .product-list .admin-table { width:auto; }
+  .product-list .admin-table th, .product-list .admin-table td { padding-block:6px; vertical-align:middle; }
+  .product-list .admin-table th:first-child, .product-list .admin-table td:first-child { min-width:260px; max-width:28rem; white-space:normal; overflow-wrap:anywhere; }
+  .product-list .admin-product-cover { flex-basis:72px; width:72px; height:72px; }
+  .product-list td:last-child { white-space:nowrap; }
+  .product-list td:last-child form { display:inline-block; margin:0; }
+  .product-list td:last-child .admin-button { padding:6px 9px; }
+}

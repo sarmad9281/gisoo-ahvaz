@@ -486,8 +486,26 @@ const { chromium } = require('playwright');
       assert.equal(await emptyCover.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(229, 229, 229)');
       assert.match(await page.locator('tr').filter({ hasText: 'Phase25 fixture 02' }).locator('.admin-product-cover img').getAttribute('src'), /\/assets\/img\/noacne\/phase26-test\.jpg/);
       assert.match(await page.locator('tr').filter({ hasText: 'Phase25 fixture 03' }).locator('.admin-product-cover img').getAttribute('src'), /^\/uploads\/products\/a{64}\.jpg/);
-      await page.setViewportSize({ width: 1280, height: 844 });
+      await page.setViewportSize({ width: 899, height: 844 });
       assert.deepEqual(await cover.evaluate(el => { const r = el.getBoundingClientRect(); return [r.width, r.height]; }), [48, 48]);
+      await page.setViewportSize({ width: 1280, height: 844 });
+      assert.deepEqual(await cover.evaluate(el => { const r = el.getBoundingClientRect(); return [r.width, r.height]; }), [72, 72]);
+      const desktopLayout = await lastPageRow.evaluate(row => {
+        const name = row.querySelector('.admin-product-name');
+        const text = name.lastElementChild.getBoundingClientRect();
+        const sku = row.cells[1].getBoundingClientRect();
+        const cover = row.querySelector('.admin-product-cover').getBoundingClientRect();
+        const actions = [...row.lastElementChild.querySelectorAll('a, button')].map(el => el.getBoundingClientRect());
+        return { gap: text.left - sku.right, nameWidth: row.cells[0].getBoundingClientRect().width,
+          alignment: Math.abs((cover.top + cover.bottom) / 2 - (text.top + text.bottom) / 2),
+          height: row.getBoundingClientRect().height, actions: actions.map(r => ({ top: r.top, height: r.height })) };
+      });
+      assert.ok(desktopLayout.gap < 80 && desktopLayout.gap >= 0, `Name and SKU must stay close: ${desktopLayout.gap}`);
+      assert.ok(desktopLayout.nameWidth <= 28 * 16 + 24, 'Name column must be bounded.');
+      assert.ok(desktopLayout.alignment < 1, 'Name and cover are vertically centered.');
+      assert.ok(desktopLayout.height <= 86, `A single-line row stays compact: ${JSON.stringify(desktopLayout)}`);
+      assert.equal(desktopLayout.actions.length, 3);
+      assert.ok(desktopLayout.actions.every(r => Math.abs(r.top - desktopLayout.actions[0].top) < 1 && r.height >= 44), 'All three actions share one row and remain tappable.');
       await page.setViewportSize({ width: 390, height: 844 });
       const contextMatches = url => { const p = new URL(url).searchParams; return p.get('page') === '3' && p.get('filter') === 'all' && p.get('q') === 'Phase25 fixture'; };
       await Promise.all([page.waitForURL(contextMatches), lastPageRow.locator('form[action$="/toggle-active"] button').click()]);
