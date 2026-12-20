@@ -2,6 +2,14 @@
 declare(strict_types=1);
 require dirname(__DIR__, 2) . '/src/helpers.php';
 function checkDemo(bool $condition, string $message): void { if (!$condition) throw new RuntimeException($message); }
+function config(string $key, mixed $default = null): mixed { return $default; }
+foreach (['ormus', 'cyspersa', 'revival'] as $folder) {
+    checkDemo(str_starts_with(asset('uploads/catalog/'.$folder.'/item-1.jpg'), '/uploads/catalog/'.$folder.'/item-1.jpg'), 'Catalog uploads must use the stable upload URL.');
+}
+foreach (['uploads/catalog/ormus/../bad.jpg', 'uploads/catalog/revival/a..b.jpg', 'uploads/catalog/unknown/name.jpg'] as $bad) {
+    checkDemo(str_starts_with(asset($bad), '/assets/icons/3d/sparkle.svg'), 'Invalid catalog upload path must be rejected.');
+}
+
 $cases = [
     ['perfume','ادکلن','p-perfume.jpg'], ['skincare','سرم پوست','p-serum.jpg'],
     ['skincare','کرم','p-cream.jpg'], ['haircare','شامپو','p-shampoo.jpg'],
