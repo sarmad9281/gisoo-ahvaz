@@ -503,7 +503,7 @@ const { chromium } = require('playwright');
       assert.ok(desktopLayout.gap < 80 && desktopLayout.gap >= 0, `Name and SKU must stay close: ${desktopLayout.gap}`);
       assert.ok(desktopLayout.nameWidth <= 28 * 16 + 24, 'Name column must be bounded.');
       assert.ok(desktopLayout.alignment < 1, 'Name and cover are vertically centered.');
-      assert.ok(desktopLayout.height <= 86, `A single-line row stays compact: ${desktopLayout.height}`);
+      assert.ok(desktopLayout.height <= 86, `A single-line row stays compact: ${JSON.stringify(desktopLayout)}`);
       assert.equal(desktopLayout.actions.length, 3);
       assert.ok(desktopLayout.actions.every(r => Math.abs(r.top - desktopLayout.actions[0].top) < 1 && r.height >= 44), 'All three actions share one row and remain tappable.');
       await page.setViewportSize({ width: 390, height: 844 });
