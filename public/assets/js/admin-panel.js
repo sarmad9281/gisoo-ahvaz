@@ -46,4 +46,17 @@
   document.querySelectorAll('[data-print-page]').forEach(button => button.addEventListener('click', () => window.print()));
   const message = document.getElementById('site-lock-message'); const preview = document.querySelector('[data-lock-preview]');
   if (message && preview) { const sync = () => { preview.textContent = message.value.trim() || 'فروشگاه گیسو بیوتی در حال به‌روزرسانی است. به‌زودی بازمی‌گردیم.'; }; message.addEventListener('input', sync); sync(); }
+  const product = document.querySelector('[data-deal-product]');
+  const original = document.querySelector('[data-deal-price]');
+  const sale = document.querySelector('[data-deal-sale]');
+  const percent = document.querySelector('[data-deal-percent]');
+  const image = document.querySelector('[data-deal-image]');
+  if (product && original && sale && percent && image) {
+    const fromSale = () => { const price = Number(original.value); percent.value = sale.value !== '' && Number(sale.value) > 0 && price > 0 ? Math.max(0, Math.min(99, Math.round((1 - Number(sale.value) / price) * 100))) : (sale.value !== '' && Number(sale.value) === 0 ? '0' : ''); };
+    const select = () => { const option = product.selectedOptions[0]; original.value = option?.value ? option.dataset.price : ''; sale.value = option?.value ? option.dataset.sale : ''; image.hidden = !option?.dataset.image; if (option?.dataset.image) image.src = option.dataset.image; else image.removeAttribute('src'); fromSale(); };
+    product.addEventListener('change', select);
+    sale.addEventListener('input', fromSale);
+    percent.addEventListener('input', () => { const price=Number(original.value), value=Number(percent.value); if (percent.value==='' || price<=0) sale.value=''; else if (value === 0) sale.value='0'; else if (Number.isInteger(value) && value>0 && value<=99) { sale.value=String(Math.round(price*(100-value)/100)); if (Number(sale.value) === 0) percent.value='0'; } });
+    select();
+  }
 })();

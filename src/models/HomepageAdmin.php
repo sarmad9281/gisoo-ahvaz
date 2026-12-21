@@ -35,6 +35,15 @@ final class HomepageAdmin
         if (preg_match('/[\x00-\x1F\x7F]/u',$link) || str_contains($link,'\\') || Checkout::length($link)>255 || !str_starts_with($link,'/') || str_starts_with($link,'//')) throw new DomainException($message);
         return $link;
     }
+    public static function normalizeBrandLink(mixed $raw): string
+    {
+        $link=self::normalizeInternalLink($raw);
+        if ($link===null || preg_match('#^/products\?brand=([^&]+)$#D',$link,$match)!==1) throw new DomainException('لینک برند باید فیلتر برند فروشگاه باشد.');
+        $name=urldecode($match[1]);
+        if (!in_array($name,['سیسپرسا','اورموس','ریوایوال','نو آکنه'],true)) throw new DomainException('برند انتخاب‌شده معتبر نیست.');
+        return '/products?brand='.rawurlencode($name);
+    }
+    public static function allBrands(PDO $pdo): array { Banner::seedBrands($pdo); return self::rows($pdo,"SELECT * FROM banners WHERE position='brands' ORDER BY sort_order,id"); }
     public static function normalizeText(mixed $raw, int $min, int $max, string $message, bool $required=true): ?string
     {
         if ($raw===null || $raw==='') { if (!$required) return null; throw new DomainException($message); }
@@ -74,21 +83,22 @@ final class HomepageAdmin
     }
     private static function rows(PDO $pdo,string $sql,array $params=[]): array { $s=$pdo->prepare($sql); $s->execute($params); return $s->fetchAll(PDO::FETCH_ASSOC); }
     private static function one(PDO $pdo,string $sql,array $params): ?array { $s=$pdo->prepare($sql); $s->execute($params); $r=$s->fetch(PDO::FETCH_ASSOC); return is_array($r)?$r:null; }
-    public static function allBanners(PDO $pdo): array { return self::rows($pdo,'SELECT *, (starts_at IS NOT NULL AND starts_at > NOW()) AS not_started, (ends_at IS NOT NULL AND ends_at < NOW()) AS is_expired FROM banners ORDER BY position,sort_order,id DESC'); }
+    public static function allBanners(PDO $pdo): array { return self::rows($pdo,'SELECT *, (starts_at IS NOT NULL AND starts_at > NOW()) AS not_started, (ends_at IS NOT NULL AND ends_at < NOW()) AS is_expired FROM banners WHERE position <> \'brands\' ORDER BY position,sort_order,id DESC'); }
     public static function findBanner(PDO $pdo,int $id): ?array { return self::one($pdo,'SELECT * FROM banners WHERE id=:id',[':id'=>$id]); }
     public static function saveBanner(PDO $pdo,array $input,?string $uploadedImagePath): int
     {
         $oldPaths=[];
         return self::runImage($pdo,$uploadedImagePath,static function() use($pdo,$input,$uploadedImagePath,&$oldPaths): int {
             $id=self::id($input['id']??0,true); $title=self::normalizeText($input['title']??null,2,220,'عنوان بنر معتبر نیست.');
-            $subtitle=self::normalizeText($input['subtitle']??null,0,500,'زیرعنوان معتبر نیست.',false); $link=self::normalizeInternalLink($input['link']??null);
-            $position=$input['position']??null; if (!in_array($position,['hero','promo'],true)) throw new DomainException('جایگاه بنر معتبر نیست.');
+            $subtitle=self::normalizeText($input['subtitle']??null,0,500,'زیرعنوان معتبر نیست.',false);
+            $position=$input['position']??null; $link=$position==='brands' ? self::normalizeBrandLink($input['link']??null) : self::normalizeInternalLink($input['link']??null);
+            if (!in_array($position,['hero','promo','brands'],true)) throw new DomainException('جایگاه بنر معتبر نیست.');
             $sort=self::normalizeSortOrder($input['sort_order']??0); $active=self::active($input['is_active']??'0');
             $start=self::parseDateTime($input['starts_at']??null); $end=self::parseDateTime($input['ends_at']??null);
             if ($start!==null && $end!==null && $end<$start) throw new DomainException('تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد.');
-            if ($id===0 && !$uploadedImagePath) throw new DomainException('انتخاب تصویر برای بنر جدید الزامی است.');
+            if ($id===0 && !$uploadedImagePath && $position!=='brands') throw new DomainException('انتخاب تصویر برای بنر جدید الزامی است.');
             if ($id>0) { $old=self::one($pdo,'SELECT image FROM banners WHERE id=:id FOR UPDATE',[':id'=>$id]); if (!$old) throw new DomainException('بنر پیدا نشد.'); $image=$uploadedImagePath??$old['image']; if ($uploadedImagePath !== null && $uploadedImagePath !== $old['image']) $oldPaths[]=(string)$old['image']; }
-            else $image=$uploadedImagePath;
+            else $image=$uploadedImagePath ?? '';
             $params=[':title'=>$title,':subtitle'=>$subtitle,':link'=>$link,':position'=>$position,':sort'=>$sort,':active'=>$active,':start'=>$start,':end'=>$end,':image'=>$image];
             if ($id>0) { $stmt=$pdo->prepare('UPDATE banners SET title=:title,subtitle=:subtitle,link=:link,position=:position,sort_order=:sort,is_active=:active,starts_at=:start,ends_at=:end,image=:image WHERE id=:id'); $stmt->execute($params+[':id'=>$id]); }
             else { $stmt=$pdo->prepare('INSERT INTO banners(title,subtitle,link,position,sort_order,is_active,starts_at,ends_at,image) VALUES(:title,:subtitle,:link,:position,:sort,:active,:start,:end,:image)'); $stmt->execute($params); $id=(int)$pdo->lastInsertId(); }
@@ -137,9 +147,9 @@ final class HomepageAdmin
         } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
         finally { ProductImageStorage::unlockReferences($pdo); }
     }
-    public static function allDeals(PDO $pdo): array { return self::rows($pdo,'SELECT d.*,p.name AS product_name,p.price_toman,p.sale_price_toman,p.stock,p.is_active AS product_is_active,(d.starts_at>NOW()) AS not_started,(d.ends_at<=NOW()) AS is_expired FROM homepage_deals d JOIN products p ON p.id=d.product_id ORDER BY d.sort_order,d.id DESC'); }
+    public static function allDeals(PDO $pdo): array { return self::rows($pdo,'SELECT d.*,p.name AS product_name,p.price_toman,p.sale_price_toman,p.stock,(SELECT pi.path FROM product_images pi WHERE pi.product_id=p.id ORDER BY pi.sort_order,pi.id LIMIT 1) AS image,p.is_active AS product_is_active,(d.starts_at>NOW()) AS not_started,(d.ends_at<=NOW()) AS is_expired FROM homepage_deals d JOIN products p ON p.id=d.product_id ORDER BY d.sort_order,d.id DESC'); }
     public static function findDeal(PDO $pdo,int $id): ?array { return self::one($pdo,'SELECT * FROM homepage_deals WHERE id=:id',[':id'=>$id]); }
-    public static function productOptionsForDeals(PDO $pdo): array { return self::rows($pdo,'SELECT id,name,price_toman,sale_price_toman,stock,is_active FROM products ORDER BY is_active DESC,(sale_price_toman IS NOT NULL AND sale_price_toman>0 AND sale_price_toman<price_toman) DESC,id DESC'); }
+    public static function productOptionsForDeals(PDO $pdo): array { return self::rows($pdo,'SELECT p.id,p.name,p.price_toman,p.sale_price_toman,p.stock,p.is_active,(SELECT pi.path FROM product_images pi WHERE pi.product_id=p.id ORDER BY pi.sort_order,pi.id LIMIT 1) AS image FROM products p ORDER BY p.is_active DESC,(p.sale_price_toman IS NOT NULL AND p.sale_price_toman>0 AND p.sale_price_toman<p.price_toman) DESC,p.id DESC'); }
     public static function saveDeal(PDO $pdo,array $input): int
     {
         $id=self::id($input['id']??0,true); $productId=self::id($input['product_id']??null); $start=self::parseDateTime($input['starts_at']??null); $end=self::parseDateTime($input['ends_at']??null);
@@ -148,9 +158,23 @@ final class HomepageAdmin
         $pdo->beginTransaction();
         try {
             $p=self::one($pdo,'SELECT price_toman,sale_price_toman FROM products WHERE id=:id FOR UPDATE',[':id'=>$productId]); if (!$p) throw new DomainException('محصول انتخاب‌شده پیدا نشد.');
-            $price=(int)$p['price_toman']; $sale=(int)($p['sale_price_toman']??0);
-            if ($price<=0 || $sale<=0 || $sale >= $price) throw new DomainException('برای افزودن به تخفیف‌های ویژه، ابتدا در بخش مدیریت محصولات برای این کالا «قیمت با تخفیف» ثبت کنید تا قیمت صفحه اصلی و سبد خرید یکسان باشد.');
-            $percent=max(1,min(99,(int)round(($price-$sale)*100/$price)));
+            $price=(int)$p['price_toman'];
+            $raw=$input['sale_price_toman']??'';
+            if (!is_string($raw) && !is_int($raw)) throw new DomainException('قیمت تخفیف معتبر نیست.');
+            $raw=Checkout::normalizeDigits(trim((string)$raw));
+            if ($raw !== '' && (preg_match('/^[0-9]{1,12}$/D', $raw)!==1 || ((int)$raw > 0 && (int)$raw >= $price))) throw new DomainException('قیمت تخفیف باید عددی نامنفی و کمتر از قیمت اصلی باشد.');
+            $sale=$raw === '' || (int)$raw === 0 ? null : (int)$raw;
+            // Variant prices are authoritative at checkout and synchronize the product summary.
+            $variant=self::one($pdo,'SELECT id FROM product_variants WHERE product_id=:id LIMIT 1',[':id'=>$productId]);
+            if ($variant) {
+                $currentSale = (int)($p['sale_price_toman'] ?? 0) === 0 ? null : (int)$p['sale_price_toman'];
+                if ($sale !== $currentSale) throw new DomainException('تغییر قیمت تخفیف فقط برای کالای ساده مجاز است؛ قیمت کالای دارای تنوع را در بخش تنوع‌ها ویرایش کنید.');
+                $sale = $p['sale_price_toman'] === null ? null : (int)$p['sale_price_toman'];
+            }
+            if ($sale !== ($p['sale_price_toman'] === null ? null : (int)$p['sale_price_toman'])) {
+                $update=$pdo->prepare('UPDATE products SET sale_price_toman=:sale, inventory_version=inventory_version+1 WHERE id=:id'); $update->execute([':sale'=>$sale,':id'=>$productId]);
+            }
+            $percent=$sale===null || $sale===0 || $price<=0 ? 0 : max(0,min(99,(int)round(($price-$sale)*100/$price)));
             $params=[':product'=>$productId,':percent'=>$percent,':start'=>$start,':end'=>$end,':sort'=>$sort,':active'=>$active];
             if ($id) { if (!self::one($pdo,'SELECT id FROM homepage_deals WHERE id=:id FOR UPDATE',[':id'=>$id])) throw new DomainException('تخفیف ویژه پیدا نشد.'); $s=$pdo->prepare('UPDATE homepage_deals SET product_id=:product,discount_percent=:percent,starts_at=:start,ends_at=:end,sort_order=:sort,is_active=:active WHERE id=:id'); $s->execute($params+[':id'=>$id]); }
             else { $s=$pdo->prepare('INSERT INTO homepage_deals(product_id,discount_percent,starts_at,ends_at,sort_order,is_active) VALUES(:product,:percent,:start,:end,:sort,:active)'); $s->execute($params); $id=(int)$pdo->lastInsertId(); }

@@ -329,7 +329,7 @@ const { chromium } = require('playwright');
     const sidebar = page.locator('.panel-sidebar');
     assert.equal(await sidebar.isVisible(), false, 'Closed mobile sidebar must be hidden.');
     assert.equal(await sidebar.evaluate(el => getComputedStyle(el).pointerEvents), 'none', 'Closed sidebar cannot intercept taps.');
-    assert.equal(await sidebar.locator('a').count(), 10, 'All navigation links are confined to the sidebar.');
+    assert.equal(await sidebar.locator('a').count(), 11, 'All navigation links are confined to the sidebar.');
     assert.ok(await sidebar.locator('a').evaluateAll(links => links.every(link => {
       const rect = link.getBoundingClientRect();
       return !rect.width || !rect.height || rect.right <= 0 || rect.left >= innerWidth;
@@ -521,6 +521,39 @@ const { chromium } = require('playwright');
       assert.equal(await page.locator('[name="return_q"]').inputValue(), 'Phase25 fixture');
       await Promise.all([page.waitForURL(contextMatches), page.locator('button[name="image_action"][value="keep"]').click()]);
     } finally { fixtures('cleanup'); }
+
+    // Phase 28: product sale price and percentage are synchronized before save.
+    await page.goto(`${base}/admin/homepage`, { waitUntil: 'networkidle' });
+    assert.equal(await page.locator('.admin-tabs a[href*="tab=deals"]').count(), 0);
+    await page.locator('[data-panel-menu-open]').click();
+    await Promise.all([page.waitForURL(`${base}/admin/deals`), page.locator('.panel-sidebar a[href="/admin/deals"]').click()]);
+    assert.match(await page.locator('h1').innerText(), /تخفیف ویژه/);
+    const legacy = await page.request.get(`${base}/admin/homepage/deals/new`, { maxRedirects: 0 });
+    assert.equal(legacy.status(), 302);
+    assert.equal(legacy.headers().location, '/admin/deals');
+    await page.goto(`${base}/admin/products/new`, { waitUntil: 'networkidle' });
+    await page.locator('input[name="name"]').fill('Phase28 Ormus test');
+    await page.locator('select[name="category_id"]').selectOption('1');
+    await page.locator('input[name="price_toman"]').fill('100000');
+    await page.locator('input[name="stock"]').fill('3');
+    await page.locator('input[name="brand"]').fill('اورموس');
+    await Promise.all([page.waitForURL(`${base}/admin/products`), page.locator('button[name="image_action"][value="keep"]').click()]);
+    await page.goto(`${base}/admin/deals/new`, { waitUntil: 'networkidle' });
+    await page.locator('[data-deal-product]').selectOption({ label: 'Phase28 Ormus test' });
+    assert.equal(await page.locator('[data-deal-price]').inputValue(), '100000');
+    await page.locator('[data-deal-percent]').fill('20');
+    assert.equal(await page.locator('[data-deal-sale]').inputValue(), '80000');
+    await page.locator('[data-deal-sale]').fill('80000');
+    assert.equal(await page.locator('[data-deal-percent]').inputValue(), '20');
+    await page.locator('form[action="/admin/deals/save"]').evaluate(form => { form.querySelector('[name="starts_at"]').value='2026-01-01T00:00'; form.querySelector('[name="ends_at"]').value='2099-01-01T00:00'; });
+    await Promise.all([page.waitForURL(`${base}/admin/deals`), page.locator('form[action="/admin/deals/save"] button[type="submit"], form[action="/admin/deals/save"] button:not([type])').last().click()]);
+    assert.match(await page.locator('article').filter({ hasText: 'Phase28 Ormus test' }).innerText(), /۸۰٬۰۰۰/);
+    await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+    const ormus = page.locator('.home-brands__item').filter({ hasText: 'اورموس' });
+    assert.equal(await ormus.count(), 1);
+    await Promise.all([page.waitForURL(/\/products\?brand=/), ormus.click()]);
+    assert.equal(new URL(page.url()).searchParams.get('brand'), 'اورموس');
+    assert.match(await page.locator('body').innerText(), /Phase28 Ormus test/);
 
     const productEditUrl = `${base}/admin/products/1`;
     const uploadFixture = key => {

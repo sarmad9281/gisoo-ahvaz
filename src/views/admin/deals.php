@@ -1,0 +1,13 @@
+<header class="admin-head"><div><div class="admin-brand">گیسو · مدیریت فروشگاه</div><h1>تخفیف ویژه</h1></div><a class="admin-button" href="<?= e(url('/admin/deals/new')) ?>">افزودن تخفیف</a></header>
+<?php if (is_string($notice) && $notice!==''): ?><p class="admin-notice" role="status"><?= e($notice) ?></p><?php endif; ?>
+<section class="admin-card"><h2>تخفیف‌ها</h2>
+<?php if (!$rows): ?><p>موردی ثبت نشده است.</p><?php endif; ?>
+<div class="admin-two-col"><?php foreach ($rows as $row): ?><article class="admin-card">
+<?php if (!empty($row['image'])): ?><img src="<?= e(asset(catalog_demo_image((string)$row['image'],$row))) ?>" alt="" width="56" height="56" style="object-fit:contain;background:white"><?php endif; ?>
+<h3><?= e($row['product_name']) ?></h3><p>قیمت: <?= e(toman((int)$row['price_toman'])) ?> · قیمت تخفیف: <?= $row['sale_price_toman']===null ? '—' : e(toman((int)$row['sale_price_toman'])) ?> · <?= e(fa_num((int)$row['discount_percent'])) ?>٪</p>
+<p><?= !(int)$row['is_active'] ? 'غیرفعال' : (!empty($row['not_started']) ? 'شروع نشده' : (!empty($row['is_expired']) ? 'منقضی شده' : 'فعال')) ?></p>
+<div class="admin-actions"><a class="admin-button" href="<?= e(url('/admin/deals/'.$row['id'])) ?>">ویرایش</a><?php foreach (['toggle'=>(int)$row['is_active']?'غیرفعال':'فعال','delete'=>'حذف'] as $action=>$label): ?><form method="post" action="<?= e(url('/admin/deals/'.$row['id'].'/'.$action)) ?>" <?= $action==='delete' ? 'onsubmit="return confirm(\'حذف شود؟\')"' : '' ?>><?= admin_csrf_field() ?><button class="admin-button admin-button--quiet"><?= e($label) ?></button></form><?php endforeach; ?></div>
+</article><?php endforeach; ?></div></section>
+<section class="admin-card"><h2>برندها</h2><a class="admin-button" href="<?= e(url('/admin/deals/brands/new')) ?>">افزودن برند</a><div class="admin-two-col"><?php foreach ($brands as $brand): ?><article class="admin-card">
+<?php if (!empty($brand['image'])): ?><img src="<?= e(asset((string)$brand['image'])) ?>" alt="" width="48" height="48" style="object-fit:contain"><?php endif; ?><h3><?= e($brand['title']) ?></h3><p><?= (int)$brand['is_active'] ? 'فعال' : 'غیرفعال' ?></p>
+<div class="admin-actions"><a class="admin-button" href="<?= e(url('/admin/deals/brands/'.$brand['id'])) ?>">ویرایش</a><?php foreach (['toggle'=>(int)$brand['is_active']?'غیرفعال':'فعال','delete'=>'حذف'] as $action=>$label): ?><form method="post" action="<?= e(url('/admin/deals/brands/'.$brand['id'].'/'.$action)) ?>" <?= $action==='delete' ? 'onsubmit="return confirm(\'حذف شود؟\')"' : '' ?>><?= admin_csrf_field() ?><button class="admin-button admin-button--quiet"><?= e($label) ?></button></form><?php endforeach; ?></div></article><?php endforeach; ?></div></section>

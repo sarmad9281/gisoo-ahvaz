@@ -1,0 +1,8 @@
+<header class="admin-head"><h1>برند</h1><a class="admin-button admin-button--quiet" href="<?= e(url('/admin/deals')) ?>">بازگشت</a></header>
+<?php if (is_string($notice) && $notice!==''): ?><p class="admin-alert" role="alert"><?= e($notice) ?></p><?php endif; ?>
+<section class="admin-card"><form method="post" enctype="multipart/form-data" action="<?= e(url('/admin/deals/brands/save')) ?>"><?= admin_csrf_field() ?><input type="hidden" name="id" value="<?= (int)$item['id'] ?>">
+<label class="admin-label" for="brand-title">عنوان برند</label><input id="brand-title" class="admin-input" name="title" required maxlength="220" value="<?= e($item['title']) ?>">
+<label class="admin-label" for="brand-link">لینک برند</label><select id="brand-link" class="admin-input" name="link" required><option value="">انتخاب برند</option><?php foreach (['سیسپرسا','اورموس','ریوایوال','نو آکنه'] as $name): $link='/products?brand='.rawurlencode($name); ?><option value="<?= e($link) ?>" <?= ($item['link']??'')===$link?'selected':'' ?>><?= e($name) ?></option><?php endforeach; ?></select>
+<label class="admin-label" for="brand-image">تصویر اختیاری</label><input id="brand-image" class="admin-input" type="file" name="image" accept="image/jpeg,image/png,image/webp">
+<?php if (!empty($item['image'])): ?><img src="<?= e(asset((string)$item['image'])) ?>" alt="" width="48" height="48" style="object-fit:contain"><?php endif; ?>
+<label class="admin-label">ترتیب نمایش</label><input class="admin-input" name="sort_order" value="<?= e((string)$item['sort_order']) ?>"><label class="admin-label"><input type="checkbox" name="is_active" value="1" <?= (int)$item['is_active']?'checked':'' ?>> فعال</label><button class="admin-button">ذخیره</button></form></section>
