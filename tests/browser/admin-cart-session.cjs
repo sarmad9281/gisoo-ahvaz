@@ -549,8 +549,16 @@ const { chromium } = require('playwright');
     await Promise.all([page.waitForURL(`${base}/admin/deals`), page.locator('form[action="/admin/deals/save"] button[type="submit"], form[action="/admin/deals/save"] button:not([type])').last().click()]);
     assert.match(await page.locator('article').filter({ hasText: 'Phase28 Ormus test' }).innerText(), /۸۰٬۰۰۰/);
     await page.goto(`${base}/`, { waitUntil: 'networkidle' });
-    const ormus = page.locator('.home-brands__item').filter({ hasText: 'اورموس' });
+    const ormus = page.locator('.home-brands__item[aria-label="اورموس"]');
     assert.equal(await ormus.count(), 1);
+    const logos = page.locator('.home-brands__item img');
+    assert.equal(await logos.count(), 4);
+    for (const logo of await logos.all()) {
+      await logo.scrollIntoViewIfNeeded();
+      await logo.evaluate(img => img.decode());
+      assert.ok(await logo.evaluate(img => img.naturalWidth > 0), 'Brand logo must load');
+    }
+    assert.equal(await page.locator('.home-brands__initial').count(), 0);
     await Promise.all([page.waitForURL(/\/products\?brand=/), ormus.click()]);
     assert.equal(new URL(page.url()).searchParams.get('brand'), 'اورموس');
     assert.match(await page.locator('body').innerText(), /Phase28 Ormus test/);

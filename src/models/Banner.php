@@ -34,20 +34,29 @@ final class Banner
 
     public static function brandDefaults(): array
     {
-        return array_map(static fn($name) => ['title'=>$name, 'image'=>'', 'link'=>'/products?brand='.rawurlencode($name), 'position'=>'brands', 'is_active'=>1], ['سیسپرسا','اورموس','ریوایوال','نو آکنه']);
+        $logos = ['سیسپرسا'=>'cyspersa-logo.webp', 'اورموس'=>'ormus-logo.jpg', 'ریوایوال'=>'revival-logo.png', 'نو آکنه'=>'noacne-logo.jpg'];
+        $brands = [];
+        foreach ($logos as $name=>$file) $brands[] = ['title'=>$name, 'image'=>'img/brands/'.$file, 'link'=>'/products?brand='.rawurlencode($name), 'position'=>'brands', 'is_active'=>1];
+        return $brands;
     }
 
     public static function seedBrands(PDO $pdo): void
     {
-        if ((int)$pdo->query("SELECT COUNT(*) FROM banners WHERE position='brands'")->fetchColumn()>0) return;
+        $needsSeed = (int)$pdo->query("SELECT COUNT(*) FROM banners WHERE position='brands'")->fetchColumn() === 0;
+        $check=$pdo->prepare("SELECT 1 FROM banners WHERE position='brands' AND title=? AND (image IS NULL OR image='') LIMIT 1");
+        if (!$needsSeed) foreach (self::brandDefaults() as $brand) { $check->execute([$brand['title']]); if ($check->fetchColumn()) { $needsSeed=true; break; } }
+        if (!$needsSeed) return;
         $lock=$pdo->prepare('SELECT GET_LOCK(?,10)'); $lock->execute(['gisoo_brand_seed_v1']);
         if ((int)$lock->fetchColumn()!==1) throw new RuntimeException('Brand seed lock unavailable');
         try {
             $pdo->beginTransaction();
             if ((int)$pdo->query("SELECT COUNT(*) FROM banners WHERE position='brands'")->fetchColumn()===0) {
                 $insert=$pdo->prepare("INSERT INTO banners(title,image,link,position,sort_order,is_active) VALUES(?,?,?,'brands',?,1)");
-                foreach (self::brandDefaults() as $index=>$brand) $insert->execute([$brand['title'],'',$brand['link'],$index]);
+                foreach (self::brandDefaults() as $index=>$brand) $insert->execute([$brand['title'],$brand['image'],$brand['link'],$index]);
             }
+            // Upgrade only empty legacy images. Never replace an administrator's uploaded logo.
+            $update=$pdo->prepare("UPDATE banners SET image=? WHERE position='brands' AND title=? AND (image IS NULL OR image='')");
+            foreach (self::brandDefaults() as $brand) $update->execute([$brand['image'],$brand['title']]);
             $pdo->commit();
         } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
         finally { $release=$pdo->prepare('SELECT RELEASE_LOCK(?)'); $release->execute(['gisoo_brand_seed_v1']); }
