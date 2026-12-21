@@ -36,7 +36,7 @@ final class Banner
     {
         $logos = ['سیسپرسا'=>'cyspersa-logo.webp', 'اورموس'=>'ormus-logo.jpg', 'ریوایوال'=>'revival-logo.png', 'نو آکنه'=>'noacne-logo.jpg'];
         $brands = [];
-        foreach ($logos as $name=>$file) $brands[] = ['title'=>$name, 'image'=>'assets/img/brands/'.$file, 'link'=>'/products?brand='.rawurlencode($name), 'position'=>'brands', 'is_active'=>1];
+        foreach ($logos as $name=>$file) $brands[] = ['title'=>$name, 'image'=>'img/brands/'.$file, 'link'=>'/products?brand='.rawurlencode($name), 'position'=>'brands', 'is_active'=>1];
         return $brands;
     }
 
