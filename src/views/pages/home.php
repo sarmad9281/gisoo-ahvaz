@@ -100,18 +100,15 @@ foreach ($highlights as $highlight) {
         <?php endif; ?>
 
         <?php if (!empty($homeBrands)): ?>
-            <section class="container home-brands" aria-labelledby="homeBrandsTitle">
-                <h2 id="homeBrandsTitle">برندها</h2>
-                <div class="home-brands__rail" tabindex="0">
+            <section class="container home-brands" aria-label="برندها">
+                <div class="home-brands__rail" tabindex="0" aria-label="فهرست برندها">
                     <?php foreach ($homeBrands as $brand):
                         try { $brandLink=HomepageAdmin::normalizeBrandLink($brand['link'] ?? null); } catch (DomainException) { continue; }
                         $logo=(string)($brand['image'] ?? '');
-                        if ($logo !== '' && preg_match('/-3d\.jpg$/iD', $logo)) $logo='';
-                        $initial=function_exists('mb_substr') ? mb_substr((string)$brand['title'],0,1,'UTF-8') : (preg_match('/^./u',(string)$brand['title'],$m) ? $m[0] : '');
+                        if ($logo === '' || preg_match('/-3d\.jpg$/iD', $logo)) continue;
                     ?>
-                    <a class="home-brands__item" href="<?= e(url($brandLink)) ?>">
-                        <?php if ($logo !== ''): ?><img src="<?= e(asset($logo)) ?>" alt="" loading="lazy" width="44" height="44"><?php else: ?><span class="home-brands__initial" aria-hidden="true"><?= e($initial) ?></span><?php endif; ?>
-                        <span><?= e($brand['title']) ?></span>
+                    <a class="home-brands__item" href="<?= e(url($brandLink)) ?>" aria-label="<?= e($brand['title']) ?>">
+                        <img src="<?= e(asset($logo)) ?>" alt="" loading="lazy" width="96" height="72">
                     </a>
                     <?php endforeach; ?>
                 </div>

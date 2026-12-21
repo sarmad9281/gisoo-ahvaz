@@ -576,8 +576,8 @@ body.storefront .home-product-card__image img { object-fit:contain; }
 
 /* Plain brand links: scroll only when content exceeds the available width. */
 .home-brands { margin-block: 22px; min-width: 0; }
-.home-brands h2 { margin: 0 0 12px; font-size: 18px; }
-.home-brands__rail { display:flex; align-items:center; gap:20px; overflow-x:auto; overscroll-behavior-inline:contain; }
-.home-brands__item { display:inline-flex; flex:0 0 auto; align-items:center; gap:8px; color:inherit; text-decoration:none; font-weight:700; }
-.home-brands__item img, .home-brands__initial { width:44px; height:44px; flex:none; object-fit:contain; }
+.home-brands__rail { display:flex; align-items:center; gap:12px; overflow-x:auto; overscroll-behavior-inline:contain; -webkit-overflow-scrolling:touch; padding:4px 0 8px; }
+.home-brands__item { display:flex; flex:0 0 100px; width:100px; height:82px; align-items:center; justify-content:center; padding:8px; border:1px solid #eeeae4; border-radius:10px; background:#fff; }
+.home-brands__item img { display:block; width:100%; height:100%; object-fit:contain; }
+.home-brands__item:focus-visible { outline:2px solid #6d546a; outline-offset:2px; }
 .home-brands__initial { display:grid; place-items:center; border-radius:50%; background:#f0edf2; color:#4b3b50; }

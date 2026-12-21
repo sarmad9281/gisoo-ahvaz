@@ -43,6 +43,12 @@ try {
         checkHome(count($brandRows)===4, 'Expected four idempotent default brands');
         foreach ($brandRows as $brand) $seedBrandIds[]=(int)$brand['id'];
         checkHome(array_column($brandRows,'title')===['سیسپرسا','اورموس','ریوایوال','نو آکنه'], 'Brand seed order');
+        checkHome(array_column($brandRows,'image')===array_column(Banner::brandDefaults(),'image'), 'Brand logo seed');
+        $pdo->prepare('UPDATE banners SET image=? WHERE id=?')->execute(['', $brandRows[0]['id']]);
+        $pdo->prepare('UPDATE banners SET image=? WHERE id=?')->execute(['uploads/custom-logo.png', $brandRows[1]['id']]);
+        Banner::seedBrands($pdo);
+        $updated=$pdo->query("SELECT image FROM banners WHERE position='brands' ORDER BY sort_order,id")->fetchAll(PDO::FETCH_COLUMN);
+        checkHome($updated[0]===Banner::brandDefaults()[0]['image'] && $updated[1]==='uploads/custom-logo.png', 'Upgrade blank logos without overwriting custom logos');
     }
     checkHome(HomepageAdmin::normalizeBrandLink('/products?brand='.rawurlencode('اورموس'))==='/products?brand='.rawurlencode('اورموس'), 'Brand link');
     foreach (['/products?brand=evil','/products?brand=اورموس&sort=new','https://evil.example/'] as $bad) rejectHome(fn()=>HomepageAdmin::normalizeBrandLink($bad));
