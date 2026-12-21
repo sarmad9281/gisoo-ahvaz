@@ -60,6 +60,9 @@ try {
     rejectHome(fn()=>HomepageAdmin::saveDeal($pdo,array_replace($d,['sale_price_toman'=>'700','ends_at'=>$d['starts_at']])));
     $deal=HomepageAdmin::saveDeal($pdo,array_replace($d,['sale_price_toman'=>'700'])); checkHome((int)HomepageAdmin::findDeal($pdo,$deal)['discount_percent']===30,'Percent incorrect');
     checkHome((int)$pdo->query('SELECT sale_price_toman FROM products WHERE id='.(int)$product)->fetchColumn()===700,'Sale price was not saved on product');
+    HomepageAdmin::saveDeal($pdo,array_replace($d,['id'=>$deal,'sale_price_toman'=>'0']));
+    $zero=$pdo->query('SELECT sale_price_toman, price_toman FROM products WHERE id='.(int)$product)->fetch(PDO::FETCH_ASSOC);
+    checkHome($zero['sale_price_toman']===null && final_price($zero)===1000 && (int)HomepageAdmin::findDeal($pdo,$deal)['discount_percent']===0,'Zero must mean no discount');
     rejectHome(fn()=>HomepageAdmin::saveDeal($pdo,array_replace($d,['sale_price_toman'=>'700']))); checkHome(HomepageAdmin::toggleDeal($pdo,$deal)===false && HomepageAdmin::toggleDeal($pdo,$deal)===true,'Deal toggle'); checkHome(HomepageAdmin::deleteDeal($pdo,$deal),'Deal delete');
     $_SESSION=[]; $isDeal=true; $isAuthenticated=false; $product=['id'=>$product,'name'=>'Test','slug'=>'test','stock'=>0,'price_toman'=>1000,'sale_price_toman'=>700,'deal_discount_percent'=>30];
     ob_start(); require $root.'/src/views/partials/home-product-card.php'; $html=ob_get_clean();

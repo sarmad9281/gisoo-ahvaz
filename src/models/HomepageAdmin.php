@@ -162,15 +162,19 @@ final class HomepageAdmin
             $raw=$input['sale_price_toman']??'';
             if (!is_string($raw) && !is_int($raw)) throw new DomainException('قیمت تخفیف معتبر نیست.');
             $raw=Checkout::normalizeDigits(trim((string)$raw));
-            if ($raw !== '' && (preg_match('/^[0-9]{1,12}$/D', $raw)!==1 || (int)$raw >= $price)) throw new DomainException('قیمت تخفیف باید عددی نامنفی و کمتر از قیمت اصلی باشد.');
-            $sale=$raw === '' ? null : (int)$raw;
+            if ($raw !== '' && (preg_match('/^[0-9]{1,12}$/D', $raw)!==1 || ((int)$raw > 0 && (int)$raw >= $price))) throw new DomainException('قیمت تخفیف باید عددی نامنفی و کمتر از قیمت اصلی باشد.');
+            $sale=$raw === '' || (int)$raw === 0 ? null : (int)$raw;
             // Variant prices are authoritative at checkout and synchronize the product summary.
             $variant=self::one($pdo,'SELECT id FROM product_variants WHERE product_id=:id LIMIT 1',[':id'=>$productId]);
-            if ($variant && $sale !== ($p['sale_price_toman'] === null ? null : (int)$p['sale_price_toman'])) throw new DomainException('قیمت این محصول از تنوع‌ها محاسبه می‌شود؛ تخفیف را در تنوع کالا ویرایش کنید.');
+            if ($variant) {
+                $currentSale = (int)($p['sale_price_toman'] ?? 0) === 0 ? null : (int)$p['sale_price_toman'];
+                if ($sale !== $currentSale) throw new DomainException('تغییر قیمت تخفیف فقط برای کالای ساده مجاز است؛ قیمت کالای دارای تنوع را در بخش تنوع‌ها ویرایش کنید.');
+                $sale = $p['sale_price_toman'] === null ? null : (int)$p['sale_price_toman'];
+            }
             if ($sale !== ($p['sale_price_toman'] === null ? null : (int)$p['sale_price_toman'])) {
                 $update=$pdo->prepare('UPDATE products SET sale_price_toman=:sale, inventory_version=inventory_version+1 WHERE id=:id'); $update->execute([':sale'=>$sale,':id'=>$productId]);
             }
-            $percent=$sale===null || $price<=0 ? 0 : max(0,min(99,(int)round(($price-$sale)*100/$price)));
+            $percent=$sale===null || $sale===0 || $price<=0 ? 0 : max(0,min(99,(int)round(($price-$sale)*100/$price)));
             $params=[':product'=>$productId,':percent'=>$percent,':start'=>$start,':end'=>$end,':sort'=>$sort,':active'=>$active];
             if ($id) { if (!self::one($pdo,'SELECT id FROM homepage_deals WHERE id=:id FOR UPDATE',[':id'=>$id])) throw new DomainException('تخفیف ویژه پیدا نشد.'); $s=$pdo->prepare('UPDATE homepage_deals SET product_id=:product,discount_percent=:percent,starts_at=:start,ends_at=:end,sort_order=:sort,is_active=:active WHERE id=:id'); $s->execute($params+[':id'=>$id]); }
             else { $s=$pdo->prepare('INSERT INTO homepage_deals(product_id,discount_percent,starts_at,ends_at,sort_order,is_active) VALUES(:product,:percent,:start,:end,:sort,:active)'); $s->execute($params); $id=(int)$pdo->lastInsertId(); }

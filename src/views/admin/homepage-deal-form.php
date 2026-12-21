@@ -6,7 +6,7 @@
 <label class="admin-label" for="deal-price">قیمت اصلی (تومان)</label><input id="deal-price" class="admin-input" data-deal-price readonly>
 <label class="admin-label" for="deal-sale">قیمت تخفیف‌خورده (اختیاری)</label><input id="deal-sale" class="admin-input" name="sale_price_toman" data-deal-sale type="number" min="0" step="1">
 <label class="admin-label" for="deal-percent">درصد تخفیف</label><input id="deal-percent" class="admin-input" data-deal-percent type="number" min="0" max="99" step="1">
-<p class="admin-hint">برای کالاهای دارای تنوع، قیمت از تنوع‌ها محاسبه می‌شود؛ تخفیف را از بخش تنوع کالا ویرایش کنید.</p>
+<p class="admin-hint">تغییر قیمت تخفیف فقط برای کالای ساده مجاز است؛ قیمت کالای دارای تنوع را از بخش تنوع‌ها ویرایش کنید. قیمت صفر یا خالی یعنی بدون تخفیف، نه رایگان.</p>
 <p class="admin-hint">زمان فعلی (به وقت تهران): <?= e($serverNow) ?></p>
 <?php foreach (['starts_at'=>'زمان شروع','ends_at'=>'زمان پایان'] as $pickerName=>$pickerLabel):
     $pickerValue=$item[$pickerName] ?? null; $pickerRequired=true; $pickerPairWith=$pickerName==='ends_at' ? 'starts_at' : null;
