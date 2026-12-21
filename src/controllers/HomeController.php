@@ -30,6 +30,7 @@ final class HomeController extends Controller
             'homeBanners' => $isSearching ? [] : Banner::activeAll(),
             'highlights' => HomepageContent::highlights(),
             'deals' => $deals,
+            'homeBrands' => $isSearching ? [] : Banner::brands(),
             'newest' => $newest,
             'searchQuery' => $searchQuery,
             'searchResults' => $searchResults,

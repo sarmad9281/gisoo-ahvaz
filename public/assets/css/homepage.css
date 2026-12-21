@@ -573,3 +573,11 @@ body.storefront .home-product-card__image img { object-fit:contain; }
 .home-banners__nav button { min-width:40px; min-height:40px; border:1px solid #DDD0EC; border-radius:10px; background:#fff; color:#4E2278; font:inherit; cursor:pointer; }
 .home-banners__nav button:focus-visible, .home-banners__rail:focus-visible { outline:3px solid #7E4FB8; outline-offset:2px; }
 @media (min-width:768px) { .home-banners__slide { flex-basis:min(640px, 70%); } }
+
+/* Plain brand links: scroll only when content exceeds the available width. */
+.home-brands { margin-block: 22px; min-width: 0; }
+.home-brands h2 { margin: 0 0 12px; font-size: 18px; }
+.home-brands__rail { display:flex; align-items:center; gap:20px; overflow-x:auto; overscroll-behavior-inline:contain; }
+.home-brands__item { display:inline-flex; flex:0 0 auto; align-items:center; gap:8px; color:inherit; text-decoration:none; font-weight:700; }
+.home-brands__item img, .home-brands__initial { width:44px; height:44px; flex:none; object-fit:contain; }
+.home-brands__initial { display:grid; place-items:center; border-radius:50%; background:#f0edf2; color:#4b3b50; }

@@ -303,12 +303,67 @@ final class AdminController extends Controller
         $this->privateHeaders(); if (!$this->requireAdmin()) return;
         try {
             $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
-            $tab=$_GET['tab']??'banners'; if (!is_string($tab) || !in_array($tab,['banners','highlights','deals'],true)) $tab='banners';
-            $rows=match($tab) { 'highlights'=>HomepageAdmin::allHighlights($pdo), 'deals'=>HomepageAdmin::allDeals($pdo), default=>HomepageAdmin::allBanners($pdo) };
+            $tab=$_GET['tab']??'banners'; if ($tab === 'deals') redirect('/admin/deals'); if (!is_string($tab) || !in_array($tab,['banners','highlights'],true)) $tab='banners';
+            $rows=match($tab) { 'highlights'=>HomepageAdmin::allHighlights($pdo), default=>HomepageAdmin::allBanners($pdo) };
             $notice=$_SESSION['_admin_notice']??null; unset($_SESSION['_admin_notice']);
             $this->renderPage('homepage',compact('tab','rows','notice')+['title'=>'محتوای صفحه اصلی']);
         } catch (Throwable $e) { $this->unavailable($e,'Homepage unavailable'); }
     }
+    public function legacyDealRedirect(string $id=''): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !admin_csrf_verify()) { http_response_code(419); return; }
+        redirect('/admin/deals');
+    }
+    public function deals(): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $rows=HomepageAdmin::allDeals($pdo); $brands=HomepageAdmin::allBrands($pdo);
+            $notice=$_SESSION['_admin_notice']??null; unset($_SESSION['_admin_notice']);
+            $this->renderPage('deals',compact('rows','brands','notice')+['title'=>'تخفیف ویژه']);
+        } catch (Throwable $e) { $this->unavailable($e,'Deals unavailable'); }
+    }
+    public function brandForm(string $rawId='0'): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        $id=filter_var($rawId,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]); if ($id===false) { http_response_code(404); return; }
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $item=$id ? HomepageAdmin::findBanner($pdo,$id) : ['id'=>0,'title'=>'','link'=>'','image'=>'','sort_order'=>0,'is_active'=>1];
+            if (!$item || ($id && $item['position']!=='brands')) { http_response_code(404); return; }
+            $notice=$_SESSION['_admin_notice']??null; unset($_SESSION['_admin_notice']);
+            $this->renderPage('brand-form',compact('item','notice')+['title'=>'برند']);
+        } catch (Throwable $e) { $this->unavailable($e,'Brand form unavailable'); }
+    }
+    public function saveBrand(): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); return; }
+        $id=filter_var($_POST['id']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]); if ($id===false) { http_response_code(404); return; }
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            if ($id) { $old=HomepageAdmin::findBanner($pdo,$id); if (!$old || $old['position']!=='brands') { http_response_code(404); return; } }
+            HomepageAdmin::saveBanner($pdo,array_replace($_POST,['position'=>'brands','subtitle'=>'','starts_at'=>'','ends_at'=>'']),$this->homepageUpload('image',false));
+            $_SESSION['_admin_notice']='برند ذخیره شد.'; redirect('/admin/deals');
+        } catch (DomainException $e) { $_SESSION['_admin_notice']=$e->getMessage(); redirect('/admin/deals/brands/'.($id?:'new')); }
+        catch (Throwable $e) { $this->unavailable($e,'Brand save failed'); }
+    }
+    private function brandAction(string $action,string $rawId): void
+    {
+        $this->privateHeaders(); if (!$this->requireAdmin()) return;
+        if (!admin_csrf_verify()) { http_response_code(419); return; }
+        $id=filter_var($rawId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]); if (!$id) { http_response_code(404); return; }
+        try {
+            $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
+            $item=HomepageAdmin::findBanner($pdo,$id); if (!$item || $item['position']!=='brands') { http_response_code(404); return; }
+            $method=$action==='toggle'?'toggleBanner':'deleteBanner'; HomepageAdmin::$method($pdo,(int)$id);
+            $_SESSION['_admin_notice']='تغییرات انجام شد.'; redirect('/admin/deals');
+        } catch (Throwable $e) { $this->unavailable($e,'Brand action failed'); }
+    }
+    public function toggleBrand(string $id): void { $this->brandAction('toggle',$id); }
+    public function deleteBrand(string $id): void { $this->brandAction('delete',$id); }
     private function homepageForm(string $type,string $rawId): void
     {
         $this->privateHeaders(); if (!$this->requireAdmin()) return;
@@ -343,8 +398,8 @@ final class AdminController extends Controller
             if ($type==='banners') HomepageAdmin::saveBanner($pdo,$_POST,$this->homepageUpload('image',!$id));
             elseif ($type==='highlights') HomepageAdmin::saveHighlight($pdo,$_POST,$this->homepageUpload('cover_image',!$id));
             else HomepageAdmin::saveDeal($pdo,$_POST);
-            $_SESSION['_admin_notice']='تغییرات ذخیره شد.'; redirect('/admin/homepage?tab='.$type);
-        } catch (DomainException $e) { $_SESSION['_admin_notice']=$e->getMessage(); redirect('/admin/homepage/'.$type.'/'.($id?:'new')); }
+            $_SESSION['_admin_notice']='تغییرات ذخیره شد.'; redirect($type==='deals' ? '/admin/deals' : '/admin/homepage?tab='.$type);
+        } catch (DomainException $e) { $_SESSION['_admin_notice']=$e->getMessage(); redirect(($type==='deals' ? '/admin/deals/' : '/admin/homepage/'.$type.'/').($id?:'new')); }
         catch (Throwable $e) { $this->unavailable($e,'Homepage save failed'); }
     }
     public function saveBanner(): void { $this->homepageSave('banners'); }
@@ -359,7 +414,7 @@ final class AdminController extends Controller
             $pdo=Database::connection(); if (!$pdo) throw new RuntimeException('DB unavailable');
             $method=$action.match($type) { 'banners'=>'Banner','highlights'=>'Highlight','deals'=>'Deal' };
             $result=HomepageAdmin::$method($pdo,$id); if ($result===null || ($action==='delete' && !$result)) { http_response_code(404); return; }
-            $_SESSION['_admin_notice']='تغییرات انجام شد.'; redirect('/admin/homepage?tab='.$type);
+            $_SESSION['_admin_notice']='تغییرات انجام شد.'; redirect($type==='deals' ? '/admin/deals' : '/admin/homepage?tab='.$type);
         } catch (Throwable $e) { $this->unavailable($e,'Homepage action failed'); }
     }
     public function toggleBannerActive(string $id): void { $this->homepageAction('banners','toggle',$id); }

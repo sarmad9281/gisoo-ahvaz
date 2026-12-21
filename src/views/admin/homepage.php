@@ -1,6 +1,6 @@
 <header class="admin-head"><div><div class="admin-brand">گیسو · مدیریت فروشگاه</div><h1>محتوای صفحه اصلی</h1></div><a class="admin-button admin-button--quiet" href="<?= e(url('/admin')) ?>">بازگشت</a></header>
 <?php if (is_string($notice) && $notice !== ''): ?><p class="admin-notice" role="status"><?= e($notice) ?></p><?php endif; ?>
-<nav class="admin-tabs"><?php foreach (['banners'=>'بنرها','highlights'=>'هایلایت‌ها و استوری‌ها','deals'=>'تخفیف‌های ویژه'] as $key=>$label): ?><a class="<?= $tab === $key ? 'is-active' : '' ?>" href="<?= e(url('/admin/homepage?tab='.$key)) ?>"><?= e($label) ?></a><?php endforeach; ?></nav>
+<nav class="admin-tabs"><?php foreach (['banners'=>'بنرها','highlights'=>'هایلایت‌ها و استوری‌ها'] as $key=>$label): ?><a class="<?= $tab === $key ? 'is-active' : '' ?>" href="<?= e(url('/admin/homepage?tab='.$key)) ?>"><?= e($label) ?></a><?php endforeach; ?></nav>
 <section class="admin-card"><a class="admin-button homepage-add" href="<?= e(url('/admin/homepage/'.$tab.'/new')) ?>">افزودن</a>
 <?php if ($tab==='deals'): ?><p>قیمت فروش از «قیمت با تخفیف» خود محصول خوانده می‌شود تا قیمت صفحه اصلی و سبد خرید همیشه یکسان باشد.</p><?php endif; ?>
 <?php if (!$rows): ?><p>موردی ثبت نشده است.</p><?php endif; ?>

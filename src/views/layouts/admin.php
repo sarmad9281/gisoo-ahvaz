@@ -22,7 +22,7 @@
 $groups = [
  'نمای کلی'=>[['/admin','داشبورد','dashboard',null]],
  'فروش و مشتریان'=>[['/admin/orders','سفارش‌ها','orders','review'],['/admin/users','مشتریان','users',null],['/admin/reviews','دیدگاه‌ها','reviews','reviews']],
- 'کاتالوگ و فروشگاه'=>[['/admin/products','محصولات و انبار','products','low_stock'],['/admin/categories','دسته‌بندی‌ها','categories',null],['/admin/coupons','کدهای تخفیف','coupons',null],['/admin/homepage','صفحه اصلی','homepage',null]],
+ 'کاتالوگ و فروشگاه'=>[['/admin/products','محصولات و انبار','products','low_stock'],['/admin/categories','دسته‌بندی‌ها','categories',null],['/admin/coupons','کدهای تخفیف','coupons',null],['/admin/deals','تخفیف ویژه','deals',null],['/admin/homepage','صفحه اصلی','homepage',null]],
  'پیکربندی'=>[['/admin/settings','تنظیمات پرداخت و ارسال','settings',null]],
 ];
 $icons = [
@@ -33,6 +33,7 @@ $icons = [
  'products'=>'M12 3 3.5 7.5v9L12 21l8.5-4.5v-9L12 3zM3.5 7.5 12 12l8.5-4.5M12 12v9',
  'categories'=>'M3 6h7l2 2h9v11H3zM3 8h18',
  'coupons'=>'M3 12V4h8l10 10-7 7L3 12zM7.5 7.5h.01',
+ 'deals'=>'M3 12V4h8l10 10-7 7L3 12zM7.5 7.5h.01',
  'homepage'=>'M3 4h18v16H3zM3 8h18M8 8v12M11 11h7M11 15h7',
  'settings'=>'M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M6 15v4',
 ];

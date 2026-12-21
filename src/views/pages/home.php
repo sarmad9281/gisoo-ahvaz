@@ -99,6 +99,25 @@ foreach ($highlights as $highlight) {
             </section>
         <?php endif; ?>
 
+        <?php if (!empty($homeBrands)): ?>
+            <section class="container home-brands" aria-labelledby="homeBrandsTitle">
+                <h2 id="homeBrandsTitle">برندها</h2>
+                <div class="home-brands__rail" tabindex="0">
+                    <?php foreach ($homeBrands as $brand):
+                        try { $brandLink=HomepageAdmin::normalizeBrandLink($brand['link'] ?? null); } catch (DomainException) { continue; }
+                        $logo=(string)($brand['image'] ?? '');
+                        if ($logo !== '' && preg_match('/-3d\.jpg$/iD', $logo)) $logo='';
+                        $initial=function_exists('mb_substr') ? mb_substr((string)$brand['title'],0,1,'UTF-8') : (preg_match('/^./u',(string)$brand['title'],$m) ? $m[0] : '');
+                    ?>
+                    <a class="home-brands__item" href="<?= e(url($brandLink)) ?>">
+                        <?php if ($logo !== ''): ?><img src="<?= e(asset($logo)) ?>" alt="" loading="lazy" width="44" height="44"><?php else: ?><span class="home-brands__initial" aria-hidden="true"><?= e($initial) ?></span><?php endif; ?>
+                        <span><?= e($brand['title']) ?></span>
+                    </a>
+                    <?php endforeach; ?>
+                </div>
+            </section>
+        <?php endif; ?>
+
         <?php if ($newest !== []): ?>
             <section class="home-section container" aria-labelledby="newestTitle">
                 <div class="home-section-heading">

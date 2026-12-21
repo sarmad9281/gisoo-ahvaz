@@ -16,20 +16,50 @@ final class Banner
             $now = date('Y-m-d H:i:s');
             $rows = array_values(array_filter(SampleData::banners(), static function (array $banner) use ($now): bool {
                 $start = $banner['starts_at'] ?? null; $end = $banner['ends_at'] ?? null;
-                return (int)($banner['is_active'] ?? 0) === 1
+                return (string)($banner['position'] ?? '') !== 'brands' && (int)($banner['is_active'] ?? 0) === 1
                     && (!$start || (string)$start <= $now) && (!$end || (string)$end >= $now);
             }));
             usort($rows, static fn(array $a, array $b): int => ((int)($a['sort_order'] ?? 0) <=> (int)($b['sort_order'] ?? 0)) ?: ((int)($a['id'] ?? 0) <=> (int)($b['id'] ?? 0)));
             return array_slice($rows, 0, 12);
         }
         try {
-            return $pdo->query('SELECT * FROM `banners` WHERE `is_active` = 1
+            return $pdo->query('SELECT * FROM `banners` WHERE `position` <> \'brands\' AND `is_active` = 1
                 AND (`starts_at` IS NULL OR `starts_at` <= NOW()) AND (`ends_at` IS NULL OR `ends_at` >= NOW())
                 ORDER BY `sort_order` ASC, `id` ASC LIMIT 12')->fetchAll(PDO::FETCH_ASSOC);
         } catch (Throwable $e) {
             error_log('Homepage banners unavailable: ' . get_class($e));
             return [];
         }
+    }
+
+    public static function brandDefaults(): array
+    {
+        return array_map(static fn($name) => ['title'=>$name, 'image'=>'', 'link'=>'/products?brand='.rawurlencode($name), 'position'=>'brands', 'is_active'=>1], ['سیسپرسا','اورموس','ریوایوال','نو آکنه']);
+    }
+
+    public static function seedBrands(PDO $pdo): void
+    {
+        if ((int)$pdo->query("SELECT COUNT(*) FROM banners WHERE position='brands'")->fetchColumn()>0) return;
+        $lock=$pdo->prepare('SELECT GET_LOCK(?,10)'); $lock->execute(['gisoo_brand_seed_v1']);
+        if ((int)$lock->fetchColumn()!==1) throw new RuntimeException('Brand seed lock unavailable');
+        try {
+            $pdo->beginTransaction();
+            if ((int)$pdo->query("SELECT COUNT(*) FROM banners WHERE position='brands'")->fetchColumn()===0) {
+                $insert=$pdo->prepare("INSERT INTO banners(title,image,link,position,sort_order,is_active) VALUES(?,?,?,'brands',?,1)");
+                foreach (self::brandDefaults() as $index=>$brand) $insert->execute([$brand['title'],'',$brand['link'],$index]);
+            }
+            $pdo->commit();
+        } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
+        finally { $release=$pdo->prepare('SELECT RELEASE_LOCK(?)'); $release->execute(['gisoo_brand_seed_v1']); }
+    }
+
+    public static function brands(): array
+    {
+        $pdo=Database::connection(); if (!$pdo) return self::brandDefaults();
+        try {
+            self::seedBrands($pdo);
+            return $pdo->query("SELECT * FROM banners WHERE position='brands' AND is_active=1 AND (starts_at IS NULL OR starts_at<=NOW()) AND (ends_at IS NULL OR ends_at>=NOW()) ORDER BY sort_order,id")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) { error_log('Brand rail unavailable: '.get_class($e)); return []; }
     }
 
     /** @return array<string, mixed>|null اولین بنر فعال یک جایگاه */
