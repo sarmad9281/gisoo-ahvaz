@@ -574,10 +574,11 @@ body.storefront .home-product-card__image img { object-fit:contain; }
 .home-banners__nav button:focus-visible, .home-banners__rail:focus-visible { outline:3px solid #7E4FB8; outline-offset:2px; }
 @media (min-width:768px) { .home-banners__slide { flex-basis:min(640px, 70%); } }
 
-/* Plain brand links: scroll only when content exceeds the available width. */
-.home-brands { margin-block: 22px; min-width: 0; }
-.home-brands__rail { display:flex; align-items:center; gap:12px; overflow-x:auto; overscroll-behavior-inline:contain; -webkit-overflow-scrolling:touch; padding:4px 0 8px; }
-.home-brands__item { display:flex; flex:0 0 100px; width:100px; height:82px; align-items:center; justify-content:center; padding:8px; border:1px solid #eeeae4; border-radius:10px; background:#fff; }
+/* Brand rail: inset both RTL ends so every logo can be scrolled fully into view. */
+.home-brands { margin-block:26px 0; padding-block-end:4px; min-width:0; }
+.home-brands h2 { margin:0 0 12px; font-size:18px; }
+.home-brands__rail { display:flex; align-items:center; gap:12px; overflow-x:auto; overscroll-behavior-inline:contain; -webkit-overflow-scrolling:touch; padding-block:4px; padding-inline:10px; scroll-padding-inline:10px; scroll-snap-type:x proximity; }
+.home-brands__rail::after { content:''; flex:0 0 1px; }
+.home-brands__item { display:flex; flex:0 0 120px; width:120px; height:88px; align-items:center; justify-content:center; padding:10px; border:1px solid #eeeae4; border-radius:10px; background:#fff; scroll-snap-align:start; }
 .home-brands__item img { display:block; width:100%; height:100%; object-fit:contain; }
 .home-brands__item:focus-visible { outline:2px solid #6d546a; outline-offset:2px; }
-.home-brands__initial { display:grid; place-items:center; border-radius:50%; background:#f0edf2; color:#4b3b50; }

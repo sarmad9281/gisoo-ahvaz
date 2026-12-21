@@ -100,7 +100,8 @@ foreach ($highlights as $highlight) {
         <?php endif; ?>
 
         <?php if (!empty($homeBrands)): ?>
-            <section class="container home-brands" aria-label="برندها">
+            <section class="container home-brands" aria-labelledby="homeBrandsTitle">
+                <h2 id="homeBrandsTitle">برندها</h2>
                 <div class="home-brands__rail" tabindex="0" aria-label="فهرست برندها">
                     <?php foreach ($homeBrands as $brand):
                         try { $brandLink=HomepageAdmin::normalizeBrandLink($brand['link'] ?? null); } catch (DomainException) { continue; }

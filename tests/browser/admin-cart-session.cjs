@@ -559,6 +559,32 @@ const { chromium } = require('playwright');
       assert.ok(await logo.evaluate(img => img.naturalWidth > 0), 'Brand logo must load');
     }
     assert.equal(await page.locator('.home-brands__initial').count(), 0);
+    // Phase 30: in RTL, both ends of the swipeable rail remain completely reachable.
+    const brandRail = page.locator('.home-brands__rail');
+    const brandItems = brandRail.locator('.home-brands__item');
+    const logoSize = await ormus.locator('img').evaluate(img => ({ width: img.naturalWidth, height: img.naturalHeight, fit: getComputedStyle(img).objectFit }));
+    assert.ok(logoSize.width > logoSize.height * 3 && logoSize.fit === 'contain', 'ORMUS is a readable wordmark, not a square.');
+    for (const width of [320, 360, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      const sizes = await brandRail.evaluate(el => ({ paddingStart: parseFloat(getComputedStyle(el).paddingInlineStart), paddingEnd: parseFloat(getComputedStyle(el).paddingInlineEnd), scrollStart: parseFloat(getComputedStyle(el).scrollPaddingInlineStart), scrollEnd: parseFloat(getComputedStyle(el).scrollPaddingInlineEnd), overflow: el.scrollWidth > el.clientWidth }));
+      assert.ok(sizes.paddingStart > 0 && sizes.paddingEnd > 0 && sizes.scrollStart > 0 && sizes.scrollEnd > 0 && sizes.overflow, 'RTL rail keeps scroll and padded edges.');
+      for (const item of [brandItems.first(), brandItems.last()]) {
+        await item.scrollIntoViewIfNeeded();
+        const bounds = await item.evaluate(el => { const item = el.getBoundingClientRect(), rail = el.parentElement.getBoundingClientRect(); return { left: item.left - rail.left, right: rail.right - item.right, width: item.width }; });
+        assert.ok(bounds.left >= -1 && bounds.right >= -1, `End logo must be fully visible at ${width}px: ${JSON.stringify(bounds)}`);
+        assert.ok(bounds.width >= 110 && bounds.width <= 130, 'Mobile logo tile is 110–130px.');
+      }
+      const spacing = await page.evaluate(() => {
+        const deal = document.querySelector('.deals-section').getBoundingClientRect();
+        const brand = document.querySelector('.home-brands').getBoundingClientRect();
+        const logo = document.querySelector('.home-brands__item').getBoundingClientRect();
+        const newest = document.querySelector('#newestTitle').getBoundingClientRect();
+        return { before: brand.top - deal.bottom, after: newest.top - logo.bottom };
+      });
+      assert.ok(spacing.before >= 24 && spacing.before <= 32 && spacing.after >= 24 && spacing.after <= 32, `Brand section is distinct: ${JSON.stringify(spacing)}`);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Brand rail must not overflow the page.');
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
     await Promise.all([page.waitForURL(/\/products\?brand=/), ormus.click()]);
     assert.equal(new URL(page.url()).searchParams.get('brand'), 'اورموس');
     assert.match(await page.locator('body').innerText(), /Phase28 Ormus test/);
